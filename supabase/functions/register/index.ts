@@ -38,7 +38,7 @@ const clean = (v: unknown, max = 200) => String(v ?? "").replace(/[\u0000-\u001f
 const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const ageOn = (dob: string, on: string) => { const [y, m, d] = dob.split("-").map(Number), [Y, M, D] = on.split("-").map(Number); return Y - y - (M < m || (M === m && D < d) ? 1 : 0); };
 
-type Group = { site_id: number; site: string; short: string; city: string; schedule: string; cap: number; taken: number; waiting: number; full: boolean; waitlist_open: boolean; idylwood: boolean };
+type Group = { site_id: number; site: string; short: string; city: string; address: string; schedule: string; cap: number; taken: number; waiting: number; full: boolean; waitlist_open: boolean; idylwood: boolean };
 type Cohort = { id: number; start: string; weekday_end: string | null; weekend_end: string | null; waitlist_seats: number | null; groups: Group[]; days?: Record<string, [string, string][]> };
 
 async function loadOptions(program: string): Promise<Cohort[]> {
@@ -46,7 +46,7 @@ async function loadOptions(program: string): Promise<Cohort[]> {
   const [{ data: cohorts }, { data: links }, { data: sites }, { data: cap }] = await Promise.all([
     db.from("cohorts").select("id, program, start_date, weekday_end, weekend_end, seats, waitlist_seats, closes_on, open, archived").eq("program", program).eq("open", true).eq("archived", false).gte("start_date", t).order("start_date"),
     db.from("cohort_sites").select("cohort_id, site_id, availability, seats"),
-    db.from("sites").select("id, name, short_name, city, kind, active, sort_order").order("sort_order"),
+    db.from("sites").select("id, name, short_name, city, address, kind, active, sort_order").order("sort_order"),
     db.from("settings").select("value").eq("key", "seat_cap").maybeSingle(),
   ]);
   const list = (cohorts ?? []).filter(c => !c.closes_on || c.closes_on >= t);
@@ -69,7 +69,7 @@ async function loadOptions(program: string): Promise<Cohort[]> {
       const here = (studs ?? []).filter(x => x.cohort_id === c.id && x.site_id === siteId && (program === "in_person" || x.schedule === schedule) && paid.has(x.id));
       const taken = here.filter(x => !x.waitlist).length, waiting = here.filter(x => x.waitlist).length, capN = seats || defCap;
       const wlOpen = c.waitlist_seats == null ? true : waiting < c.waitlist_seats;
-      groups.push({ site_id: siteId, site: s.name, short: s.short_name || s.name, city: s.city || "", schedule, cap: capN, taken, waiting, full: taken >= capN, waitlist_open: wlOpen, idylwood: /idylwood/i.test(s.name) });
+      groups.push({ site_id: siteId, site: s.name, short: s.short_name || s.name, city: s.city || "", address: s.address || "", schedule, cap: capN, taken, waiting, full: taken >= capN, waitlist_open: wlOpen, idylwood: /idylwood/i.test(s.name) });
     };
     if (program === "in_person") (sites ?? []).filter(s => s.kind === "in_person").forEach(s => add(s.id, "weekday", c.seats));
     else (links ?? []).filter(l => l.cohort_id === c.id && l.availability && l.availability !== "off").forEach(l => {
@@ -166,7 +166,7 @@ async function submit(req: Request) {
   if (error) { if (authId) await db.auth.admin.deleteUser(authId).catch(() => null); console.error(error); throw new HttpError(500, "We couldn't save your registration. Please try again, or text us at (408) 256-1347."); }
   await db.from("registration_attempts").update({ ok: true }).eq("ip_hash", ip).gte("at", since);
   const end = program === "in_person" ? c.weekday_end : schedule === "weekend" ? c.weekend_end : c.weekday_end;
-  return json(req, { ok: true, id: st.id, waitlist, minor, start: c.start, end, schedule, site: g.site, city: g.city,
+  return json(req, { ok: true, id: st.id, waitlist, minor, start: c.start, end, schedule, site: g.site, city: g.city, address: g.address,
     pay: { amount: pay.amount, card_fee: cardFee(pay.amount), link: `${pay.link}?prefilled_email=${encodeURIComponent(email)}` } });
 }
 

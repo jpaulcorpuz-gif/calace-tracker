@@ -42,3 +42,6 @@ create policy "read calendar changes" on public.calendar_changes for select to a
 --   select net.http_post(url := 'https://gtltpewsxxycrmnnhqum.supabase.co/functions/v1/calendar/sync',
 --     headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', (select value from private.app_secrets where name = 'cron')),
 --     body := '{}'::jsonb) $$);
+
+-- Facility street addresses (shown on the Registration page), applied as migration "site_addresses".
+-- alter table public.sites add column if not exists address text;

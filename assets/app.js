@@ -1794,7 +1794,7 @@ function renderClasses() {
     body = head("Facilities", `Clinical facilities, the In-Person campus and the waitlist group. Switch one off to hide it from new classes; students already placed there keep it.${edit ? "" : " Only admins can change these."}`, "+ Add facility", 'data-ccadd="site"')
       + `<div class="cc-list">${list.map(x => { const n = S.students.filter(s => s.site_id === x.id && !s.withdrawn && !s.dropped && !pastEnd(s)).length;
         return `<button type="button" class="cc-card${x.active === false ? " arch" : ""}" data-ccsite="${x.id}">
-          <span class="cc-date"><b>${esc(x.name)}</b><small>${esc([x.short_name !== x.name ? x.short_name : "", x.city].filter(Boolean).join(" · ") || "—")}</small></span>
+          <span class="cc-date"><b>${esc(x.name)}</b><small>${esc(x.address || [x.short_name !== x.name ? x.short_name : "", x.city].filter(Boolean).join(" · ") || "—")}</small></span>
           <span class="cc-tags"><span class="cc-tag">${esc(lab(SITE_KINDS, x.kind))}</span>${x.kind === "clinical" ? `<span class="cc-tag">${esc(lab(AVAIL, x.schedules))}</span>` : ""}
             ${x.active === false ? `<span class="cc-tag mute">Off</span>` : `<span class="cc-tag ok">Active</span>`}<span class="cc-tag">${n} current ${n === 1 ? "student" : "students"}</span></span></button>`; }).join("")}</div>`;
   } else {
@@ -1912,6 +1912,7 @@ function openSite(id) {
       ${field("si-name", "Full name", x.name, "text", "w")}
       ${field("si-short", "Short name (shown in lists)", x.short_name || "")}
       ${field("si-city", "City", x.city || "")}
+      ${field("si-address", "Street address (shown on the Registration page)", x.address || "", "text", "w")}
       ${sel("si-kind", "Type", x.kind, SITE_KINDS)}
       ${sel("si-sched", "Schedules offered", x.schedules || "both", AVAIL.slice(1))}
       ${sel("si-active", "Status", x.active === false ? "0" : "1", [["1", "Active"], ["0", "Switched off"]])}
@@ -1920,7 +1921,7 @@ function openSite(id) {
   const extra = id && !n ? `<button class="danger" type="button" id="cc-del">Delete</button>` : "";
   const ui = ccDrawer(id ? x.name : "Add facility", id ? lab(SITE_KINDS, x.kind) : "", form, ccActs(!id, extra));
   if ($("cc-save")) $("cc-save").onclick = async () => {
-    const b = $("cc-save"), row = { name: $("si-name").value.trim(), short_name: $("si-short").value.trim() || $("si-name").value.trim(), city: $("si-city").value.trim() || null,
+    const b = $("cc-save"), row = { name: $("si-name").value.trim(), short_name: $("si-short").value.trim() || $("si-name").value.trim(), city: $("si-city").value.trim() || null, address: $("si-address").value.trim() || null,
       kind: $("si-kind").value, schedules: $("si-sched").value, active: $("si-active").value === "1" };
     if (!row.name) return ui.fail("Enter the facility's name.", b);
     if (!id) row.sort_order = S.sites.reduce((m, s) => Math.max(m, s.sort_order || 0), 0) + 1;

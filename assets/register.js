@@ -49,6 +49,8 @@
     if (!st.cohort) return [];
     return st.cohort.groups.filter(g => st.program === "in_person" || g.schedule === st.sched);
   }
+  // "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute"
+  function siteName(g) { const n = String(g.site || g.short || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim(); return n || g.short; }
   function seatsLeft(g) { return Math.max(0, g.cap - g.taken); }
   // Start dates as a carousel: one card per date, scrolled with the arrows, a swipe or the keyboard.
   function carousel() {
@@ -104,7 +106,7 @@
       : gs.map(g => { const left = seatsLeft(g), sel = st.site && st.site.site_id === g.site_id && st.site.schedule === g.schedule, pct = Math.min(100, Math.round(g.taken / g.cap * 100));
         const tag = g.full ? (g.waitlist_open ? `<span class="tag full">Full · waitlist open</span>` : `<span class="tag full">Full</span>`) : left <= 3 ? `<span class="tag low">${left} ${left === 1 ? "seat" : "seats"} left</span>` : `<span class="tag ok">${left} seats left</span>`;
         return `<button type="button" class="opt site${g.full ? " isfull" : ""}" role="radio" aria-checked="${!!sel}" data-site="${g.site_id}"${g.full && !g.waitlist_open ? " disabled" : ""}>
-          <span class="left"><b>${esc(g.short)}</b><small>${esc(g.city || g.site)}</small></span>${tag}<span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`; }).join("");
+          <span class="left"><b>${esc(siteName(g))}</b><small>${esc(g.address || g.city || "")}</small></span>${tag}<span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`; }).join("");
     document.querySelectorAll("[data-site]").forEach(b => b.onclick = () => { st.site = gs.find(g => g.site_id === +b.dataset.site); markOk("site-err"); drawClass(); });
     $("idyl").hidden = !(st.site && st.site.idylwood);
     $("wl").hidden = !(st.site && st.site.full);
@@ -169,7 +171,7 @@
     const c = st.cohort, g = st.site, sched = st.program === "in_person" ? "weekday" : st.sched;
     $("s-start").textContent = c ? longDate(c.start) : "Not chosen";
     $("s-sched").textContent = st.program === "in_person" ? "Full-time, Mon–Fri" : sched ? (sched === "weekend" ? "Weekend (Sat–Sun)" : "Weekday (Mon–Fri)") : "Not chosen";
-    $("s-site").textContent = g ? g.short + (g.city ? ", " + g.city : "") : "Not chosen";
+    $("s-site").textContent = g ? siteName(g) + (g.address ? ", " + g.address : g.city ? ", " + g.city : "") : "Not chosen";
     const end = c ? (sched === "weekend" ? c.weekend_end : c.weekday_end) : "";
     $("s-end").textContent = end ? shortDate(end) : "—";
     const box = $("s-seats");
@@ -325,7 +327,7 @@
     </section>
     <aside class="card side"><p class="side-h">Your class</p><dl class="sum">
       <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>Start date</dt><dd>${esc(longDate(j.start))}</dd></div>
-      <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div><div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(j.site.replace(/^Group\s+/i, ""))}</dd></div>
+      <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div><div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>
       ${j.end ? `<div><dt>Ends</dt><dd>${esc(shortDate(j.end))}</dd></div>` : ""}<div><dt>Status</dt><dd>${j.waitlist ? "Waitlist" : "Registered, fee due"}</dd></div></dl>
       <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>Student orientation</li></ul></aside>`;
   }
