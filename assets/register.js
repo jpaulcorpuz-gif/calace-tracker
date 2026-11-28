@@ -338,7 +338,7 @@
       <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>Start date</dt><dd>${esc(longDate(j.start))}</dd></div>
       <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div><div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>
       ${j.end ? `<div><dt>Ends</dt><dd>${esc(shortDate(j.end))}</dd></div>` : ""}<div><dt>Status</dt><dd>${j.waitlist ? "Waitlist" : "Registered, fee due"}</dd></div></dl>
-      <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>Student orientation</li></ul></aside>`;
+      <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>OASYS Application number</li><li>Student orientation</li></ul></aside>`;
   }
 
   setProgram(st.program);
