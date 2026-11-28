@@ -49,6 +49,9 @@
     if (!st.cohort) return [];
     return st.cohort.groups.filter(g => st.program === "in_person" || g.schedule === st.sched);
   }
+  // Facility card colours: [accent, soft background, dark text].
+  const SITE_COLORS = [["#1FA878", "#E3F7EF", "#0F5A43"], ["#2E7DD7", "#E6F0FC", "#174A86"], ["#8E5BD8", "#F1EAFC", "#55309A"],
+    ["#E08A1E", "#FDF1DE", "#8A4F06"], ["#D6589B", "#FCE9F2", "#8E2D60"], ["#159AAE", "#E1F5F8", "#0B5C69"]];
   // "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute"
   function siteName(g) { const n = String(g.site || g.short || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim(); return n || g.short; }
   function seatsLeft(g) { return Math.max(0, g.cap - g.taken); }
@@ -105,8 +108,14 @@
       : !gs.length ? `<p class="hint">No facilities for this schedule on this date. Try the other schedule or another start date.</p>`
       : gs.map(g => { const left = seatsLeft(g), sel = st.site && st.site.site_id === g.site_id && st.site.schedule === g.schedule, pct = Math.min(100, Math.round(g.taken / g.cap * 100));
         const tag = g.full ? (g.waitlist_open ? `<span class="tag full">Full · waitlist open</span>` : `<span class="tag full">Full</span>`) : left <= 3 ? `<span class="tag low">${left} ${left === 1 ? "seat" : "seats"} left</span>` : `<span class="tag ok">${left} seats left</span>`;
-        return `<button type="button" class="opt site${g.full ? " isfull" : ""}" role="radio" aria-checked="${!!sel}" data-site="${g.site_id}"${g.full && !g.waitlist_open ? " disabled" : ""}>
-          <span class="left"><b>${esc(siteName(g))}</b><small>${esc(g.address || g.city || "")}</small></span>${tag}<span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`; }).join("");
+        // Each facility keeps its own colour (by its id), so the cards stand apart and stay the same colour on every visit.
+        const hue = SITE_COLORS[g.site_id % SITE_COLORS.length];
+        return `<button type="button" class="opt site${g.full ? " isfull" : ""}" role="radio" aria-checked="${!!sel}" data-site="${g.site_id}" style="--c:${hue[0]};--c-soft:${hue[1]};--c-ink:${hue[2]}"${g.full && !g.waitlist_open ? " disabled" : ""}>
+          <span class="pin" aria-hidden="true">${sel ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`
+            : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/></svg>`}</span>
+          <span class="left"><b>${esc(siteName(g))}</b><small>${esc(g.address || g.city || "")}</small></span>
+          <span class="right">${tag}<span class="pick">${sel ? "Selected" : g.full ? "Join waitlist" : "Choose"}</span></span>
+          <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`; }).join("");
     document.querySelectorAll("[data-site]").forEach(b => b.onclick = () => { st.site = gs.find(g => g.site_id === +b.dataset.site); markOk("site-err"); drawClass(); });
     $("idyl").hidden = !(st.site && st.site.idylwood);
     $("wl").hidden = !(st.site && st.site.full);
