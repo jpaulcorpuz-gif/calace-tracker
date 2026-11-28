@@ -1230,7 +1230,7 @@ function loadPdfLib() {
   }));
 }
 let letterBytes = null;
-async function welcomeLetterPdf(s, room) {
+async function builtinLetterPdf(s, room) {   // the original Welcome_Letter_Premium.pdf, with each blank mapped by hand
   const { PDFDocument, StandardFonts, rgb, PDFName, PDFString } = await loadPdfLib();
   if (!letterBytes) { const r = await fetch("assets/welcome-letter.pdf"); if (!r.ok) throw new Error("Couldn't load the Welcome Letter file."); letterBytes = await r.arrayBuffer(); }
   const doc = await PDFDocument.load(letterBytes);
@@ -1281,6 +1281,162 @@ async function welcomeLetterPdf(s, room) {
   else { put(8, { x: 51.8, y: 399.2, size: 12.5, w: 499.8, max: 505, text: lead }); put(8, { x: 51.8, y: 384.1, size: 12.5, w: 47, max: 505, text: `${start}.` }); }
   doc.setTitle(`Welcome Letter – ${name}`);
   return doc.save();
+}
+/* ---------------- Uploaded letter PDF: blanks are found by themselves ----------------
+   Staff upload any PDF with blanks written like {{FIRST_NAME}} or {{START DATE}} (Email Templates › Welcome Letter).
+   For each student the tracker reads the PDF's text, finds every blank (also when a blank breaks across two lines),
+   covers it in the colour behind it and writes the value in the same size, weight and colour. */
+const normKey = k => String(k || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+const LETTER_FIELDS = (() => {
+  const when = s => s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : "To be confirmed";
+  const site = s => { const x = siteOf(s); return x ? String(x.name || x.short_name).replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim() : "To be assigned"; };
+  const start = s => { const c = cohortOf(s); return c ? longDay(c.start_date) : "To be confirmed"; };
+  const list = [
+    [["STUDENT FULL NAME", "FULL NAME", "STUDENT NAME", "NAME"], "Full name", s => [s.first_name, s.last_name].filter(Boolean).join(" ")],
+    [["FIRST NAME", "FIRSTNAME"], "First name", s => s.first_name || ""],
+    [["LAST NAME", "LASTNAME"], "Last name", s => s.last_name || ""],
+    [["START DATE", "OFFICIAL START", "START"], "Start date", start],
+    [["WEEKDAY END DATE", "WEEKDAY END"], "Weekday end date", s => { const c = cohortOf(s); return c ? longDay(cohortEnd(c, "weekday")) : "To be confirmed"; }],
+    [["WEEKEND END DATE", "WEEKEND END"], "Weekend end date", s => { const c = cohortOf(s); return c ? longDay(c.weekend_end || cohortEnd(c, "weekend")) : "To be confirmed"; }],
+    [["END DATE"], "Student's end date", s => endOf(s) ? longDay(endOf(s)) : "To be confirmed"],
+    [["CLINICAL LOCATION AND CLINICAL PREFERENCE", "CLINICAL LOCATION AND PREFERENCE"], "Site and schedule", s => `${site(s)} – ${when(s)} Clinical`],
+    [["CLINICAL LOCATION", "CLINICAL SITE", "CLINICAL FACILITY", "FACILITY", "SITE"], "Clinical site", site],
+    [["CLINICAL ADDRESS", "FACILITY ADDRESS", "SITE ADDRESS", "CLINICAL SITE ADDRESS"], "Clinical site address", s => (siteOf(s) || {}).address || ""],
+    [["CLINICAL PREFERENCE", "CLINICAL SCHEDULE", "SCHEDULE"], "Weekday or weekend", when],
+    [["CLASSROOM LINK", "GOOGLE CLASSROOM LINK", "CLASSROOM URL"], "Google Classroom link", (s, room) => (room && /^https?:\/\//i.test(room.link || "") ? room.link.trim() : "Link will be shared by your instructor"), { link: true }],
+    [["CLASS CODE", "CLASSROOM CODE"], "Class code", (s, room) => (room && room.code) || "will be shared by your instructor"],
+    [["PROGRAM"], "Program", s => lab(PROGRAMS, s.program)],
+    [["EMAIL", "STUDENT EMAIL"], "Email", s => s.email || ""],
+    [["PHONE", "STUDENT PHONE"], "Phone", s => s.phone || ""],
+    [["STUDENT ID"], "Student ID", s => s.student_code || ""],
+    [["TODAY", "DATE", "LETTER DATE"], "Today's date", () => longDay(ISO_TODAY)],
+  ];
+  const map = new Map(); list.forEach(([keys, label, fn, o]) => keys.forEach(k => map.set(k, { label, fn, link: !!(o && o.link) }))); return map;
+})();
+const BLANK_RE = /\{\{?\s*([A-Za-z][A-Za-z0-9_ ]*?)\s*\}\}?/g;
+let pdfjsLib = null;
+async function loadPdfJs() {
+  if (pdfjsLib) return pdfjsLib;
+  const m = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs");
+  m.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs";
+  return (pdfjsLib = m);
+}
+// Groups the PDF's text pieces into blanks: a piece with an unclosed "{{" takes the next pieces, and a stray "{" joins the next one.
+async function findBlanks(bytes) {
+  const pdfjs = await loadPdfJs(), doc = await pdfjs.getDocument({ data: bytes.slice() }).promise, out = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p), tc = await page.getTextContent(), items = tc.items.filter(i => i.str && i.str.length);
+    for (let i = 0; i < items.length; i++) {
+      let unit = [items[i]], text = items[i].str;
+      const open = t => (t.match(/\{\{/g) || []).length > (t.match(/\}\}/g) || []).length;
+      while ((open(text) || /^\s*\{+\s*$/.test(text)) && i + 1 < items.length && unit.length < 4) { i++; unit.push(items[i]); text += (/\s$/.test(text) || /^\s/.test(items[i].str) || /\{$/.test(text) ? "" : " ") + items[i].str; }
+      if (!/[{}]/.test(text)) continue;
+      const keys = []; text.replace(BLANK_RE, (m, k) => { keys.push(normKey(k)); return m; });
+      if (keys.length) out.push({ page: p, page_obj: page, items: unit, text, keys, fonts: unit.map(it => it.fontName), styles: tc.styles });
+    }
+  }
+  return { doc, blanks: out };
+}
+async function uploadedLetterPdf(s, room, cfg) {
+  const { PDFDocument, StandardFonts, rgb, PDFName, PDFString } = await loadPdfLib();
+  const r = await fetch(cfg.url); if (!r.ok) throw new Error("Couldn't load the uploaded letter PDF.");
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const { blanks } = await findBlanks(bytes);
+  const out = await PDFDocument.load(bytes), pages = out.getPages();
+  const fonts = { tb: await out.embedFont(StandardFonts.TimesRomanBold), tr: await out.embedFont(StandardFonts.TimesRoman), hb: await out.embedFont(StandardFonts.HelveticaBold), hr: await out.embedFont(StandardFonts.Helvetica) };
+  const safe = t => String(t || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\x20-\x7e -ÿ–—‘’“”]/g, "");
+  const canvases = new Map(), S2 = 2;
+  const pageCanvas = async (b) => {   // the page drawn once, to read the colours behind and of each blank
+    if (canvases.has(b.page)) return canvases.get(b.page);
+    const vp = b.page_obj.getViewport({ scale: S2 }), c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+    await b.page_obj.render({ canvasContext: c.getContext("2d", { willReadFrequently: true }), viewport: vp }).promise;
+    const v = { ctx: c.getContext("2d", { willReadFrequently: true }), h: vp.height / S2 }; canvases.set(b.page, v); return v;
+  };
+  for (const b of blanks) {
+    let link = null;
+    const text = safe(b.text.replace(BLANK_RE, (m, k) => { const f = LETTER_FIELDS.get(normKey(k)); if (!f) return m; const v = f.fn(s, room); if (f.link && /^https?:/i.test(v)) link = v; return v; }));
+    if (text === safe(b.text)) continue;   // only unknown blanks: leave them as they are
+    const pg = pages[b.page - 1], { width: pw } = pg.getSize(), first = b.items[0], tx = first.transform;
+    const size = Math.hypot(tx[2], tx[3]) || 12, x = tx[4], y = tx[5];
+    const cv = await pageCanvas(b), px = (X, Y) => cv.ctx.getImageData(Math.max(0, Math.round(X * S2)), Math.max(0, Math.round((cv.h - Y) * S2)), 1, 1).data;
+    const bgPx = px(x - 1.5, y + size * 0.3), bg = rgb(bgPx[0] / 255, bgPx[1] / 255, bgPx[2] / 255);
+    const area = cv.ctx.getImageData(Math.round(x * S2), Math.round((cv.h - y - size * 0.8) * S2), Math.max(1, Math.round(first.width * S2)), Math.max(1, Math.round(size * S2))).data;
+    let dark = [40, 40, 40], best = 999; for (let i = 0; i < area.length; i += 4) { const t = area[i] + area[i + 1] + area[i + 2]; if (t < best) { best = t; dark = [area[i], area[i + 1], area[i + 2]]; } }
+    let fname = ""; try { fname = String((b.page_obj.commonObjs.get(first.fontName) || {}).name || ""); } catch (e) {}
+    const bold = /bold|black|heavy|semibold/i.test(fname), serif = /serif/.test((b.styles[first.fontName] || {}).fontFamily || "") && !/sans/i.test((b.styles[first.fontName] || {}).fontFamily || "");
+    const font = serif ? (bold ? fonts.tb : fonts.tr) : (bold ? fonts.hb : fonts.hr);
+    // Cover every piece of the blank's line(s).
+    b.items.forEach(it => { const t2 = it.transform, sz = Math.hypot(t2[2], t2[3]) || size;
+      pg.drawRectangle({ x: t2[4] - 1.5, y: t2[5] - sz * 0.28, width: it.width + 3, height: sz * 1.12, color: bg }); });
+    const sameLine = b.items.filter(it => Math.abs(it.transform[5] - y) < 1).reduce((m, it) => Math.max(m, it.transform[4] + it.width), x);
+    const centered = Math.abs((x + (sameLine - x) / 2) - pw / 2) < 8 && x > 60;
+    const room2 = centered ? pw - 2 * 40 : Math.max(sameLine - x, pw - x - 40);
+    let sz = size; while (sz > 6 && font.widthOfTextAtSize(text, sz) > room2) sz -= 0.25;
+    const w = font.widthOfTextAtSize(text, sz), dx = centered ? pw / 2 - w / 2 : x;
+    const color = rgb(dark[0] / 255, dark[1] / 255, dark[2] / 255);
+    pg.drawText(text, { x: dx, y, size: sz, font, color });
+    if (link) {
+      pg.drawLine({ start: { x: dx, y: y - 1.2 }, end: { x: dx + w, y: y - 1.2 }, thickness: 0.6, color });
+      const annot = out.context.register(out.context.obj({ Type: "Annot", Subtype: "Link", Rect: [dx, y - 3, dx + w, y + sz], Border: [0, 0, 0], A: { Type: "Action", S: "URI", URI: PDFString.of(link) } }));
+      const annots = pg.node.lookup(PDFName.of("Annots")); if (annots) annots.push(annot); else pg.node.set(PDFName.of("Annots"), out.context.obj([annot]));
+    }
+  }
+  out.setTitle(`Welcome Letter – ${safe([s.first_name, s.last_name].filter(Boolean).join(" "))}`);
+  return out.save();
+}
+// Email Templates › Welcome Letter PDF: upload, check which blanks were found, preview, or go back to the original letter.
+function letterPdfBox() {
+  const cfg = S.settings.welcome_letter_pdf, admin = isAdmin();
+  const known = (cfg && cfg.fields) || [], unknown = (cfg && cfg.unknown) || [];
+  return `<div class="onb lpdf"><b>Welcome Letter PDF</b> <span class="small-note">Attached to the Welcome Letter email, filled in for each student.</span>
+    <div class="lpdf-file">${icon("file")}<span><b>${esc(cfg ? cfg.name : "Original letter (Welcome_Letter_Premium.pdf)")}</b>
+      <small>${cfg ? `Uploaded ${esc(fmtDate(String(cfg.at).slice(0, 10)))} by ${esc(cfg.by)} · ${known.length} ${known.length === 1 ? "blank" : "blanks"} found` : "Built in. Upload your own PDF to replace it."}</small></span></div>
+    ${cfg ? `<div class="lpdf-tags">${known.map(k => `<span class="lpdf-tag ok">{{${esc(k)}}} → ${esc((LETTER_FIELDS.get(k) || {}).label || "")}</span>`).join("")}${unknown.map(k => `<span class="lpdf-tag bad" title="Not a field the tracker knows, so it stays as written">{{${esc(k)}}} not recognised</span>`).join("")}</div>` : ""}
+    <div class="lpdf-acts">${admin ? `<button class="ghost" type="button" id="lpdf-up">${cfg ? "Upload a new PDF" : "Upload letter PDF"}</button><input type="file" id="lpdf-file" accept="application/pdf,.pdf" hidden>` : ""}
+      <button class="ghost" type="button" id="lpdf-prev">Preview with a sample student</button>
+      ${admin && cfg ? `<button class="linkish-ink" type="button" id="lpdf-reset">Use the original letter</button>` : ""}
+      <button class="linkish-ink" type="button" id="lpdf-help">Which blanks can I use?</button></div>
+    <div class="lpdf-help" id="lpdf-helpbox" hidden><p class="small-note">Type blanks in your PDF between double curly brackets, in capitals with spaces or underscores, for example <b>{{FIRST_NAME}}</b> or <b>{{START DATE}}</b>. Save the PDF with its text kept as text (not scanned or flattened).</p>
+      <div class="lpdf-tags">${[...new Set([...LETTER_FIELDS.values()].map(f => f.label))].map(l => { const k = [...LETTER_FIELDS.entries()].find(([, f]) => f.label === l)[0]; return `<span class="lpdf-tag">{{${esc(k)}}} · ${esc(l)}</span>`; }).join("")}</div></div>
+    ${admin ? "" : `<p class="small-note">Only admins can change the letter PDF.</p>`}</div>`;
+}
+function wireLetterPdfBox() {
+  if (!$("lpdf-prev")) return;
+  $("lpdf-help").onclick = () => { $("lpdf-helpbox").hidden = !$("lpdf-helpbox").hidden; };
+  $("lpdf-prev").onclick = async () => {
+    const b = $("lpdf-prev"), s = S.students.find(x => x.cohort_id && x.site_id && x.schedule && !x.withdrawn && cohortOf(x) && cohortEnd(cohortOf(x), x.schedule) >= ISO_TODAY) || S.students[0];
+    if (!s) { toast("Add a student first to preview the letter."); return; }
+    b.disabled = true; b.textContent = "Preparing…"; const win = window.open("", "_blank");
+    try { const bytes = await welcomeLetterPdf(s, classroomFor(s)); const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); if (win) win.location.href = url; else window.open(url, "_blank"); setTimeout(() => URL.revokeObjectURL(url), 120000); toast(`Filled in as ${s.first_name} ${s.last_name}.`); }
+    catch (e) { if (win) win.close(); toast(e.message); }
+    b.disabled = false; b.textContent = "Preview with a sample student";
+  };
+  if ($("lpdf-up")) { $("lpdf-up").onclick = () => $("lpdf-file").click(); $("lpdf-file").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { toast("Choose a PDF file."); return; }
+    const b = $("lpdf-up"); b.disabled = true; b.textContent = "Reading the PDF…";
+    try {
+      const { blanks } = await findBlanks(new Uint8Array(await f.arrayBuffer()));
+      const keys = [...new Set(blanks.flatMap(x => x.keys))], fields = keys.filter(k => LETTER_FIELDS.has(k)), unknown = keys.filter(k => !LETTER_FIELDS.has(k));
+      if (!keys.length && !confirm("No blanks like {{FIRST_NAME}} were found in this PDF, so it would be sent the same for every student. Upload it anyway?")) { b.disabled = false; b.textContent = "Upload a new PDF"; return; }
+      b.textContent = "Uploading…";
+      const up = await uploadAsset(f, "letters");
+      const value = { url: up.url, path: up.path, name: f.name, fields, unknown, by: S.me.email, at: new Date().toISOString() };
+      const { error } = await sb.from("settings").upsert({ key: "welcome_letter_pdf", value }); if (error) throw error;
+      S.settings.welcome_letter_pdf = value; renderTemplates();
+      toast(`Letter uploaded: ${fields.length} ${fields.length === 1 ? "blank" : "blanks"} will be filled in${unknown.length ? `, ${unknown.length} not recognised` : ""}. Use Preview to check it.`);
+    } catch (err) { toast(err.message || errText(err)); b.disabled = false; b.textContent = "Upload a new PDF"; }
+  }; }
+  if ($("lpdf-reset")) $("lpdf-reset").onclick = async e => {
+    const b = e.target; if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Use the original letter"; return; }
+    const { error } = await sb.from("settings").delete().eq("key", "welcome_letter_pdf"); if (error) { toast(errText(error)); return; }
+    delete S.settings.welcome_letter_pdf; renderTemplates(); toast("The Welcome Letter uses the original letter again.");
+  };
+}
+// The letter for a student: the uploaded PDF when there is one, otherwise the original letter.
+async function welcomeLetterPdf(s, room) {
+  const cfg = S.settings.welcome_letter_pdf;
+  return cfg && cfg.url ? uploadedLetterPdf(s, room, cfg) : builtinLetterPdf(s, room);
 }
 function bytesToB64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
 const letterName = s => `Welcome Letter - ${[s.first_name, s.last_name].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]/g, "")}.pdf`;
@@ -1615,6 +1771,7 @@ function renderTemplates() {
         const blank = !String(t.body_html || "").replace(/<[^>]+>/g, "").trim();
         return `<div class="tpl-row"><div class="tpl-main"><b>${esc(l)}</b><span class="tpl-subj">${esc(t.subject || "(no subject yet)")}</span>${blank ? `<span class="small-note warn-inline">Not written yet</span>` : ""}</div>
           <div class="tpl-side"><button class="ghost" type="button" data-topen="${t.id}">${edit ? (blank ? "Write it" : "Edit") : "View"}</button></div></div>`; }).join("")}</div>
+      ${letterPdfBox()}
       <div class="onb"><label for="onb-link"><b>Onboarding link</b> <span class="small-note">Used as {onboarding_link} in the Packet</span></label>
         <div class="onb-row"><input id="onb-link" type="url" placeholder="https://…" value="${esc((S.settings.onboarding_link && S.settings.onboarding_link.url) || "")}"${isAdmin() ? "" : " disabled"}>
         ${isAdmin() ? `<button class="ghost" type="button" id="onb-save">Save link</button>` : `<span class="small-note">Only admins can change it.</span>`}</div></div>
@@ -1637,6 +1794,7 @@ function renderTemplates() {
     if (error) { toast(errText(error)); return; }
     S.settings.onboarding_link = value; toast(url ? "Onboarding link saved. The Packet will use it." : "Onboarding link cleared.");
   };
+  wireLetterPdfBox();
   w.querySelectorAll("[data-crsave]").forEach(b => b.onclick = async () => {
     const row = b.closest(".cr-row"), [cohort_id, site_id, schedule] = b.dataset.crsave.split("|");
     b.disabled = true;

@@ -463,3 +463,14 @@ html,body{height:100%;overflow:hidden}
 .cc-calnote p{margin:0 0 4px}
 .cal-hist{margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);display:grid;gap:3px}
 .cal-hist b{color:var(--ink)}
+/* Welcome Letter PDF upload */
+.lpdf{display:flex;flex-direction:column;gap:8px}
+.lpdf-file{display:flex;align-items:center;gap:10px}
+.lpdf-file .ic{width:26px;height:26px;color:var(--accent);flex:none}
+.lpdf-file span{display:flex;flex-direction:column}.lpdf-file small{color:var(--muted);font-size:12.5px}
+.lpdf-tags{display:flex;flex-wrap:wrap;gap:6px}
+.lpdf-tag{font-size:12px;font-weight:600;border-radius:999px;padding:3px 9px;background:var(--paper);border:1px solid var(--line-soft)}
+.lpdf-tag.ok{background:var(--mint);border-color:var(--mint-line);color:var(--accent-ink)}
+.lpdf-tag.bad{background:#FDE6E1;border-color:transparent;color:#B03A26}
+.lpdf-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lpdf-help{background:var(--paper);border-radius:12px;padding:10px 12px}
