@@ -3797,7 +3797,9 @@ async function staffAuth(path, body, method = "POST") {
   const token = (data.session && data.session.access_token) || CFG.supabaseKey;
   const res = await fetch(CFG.supabaseUrl + "/functions/v1/staff-auth/" + path, { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: CFG.supabaseKey }, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
   let j = {}; try { j = await res.json(); } catch (e) {}
+  if (res.status === 401 && path !== "login") { toast("Your session ended. Please sign in again."); await sb.auth.signOut(); throw new Error("Your session ended. Please sign in again."); }
   if (!res.ok) { const err = new Error(j.error || "Sign-in helper didn't answer (" + res.status + ")."); err.info = j; throw err; }
+  if (j.session && path !== "login") await sb.auth.setSession(j.session);
   return j;
 }
 let mustChange = false;

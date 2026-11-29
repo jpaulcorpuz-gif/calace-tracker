@@ -77,6 +77,12 @@ async function login(req: Request) {
 }
 
 // ---------------------------------------------------------------- passwords
+// Changing a password ends that person's existing sessions, so hand back a new one for the page to keep working.
+async function freshSession(email: string, pw: string) {
+  const anon = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false } });
+  const { data, error } = await anon.auth.signInWithPassword({ email, password: await derive(email, pw) });
+  return error || !data.session ? null : { access_token: data.session.access_token, refresh_token: data.session.refresh_token };
+}
 function checkStrength(pw: string) {
   if (pw.length < MIN_LEN) throw new HttpError(400, `Use at least ${MIN_LEN} characters.`);
   if (pw.length > 200) throw new HttpError(400, "That password is too long.");
@@ -90,7 +96,7 @@ async function setPassword(req: Request) {
   if (error) throw new HttpError(500, "Couldn't save your password. Please try again.");
   await db.from("staff").update({ must_change_password: false, password_set_at: new Date().toISOString() }).eq("email", me.email);
   await db.from("activity_log").insert({ user_email: me.email, action: "Password changed", details: "Changed their own sign-in password" });
-  return json(req, { ok: true });
+  return json(req, { ok: true, session: await freshSession(me.email, pw) });
 }
 async function adminSet(req: Request) {
   const me = await caller(req); if (!me.admin) throw new HttpError(403, "Only admins can set passwords.");
@@ -106,7 +112,7 @@ async function adminSet(req: Request) {
   await db.from("staff").update({ must_change_password: email !== me.email, password_set_at: new Date().toISOString() }).eq("email", email);
   await db.from("staff_login_guard").delete().eq("email", email);
   await db.from("activity_log").insert({ user_email: me.email, action: "Password set by admin", student_name: email, details: email === me.email ? "Set their own password" : "Temporary password; they must change it at their next sign-in" });
-  return json(req, { ok: true });
+  return json(req, { ok: true, session: email === me.email ? await freshSession(email, pw) : null });
 }
 async function adminUnlock(req: Request) {
   const me = await caller(req); if (!me.admin) throw new HttpError(403, "Only admins can unlock sign-ins.");
