@@ -619,3 +619,8 @@ html,body{height:100%;overflow:hidden}
 .bub p{font-weight:500}
 .cm-step p b{display:inline}
 .cmp-main b small.cc-tag{display:inline-block;margin-left:6px;vertical-align:1px}
+
+/* Business overview, now part of the Dashboard */
+.home-ov{margin-top:26px;padding-top:20px;border-top:1px dashed var(--line);scroll-margin-top:12px}
+.home-ov>.home-h{margin-bottom:12px}
+.home-ov .ov{padding:0;max-width:none}

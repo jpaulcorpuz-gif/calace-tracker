@@ -51,7 +51,7 @@ const AREAS = [
   ["payments", "Payments", "Record and remove payments"],
   ["programs", "RNA, HHA, BLS, CEU", "Sign-ups for the other programs"],
   ["leads", "Leads & follow-ups", "Unpaid students and follow-up emails"],
-  ["overview", "Business Overview", "Money collected and enrollment charts"],
+  ["overview", "Business Overview", "Money collected and enrollment charts on the Dashboard"],
   ["logs", "Logs", "The full change history"],
   ["schedule", "Schedule", "Calendar of classes, clinicals and events"],
   ["templates", "Email templates", "Compose emails, edit templates, turn automatic emails on or off"],
@@ -68,12 +68,12 @@ function isAdmin() { return !!(S.me && S.me.role === "admin"); }
 function can(area, level = 1) { if (!S.me) return false; if (isAdmin()) return true; return num((S.me.permissions || {})[area]) >= level; }
 function canFlag(f) { return isAdmin() || !!(S.me && (S.me.permissions || {})[f]); }
 function pageAllowed(p) {
-  if (p === "home") return can("cna") || can("training") || can("leads");
+  if (p === "home") return can("cna") || can("training") || can("leads") || can("overview");
   if (p === "schedule") return can("schedule");
   if (p === "students") return can("cna") || can("training");
   if (p === "other") return can("programs");
   if (p === "leads") return can("leads");
-  if (p === "overview") return can("overview");
+  if (p === "overview") return false;   // merged into the Dashboard
   if (p === "log") return can("logs");
   if (p === "staff") return can("staff");
   if (p === "templates") return can("templates");
@@ -152,7 +152,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (["home", "schedule", "leads", "overview", "staff", "templates", "export", "classes", "portal", "comms"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -411,8 +411,7 @@ function renderRail() {
   const paid = paidIds();
   const nLeads = leadList().length;
   $("leads-ct").textContent = nLeads || ""; $("nav-leads").setAttribute("aria-current", S.page === "leads");
-  $("nav-overview").setAttribute("aria-current", S.page === "overview");
-  $("nav-home").setAttribute("aria-current", S.page === "home"); $("nav-home-li").hidden = !pageAllowed("home");
+    $("nav-home").setAttribute("aria-current", S.page === "home"); $("nav-home-li").hidden = !pageAllowed("home");
   $("nav-sched").setAttribute("aria-current", S.page === "schedule"); $("nav-sched-li").hidden = !pageAllowed("schedule");
   $("sched-ct").textContent = (S.events || []).filter(e => e.day === ISO_TODAY).length || "";
   document.querySelectorAll(".rail [data-icon]").forEach(b => { const s = b.querySelector("span"); if (s && !s.querySelector(".ic")) s.insertAdjacentHTML("afterbegin", icon(b.dataset.icon)); });
@@ -421,7 +420,7 @@ function renderRail() {
   $("nav-tpl").setAttribute("aria-current", S.page === "templates"); $("nav-export").setAttribute("aria-current", S.page === "export");
   $("nav-tpl-li").hidden = !can("templates"); $("nav-export-li").hidden = !canFlag("export"); $("tools-group").hidden = !can("templates") && !canFlag("export") && !pageAllowed("classes") && !pageAllowed("portal");
   $("export-ct").textContent = S.exportSet && S.exportSet.keys.length ? S.exportSet.keys.length : "";
-  $("nav-leads-li").hidden = !can("leads"); $("nav-overview-li").hidden = !can("overview"); $("nav-log-li").hidden = !can("logs"); $("nav-staff-li").hidden = !can("staff");
+  $("nav-leads-li").hidden = !can("leads"); $("nav-log-li").hidden = !can("logs"); $("nav-staff-li").hidden = !can("staff");
   const addOk = S.page === "other" ? can("programs", 2) : S.page === "leads" ? (can("cna", 2) || can("leads", 2)) : can("cna", 2);
   $("add-student").hidden = !addOk; $("export-csv").hidden = !canFlag("export");
   // What this person may change, for the stylesheet to hide edit-only controls.
@@ -2671,9 +2670,7 @@ function cohortEnrollment(active, paid) {
     ${past.length ? `<button type="button" class="ce-arch" data-ovarch="1" aria-pressed="${!!S.ovArch}">Archived (${past.length})</button>` : ""}
     <div class="ce-list">${S.ovArch ? past.map(item).join("") : ""}${now.map(item).join("")}</div>`;
 }
-function renderOverview() {
-  const w = $("wrap");
-  if (!S.loaded) { w.innerHTML = `<div class="skel" aria-label="Loading"><i></i><i></i><i></i></div>`; return; }
+function overviewHtml() {
   const range = S.ovRange || "today", paid = paidIds(), byFac = S.ovView === "site";
   // Who paid
   const recent = paymentsIn(range).slice().sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id);
@@ -2702,7 +2699,7 @@ function renderOverview() {
       ${items.map(({ c, rows }) => `<div class="ov-cohort"><h4>${esc(fmtDate(c.start_date))} start <small>${esc(c.program === "in_person" ? "CNA In-Person" : "CNA Hybrid")}</small></h4>${rows.map(([l, list]) => ovBarRow(l, list, max, paid)).join("")}</div>`).join("")}
     </article>`;
   }).join("");
-  w.innerHTML = `<div class="ov">
+  return `<div class="ov">
     <section class="ov-sec"><h2>Money collected</h2>
       <div class="ov-tiles">${ovTile("today", "Today", fmtDate(ISO_TODAY, false))}${ovTile("week", "This week", fmtDate(WEEK_FROM, false) + " – " + fmtDate(WEEK_TO, false))}${ovTile("month", "This month", monthLabel(ISO_TODAY.slice(0, 7)))}${ovTile("last", "Last month", monthLabel(payRange("last")[0].slice(0, 7)))}</div>
       <p class="small-note">By the date each payment was made. Refunds recorded as negative amounts are subtracted.</p></section>
@@ -2716,6 +2713,9 @@ function renderOverview() {
       ${byFac ? cohortEnrollment(active, paid) : `<p class="small-note">In-progress and upcoming start dates. Withdrawn and dropped students aren't counted. Bars share one scale.</p>
         ${monthCards ? `<div class="ov-months">${monthCards}</div>` : `<p class="small-note">No current or upcoming start dates.</p>`}`}</section>
   </div>`;
+}
+// The Business Overview now lives at the bottom of the Dashboard.
+function wireOverview(w) {
   // Remember which start dates are expanded across live updates.
   w.querySelectorAll("details.ce").forEach(d => d.addEventListener("toggle", () => { S.ovOpen = S.ovOpen || new Set(); const id = +d.dataset.ce; if (d.open) S.ovOpen.add(id); else S.ovOpen.delete(id); }));
 }
@@ -2930,13 +2930,13 @@ function renderHome() {
         <section class="hc standing"><div class="ring-wrap">${ring}<span class="ring-pct num">${current.length ? pct + "%" : "—"}</span></div>
           <div><h2>Student standing</h2><p class="hc-sub">${current.length ? `${pct}% of ${current.length} paid students are in good standing` : "No paid students in class right now"}</p>
           <ul class="ring-key"><li><i style="background:var(--accent)"></i>Cleared or ready <b class="num">${good}</b></li><li><i style="background:#EDB04A"></i>Exam hold <b class="num">${exam}</b></li><li><i style="background:var(--hold)"></i>Hold for clinicals <b class="num">${hold}</b></li></ul></div></section>
-        <section class="hc pays"><div class="hc-head"><h2>Payments this week</h2><button type="button" class="hc-go" data-home="overview" aria-label="Open Business Overview">${icon("arrow")}</button></div>
+        <section class="hc pays"><div class="hc-head"><h2>Payments this week</h2><button type="button" class="hc-go" data-home="overview" aria-label="Go to the business overview">${icon("arrow")}</button></div>
           <p class="hc-sub"><b class="num">${money(weekTotal)}</b> collected${change != null ? ` · <span class="${change >= 0 ? "up" : "down"}">${change >= 0 ? "+" : ""}${change}%</span> on last week` : ""}</p>
           ${chart}<div class="wk-key"><span><i class="cur"></i>This week</span><span><i class="prev"></i>Last week</span></div></section>
       </div>
       <section class="home-sec"><div class="home-h"><h2>Start dates <span class="badge">${cohorts.length}</span></h2>${pageAllowed("students") ? `<button type="button" class="view-all" data-home="cna">View all ${icon("arrow")}</button>` : ""}</div>
         <div class="sd-row">${startCards || `<p class="small-note">No upcoming start dates.</p>`}</div></section>
-      <section class="home-sec"><div class="home-h"><h2>Recent payments <span class="badge">${S.payments.length}</span></h2>${pageAllowed("overview") ? `<button type="button" class="view-all" data-home="overview">View all ${icon("arrow")}</button>` : ""}</div>
+      <section class="home-sec"><div class="home-h"><h2>Recent payments <span class="badge">${S.payments.length}</span></h2>${can("overview") ? `<button type="button" class="view-all" data-home="overview">View all ${icon("arrow")}</button>` : ""}</div>
         <div class="rp-list">${payRows || `<p class="small-note">No payments recorded yet.</p>`}</div></section>
     </div>
     <aside class="home-side">
@@ -2947,14 +2947,17 @@ function renderHome() {
       <div class="ra-list">${acts || `<p class="small-note">Nothing logged yet.</p>`}</div>
       ${pageAllowed("log") ? `<button type="button" class="more-btn" data-home="log">View all activity</button>` : ""}
     </aside>
-  </div>`;
+  </div>
+  ${can("overview") ? `<div class="home-ov" id="home-ov"><div class="home-h"><div><h2>Business overview</h2><p class="hc-sub">CNA students and payments as of ${esc(fmtDate(ISO_TODAY))}. Updates live as staff record changes.</p></div></div>${overviewHtml()}</div>` : ""}`;
+  if (can("overview")) wireOverview(w);
 }
+function rerenderKeepScroll() { const w = $("wrap"), y = w.scrollTop; renderMain(); w.scrollTop = y; }
 function homeAction(t) {
   const a = t.dataset.home, id = t.dataset.id;
   const go = (page, extra) => { closeDrawer(); Object.assign(S, extra || {}); S.page = page; try { localStorage.setItem("calace.program", page === "students" ? S.program : page); } catch (e) {} render(); routeAnim(); };
   if (a === "cohort") return go("students", { program: t.dataset.cprog, cohort: String(id), status: "paid", sched: "", loc: "", q: "" });
   if (a === "cna") return go("students");
-  if (a === "overview") return go("overview");
+  if (a === "overview") { const o = $("home-ov"); if (o) o.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
   if (a === "leads") return go("leads");
   if (a === "log") return go("log");
   if (a === "pay") return openDrawer(id, "pay");
@@ -3239,7 +3242,7 @@ function openEvent(id, defaults) {
   setTimeout(() => $("ev-title").focus(), 50);
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "staff") renderStaff(); else if (S.page === "overview") renderOverview(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -3969,9 +3972,9 @@ document.addEventListener("click", async e => {
   if (t.dataset.page === "home") { closeDrawer(); S.page = "home"; try { localStorage.setItem("calace.program", "home"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.home) { homeAction(t); return; }
   if (t.dataset.page === "overview") { closeDrawer(); S.page = "overview"; try { localStorage.setItem("calace.program", "overview"); } catch (err) {} render(); routeAnim(); return; }
-  if (t.dataset.ovr) { S.ovRange = t.dataset.ovr; renderOverview(); return; }
-  if (t.dataset.ovarch) { S.ovArch = !S.ovArch; renderOverview(); return; }
-  if (t.dataset.ovview) { S.ovView = t.dataset.ovview; try { localStorage.setItem("calace.ovView", S.ovView); } catch (err) {} renderOverview(); return; }
+  if (t.dataset.ovr) { S.ovRange = t.dataset.ovr; rerenderKeepScroll(); return; }
+  if (t.dataset.ovarch) { S.ovArch = !S.ovArch; rerenderKeepScroll(); return; }
+  if (t.dataset.ovview) { S.ovView = t.dataset.ovview; try { localStorage.setItem("calace.ovView", S.ovView); } catch (err) {} rerenderKeepScroll(); return; }
   if (t.dataset.ovstu) { openDrawer(t.dataset.ovstu, "pay"); return; }
   if (t.dataset.page === "leads") { closeDrawer(); S.page = "leads"; S.q = ""; $("q").value = ""; try { localStorage.setItem("calace.program", "leads"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.lview) { S.lview = (S.lview === t.dataset.lview && t.closest("#ledger")) ? "all" : t.dataset.lview; render(); routeAnim(); return; }
