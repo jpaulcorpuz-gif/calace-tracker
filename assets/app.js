@@ -182,7 +182,7 @@ const ICONS = {
 };
 function icon(n, cls) { return `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`; }
 function initials(name) { const p = String(name || "").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/); return ((p[0] || "?")[0] + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase(); }
-const AV_COLORS = ["#CDEFE1", "#FDE7C8", "#DDE5FB", "#F9D9D3", "#E5DBF7", "#D3EEF5", "#F4E6B8"];
+const AV_COLORS = ["#D1FAE5", "#FDE7C8", "#DDE5FB", "#F9D9D3", "#E5DBF7", "#D3EEF5", "#F4E6B8"];
 function avColor(key) { let h = 0; for (const ch of String(key || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return AV_COLORS[h % AV_COLORS.length]; }
 function avatar(name, key) { return `<span class="av" style="--av:${avColor(key || name)}" aria-hidden="true">${esc(initials(name))}</span>`; }
 function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -2570,7 +2570,7 @@ async function saveStaff() {
 /* ---------------- Dashboard ----------------
    Standing ring and this week's payments up top, the next start dates as cards, recent payments as rows,
    and a right column with the newest students and the latest activity. Everything comes from data already loaded. */
-const METHOD_TILE = { stripe: "#6E62E5", zelle: "#8A4FD8", cash: "#22B07D", terminal: "#E9A23B", check: "#E0533C" };
+const METHOD_TILE = { stripe: "#6E62E5", zelle: "#8A4FD8", cash: "#0F766E", terminal: "#E9A23B", check: "#E0533C" };
 function smoothPath(pts) {
   if (!pts.length) return "";
   let d = `M${pts[0][0]},${pts[0][1]}`;
@@ -2680,7 +2680,7 @@ function homeAction(t) {
 /* ---------------- Schedule ----------------
    A month calendar of classes, clinicals and events (public.schedule_events), with CNA start and end dates shown
    automatically. Click a day for its agenda; click an entry to change or remove it. Repeating entries are one row per day. */
-const SCHED_KINDS = [["theory", "Theory class", "#22B07D"], ["clinical", "Clinical", "#2E86DE"], ["orientation", "Orientation", "#8E5BD8"], ["exam", "Exam / skills test", "#E9A23B"],
+const SCHED_KINDS = [["theory", "Theory class", "#0F766E"], ["clinical", "Clinical", "#2E86DE"], ["orientation", "Orientation", "#8E5BD8"], ["exam", "Exam / skills test", "#E9A23B"],
   ["ceu", "CEU class", "#5B6CE0"], ["bls", "BLS class", "#E0533C"], ["event", "Event / meeting", "#D6589B"], ["other", "Other", "#8A979C"]];
 const SCHED_PROGRAMS = [["", "No program"], ["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"], ["rna", "RNA"], ["hha", "HHA"], ["bls", "BLS"], ["ceu", "CEU"]];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

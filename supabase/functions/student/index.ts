@@ -80,7 +80,7 @@ const b64u = (s: string) => { const b = new TextEncoder().encode(s); let x = "";
 const b64 = (s: string) => { const b = new TextEncoder().encode(s); let x = ""; for (const c of b) x += String.fromCharCode(c); return btoa(x); };
 async function sendCode(to: string, first: string, code: string, g: { value: string; account: string }) {
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1e252d"><p>Hi ${first || "there"},</p><p>Your CAL ACE student dashboard sign-in code is:</p>
-    <p style="font-size:30px;font-weight:bold;letter-spacing:6px;color:#164E45;margin:12px 0">${code}</p><p>It works for one hour. If you didn't ask for it, you can ignore this email.</p><p>CAL ACE Nursing Academy</p></div>`;
+    <p style="font-size:30px;font-weight:bold;letter-spacing:6px;color:#0F766E;margin:12px 0">${code}</p><p>It works for one hour. If you didn't ask for it, you can ignore this email.</p><p>CAL ACE Nursing Academy</p></div>`;
   const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(`Your CAL ACE sign-in code: ${code}`)}?=`, "MIME-Version: 1.0",
     "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
   const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64u(raw) }) });
