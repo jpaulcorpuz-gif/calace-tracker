@@ -24,6 +24,7 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    up: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>'
   }[n] || "");
   const svg = (n, cls) => `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon(n)}</svg>`;
@@ -203,12 +204,28 @@
     const { requirements: reqs, documents, student: s } = DATA, done = reqs.filter(r => r.done).length;
     const links = { form_283b: ["Fill in the 283B form", "https://pdf.ac/mWRl_3np"], live_scan: ["Live Scan form", "https://calacenursingacademy.com/forms/"], tb_test: ["Forms and instructions", "https://calacenursingacademy.com/forms/"], physical_exam: ["Physical exam form", "https://calacenursingacademy.com/forms/"] };
     pane(`<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length} done</small></h2>
-        <p class="muted">Complete these before your first clinical day. The office ticks each one when it's received and checked.</p>
-        <div class="reqs">${reqs.map(r => `<div class="req${r.done ? " done" : ""}"><span class="st-ic">${r.done ? svg("check") : ""}</span><span><b>${esc(r.label)}</b><small>${esc(r.done ? "Received" : r.help)}</small>
-          ${!r.done && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span></div>`).join("")}
+        <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.</p>
+        <div class="reqs">${reqs.map(r => `<div class="req${r.done ? " done" : ""}"><span class="st-ic">${r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}</b>
+          <small>${esc(r.done ? (r.file ? "Received: " + r.file : "Received") : r.help)}</small>
+          ${!r.done && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
+          ${r.upload ? `<label class="btn ${r.done ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${r.done ? "Replace" : "Upload"}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("")}
           <div class="req${s.oasys_status && s.oasys_status !== "Not started" ? " done" : ""}"><span class="st-ic">${s.oasys_status && s.oasys_status !== "Not started" ? svg("check") : ""}</span><span><b>OASYS Application number</b><small>${esc(s.oasys_status && s.oasys_status !== "Not started" ? s.oasys_status : "Apply on OASYS, then send us your application number.")}</small>${!s.oasys_status || s.oasys_status === "Not started" ? `<a href="https://calacenursingacademy.com/oasys" target="_blank" rel="noopener">How to apply on OASYS ›</a>` : ""}</span></div></div></div>
-      <div class="card"><h2>Send your documents</h2><p>Email clear, readable copies (no blur, glare or cut-off edges) to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}"><b>docs@cna.school</b></a>, with your full name in the subject.</p></div>
-      <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg("check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}</div>`);
+      <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg("check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
+        <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`);
+    document.querySelectorAll("[data-up] input").forEach(inp => inp.onchange = async () => {
+      const f = inp.files[0], lab = inp.closest("[data-up]"), key = lab.dataset.up; inp.value = ""; if (!f) return;
+      if (f.size > 10 * 1024 * 1024) { toast("That file is over 10 MB. Try a smaller photo or a PDF."); return; }
+      if (f.type && !/^(application\/pdf|image\/)/.test(f.type)) { toast("Upload a PDF or a photo."); return; }
+      const label = (reqs.find(r => r.key === key) || {}).label || "Document";
+      document.querySelectorAll("[data-up]").forEach(b => b.classList.add("busy")); lab.querySelector("span").textContent = "Uploading…";
+      try {
+        const fd = new FormData(); fd.append("requirement", key); fd.append("file", f, f.name || "upload");
+        const { data } = await sb.auth.getSession();
+        const r = await fetch(API + "upload", { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token) }, body: fd });
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "The upload didn't go through. Please try again.");
+        DATA = await api("me"); requirements(); toast(`${label} uploaded. Thank you!`);
+      } catch (e) { toast(e.message); document.querySelectorAll("[data-up]").forEach(b => b.classList.remove("busy")); lab.querySelector("span").textContent = (reqs.find(r => r.key === key) || {}).done ? "Replace" : "Upload"; }
+    });
   }
 
   // ---------------------------------------------------------------- Announcements

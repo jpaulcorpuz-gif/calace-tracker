@@ -5,6 +5,7 @@
 //   POST start    { email }   make sure the student can sign in, and send a sign-in code (Gmail if connected)
 //   GET  me                   everything the dashboard shows
 //   POST profile  { phone, address, emergency_name, emergency_phone }   the student's own contact details
+//   POST upload   multipart: requirement, file   a requirement document into its Google Drive folder
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -152,7 +153,7 @@ async function dashboard(req: Request) {
     site: site ? { name: String(site.name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address, city: site.city, kind: site.kind } : null,
     classroom: room && (room.link || room.code) ? room : null,
     days: days ?? [], track,
-    requirements: REQS.map(([k, label, help]) => ({ key: k, label, help, done: !!s[k] })),
+    requirements: REQS.map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: (files ?? []).find(f => f.kind === REQ_TO_KIND[k])?.file_name ?? null })),
     progress: { theory: !!s.theory_attendance, clinical: !!s.clinical_attendance, quizzes: !!s.quizzes, final_exam: !!s.final_exam, skills: !!s.skills_checklist },
     payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
       options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })) },
@@ -160,6 +161,56 @@ async function dashboard(req: Request) {
     announcements: annList,
     today: t,
   });
+}
+
+// ---------------------------------------------------------------- requirement uploads
+// Same as a staff upload from the tracker: the file goes into that document's Google Drive folder as
+// "{First Last} - {Start Date}.ext", the database ticks the requirement, and the student's earlier file for it goes to Drive's trash.
+const UPLOAD_KINDS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID" };
+const REQ_TO_KIND: Record<string, string> = { live_scan: "live_scan", form_283b: "283b_signed", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id" };
+const UP_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
+let dtoken: { value: string; exp: number } | null = null;
+async function driveToken(): Promise<string> {
+  if (dtoken && dtoken.exp > Date.now() + 60_000) return dtoken.value;
+  const { data } = await db.from("drive_connection").select("refresh_token").eq("id", 1).maybeSingle();
+  if (!data?.refresh_token) throw new HttpError(503, "Uploads are paused right now. Email your document to docs@cna.school instead.");
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: data.refresh_token, grant_type: "refresh_token" }) });
+  const j = await r.json(); if (!r.ok) throw new HttpError(503, "Uploads are paused right now. Email your document to docs@cna.school instead.");
+  dtoken = { value: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 }; return dtoken.value;
+}
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const long = (iso: string | null) => { if (!iso) return "No start date"; const [y, m, d] = iso.split("-").map(Number); return `${MONTHS[m - 1]} ${d}, ${y}`; };
+const extOf = (name: string, type: string) => { const m = name.match(/\.([A-Za-z0-9]{1,5})$/); return m ? "." + m[1].toLowerCase() : ({ "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/heif": ".heif", "image/webp": ".webp" } as Record<string, string>)[type] ?? ""; };
+async function trash(token: string, id: string | null) { if (id) await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true`, { method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }) }).catch(() => null); }
+async function upload(req: Request) {
+  const s = await me(req);
+  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
+  const form = await req.formData();
+  const kind = REQ_TO_KIND[String(form.get("requirement") ?? "")], file = form.get("file");
+  if (!kind) throw new HttpError(400, "This requirement can't be uploaded here.");
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose a file to upload.");
+  if (file.size > 10 * 1024 * 1024) throw new HttpError(413, "Files can be up to 10 MB. Try a smaller photo or a PDF.");
+  if (file.type && !UP_TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF or a photo (JPG, PNG or HEIC).");
+  const { data: fs } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
+  const folder = ((fs?.value ?? {}) as Record<string, { id: string; name: string }>)[kind];
+  if (!folder?.id) throw new HttpError(503, `Uploads for ${UPLOAD_KINDS[kind]} aren't set up yet. Email it to docs@cna.school instead.`);
+  const { data: c } = s.cohort_id ? await db.from("cohorts").select("start_date").eq("id", s.cohort_id).maybeSingle() : { data: null };
+  const full = `${s.first_name} ${s.last_name}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+  const name = `${full} - ${long(c?.start_date ?? null)}${extOf(file.name, file.type)}`, type = file.type || "application/octet-stream";
+  const token = await driveToken(), boundary = "calace" + crypto.randomUUID().replace(/-/g, "");
+  const meta = JSON.stringify({ name, parents: [folder.id], mimeType: type, description: `Uploaded by the student (${s.email}) from the student dashboard${s.student_code ? " for " + s.student_code : ""}` });
+  const up = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,size", {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    body: new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`, file, `\r\n--${boundary}--`]) });
+  if (!up.ok) { console.error("drive upload", up.status, await up.text().catch(() => "")); throw new HttpError(502, "We couldn't save your file just now. Try again in a minute, or email it to docs@cna.school."); }
+  const g = await up.json();
+  const { data: old } = await db.from("student_files").select("id, drive_file_id").eq("student_id", s.id).eq("kind", kind);
+  const { error } = await db.from("student_files").insert({ student_id: s.id, kind, url: g.webViewLink, file_name: g.name, size_bytes: Number(g.size ?? file.size), drive_file_id: g.id, uploaded_by: `Student: ${s.email}` });
+  if (error) { await trash(token, g.id); console.error(error); throw new HttpError(500, "We couldn't save your file just now. Please try again."); }
+  for (const o of old ?? []) { await trash(token, o.drive_file_id); await db.from("student_files").delete().eq("id", o.id); }
+  await db.from("activity_log").insert({ user_email: String(s.email), action: "Student uploaded a document", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${UPLOAD_KINDS[kind]} from the student dashboard: ${g.name}` });
+  return json(req, { ok: true, name: g.name, replaced: (old ?? []).length });
 }
 
 async function profile(req: Request) {
@@ -185,6 +236,7 @@ Deno.serve(async (req) => {
     if (route === "start" && req.method === "POST") return await start(req);
     if (route === "me" && req.method === "GET") return await dashboard(req);
     if (route === "profile" && req.method === "POST") return await profile(req);
+    if (route === "upload" && req.method === "POST") return await upload(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;
