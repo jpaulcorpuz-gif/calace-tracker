@@ -9,6 +9,7 @@
   const wk = iso => dt(iso).toLocaleDateString("en-US", { weekday: "long" });
   const nice = iso => dt(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   let OPT = null, MONTHSEL = "", force = false;
+  const PICK = (new URLSearchParams(location.search).get("date") || "").match(/^\d{4}-\d{2}-\d{2}$/) ? new URLSearchParams(location.search).get("date") : "";
   const picked = new Set();
   const call = async (path, body) => {
     const r = await fetch(FN + path, { method: body ? "POST" : "GET", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + CFG.supabaseKey, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -33,6 +34,7 @@
     const times = [...new Set(OPT.classes.map(c => c.time))]; if (times.length === 1) $("f-when").textContent = `Classes at ${times[0]}`;
     if (!OPT.open) { $("days").innerHTML = `<div class="empty"><b>Registration is closed right now.</b><br>Please check back soon, or text ${esc(OPT.text_number)}.</div>`; $("go").disabled = true; return; }
     renderDays(); renderSum();
+    if (PICK && !keep) { const el = document.querySelector(`.day[data-day="${PICK}"]`); if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "center" }), 300); }
   }
 
   function byDay() { const m = new Map(); OPT.classes.forEach(c => (m.get(c.day) || m.set(c.day, []).get(c.day)).push(c)); return m; }
@@ -44,7 +46,7 @@
     if (!days.size) { $("days").innerHTML = `<div class="empty"><b>No CEU classes are scheduled right now.</b><br>New dates are added regularly. Please check back soon.</div>`; return; }
     $("days").innerHTML = [...days.entries()].filter(([d]) => !MONTHSEL || d.startsWith(MONTHSEL)).map(([day, list]) => {
       const units = list.filter(c => picked.has(c.id)).reduce((a, c) => a + c.units, 0);
-      return `<div class="day${units ? " on" : ""}">
+      return `<div class="day${units ? " on" : ""}${PICK === day ? " pick" : ""}" data-day="${day}">
         <div class="day-h"><span class="cal"><i>${MON[+day.slice(5, 7) - 1]}</i><b>${+day.slice(8)}</b></span>
           <div><strong>${esc(wk(day))}, ${esc(MONTH[+day.slice(5, 7) - 1])} ${+day.slice(8)}</strong><small>${esc(list[0].time)} · ${list.length} ${list.length === 1 ? "topic" : "topics"}${units ? ` · ${units} units picked` : ""}</small></div></div>
         <div class="topics">${list.map(c => {

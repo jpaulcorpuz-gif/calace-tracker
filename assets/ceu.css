@@ -162,3 +162,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 .topic-pick{display:grid;gap:8px;margin:0 0 12px}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:var(--teal-deep);color:#fff;border-radius:12px;padding:10px 16px;font-weight:700;opacity:0;transition:.25s;z-index:60;pointer-events:none}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+.day.pick{border-color:var(--amber);box-shadow:0 0 0 3px color-mix(in srgb,var(--amber) 35%,transparent)}
+.day.pick .day-h{background:var(--amber-soft)}
+.mini-links{font-size:13.5px;color:var(--muted)}.mini-links a{font-weight:700}

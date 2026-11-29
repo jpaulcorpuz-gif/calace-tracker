@@ -2042,12 +2042,12 @@ function renderClasses() {
 const BLS_URL = "https://jpaulcorpuz-gif.github.io/bls/";
 const HHA_URL = "https://jpaulcorpuz-gif.github.io/hha/";
 const RNA_URL = "https://jpaulcorpuz-gif.github.io/rna/";
-const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";
+const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/register/", CEU_INFO_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";
 function ceuCount(id) { const rows = OT.rows.ceu_registrations; return rows ? rows.filter(r => (r.class_ids || []).includes(id) && !(r.data || {}).Cancelled).length : null; }
 function ceuBox() {
   const link = (label, url) => `<div class="cc-reg"><span>${icon("link")}<span><b>${esc(label)}</b><small>${esc(url)}</small></span></span>
     <span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(url)}">Copy link</button><a class="ghost btnlink" href="${esc(url)}" target="_blank" rel="noopener">Open</a></span></div>`;
-  return link("CEU Registration page", CEU_URL) + link("Instructor check-in page (phone)", CEU_CHECKIN_URL)
+  return link("CEU page (requirements, schedule, topics)", CEU_INFO_URL) + link("CEU Registration page", CEU_URL) + link("Instructor check-in page (phone)", CEU_CHECKIN_URL)
     + `<div class="cc-cal"><div class="cc-cal-h"><span>${icon("shield")}<span><b>Check-in PIN</b><small id="ceu-pinstat">Checking…</small></span></span></div>
       ${isAdmin() ? `<div class="cc-pin"><input type="password" id="ceu-pin" placeholder="New PIN (4+ characters)" autocomplete="new-password" aria-label="New check-in PIN"><button class="ghost" type="button" id="ceu-pinset">Set PIN</button>
         <button class="ghost" type="button" id="ceu-pull" title="Copies sign-ups the old Apps Script form added to Project1">Bring in old-form sign-ups</button></div>
