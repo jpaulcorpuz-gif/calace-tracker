@@ -2452,7 +2452,7 @@ function renderStaff() {
         ${sel("sa-role", "Role", "office", ROLES.filter(([k]) => k !== "admin" || isAdmin()))}
         <button class="primary" type="submit" id="sa-go">Add</button><span class="err" id="sa-err" hidden></span>
       </form>
-      <p class="small-note">They sign in at the tracker's address with this email; a one-time sign-in link is emailed to them. Their role sets their starting access, which you can change below.</p></section>` : ""}
+      <p class="small-note">They sign in at the tracker's address with this email and a password. After adding them, open "Change access" and set a temporary password; they choose their own at first sign-in. Their role sets their starting access, which you can change below.</p></section>` : ""}
     <section class="ov-sec"><h2>Staff <span class="cnt">${staffList.length}</span></h2>
       <div class="ov-tablewrap staff-wrap"><table class="ledger-table staff-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th>Status</th><th></th></tr></thead><tbody>
       ${staffList.map(m => `<tr class="${m.active ? "" : "off"}"><td><b>${esc(m.full_name || "—")}</b>${S.me && m.email === S.me.email ? ` <span class="flag wl">You</span>` : ""}</td><td>${esc(m.email)}</td>
@@ -2491,6 +2491,11 @@ function openStaff(email) {
       <section><h3>Access</h3><table class="perm-table"><thead><tr><th></th><th>None</th><th>View</th><th>Edit</th></tr></thead><tbody id="st-matrix">${matrix(m.role)}</tbody></table>
         <div class="checks" style="margin-top:12px">${chk("st-delete", "Can delete students and sign-ups", !!p.delete)}${chk("st-export", "Can export CSV", !!p.export)}</div></section>
       <section>${chk("st-active", "Can sign in (untick to turn off their access without removing them)", m.active)}${self ? `<p class="small-note">This is you. The tracker always keeps at least one active admin.</p>` : ""}</section>
+      ${isAdmin() ? `<section><h3>Password</h3><p class="small-note" id="st-pwstat">Checking sign-in status…</p>
+        <div class="fg">${field("st-pw", self ? "New password for you" : "Temporary password", "", "password")}</div>
+        <p style="margin-top:8px"><button class="ghost" type="button" id="st-pwgo">${self ? "Change my password" : "Set temporary password"}</button>
+          <button class="ghost" type="button" id="st-unlock" hidden>Unlock sign-in</button> <span class="err" id="st-pwerr" hidden></span></p>
+        <p class="small-note">${self ? "You'll use the new password next time you sign in." : "Give them this password yourself (not by email). They'll be asked to choose their own the first time they sign in. Setting it also clears a lock."}</p></section>` : ""}
     </form>
     <div class="df"><button class="primary" type="button" id="st-save">Save access</button><button class="ghost" type="button" data-close="1">Cancel</button>
       ${self ? "" : `<button class="danger" type="button" id="st-del">Remove from staff</button>`}<span class="err" id="save-err" hidden></span></div>
@@ -2504,12 +2509,43 @@ function openStaff(email) {
     syncAdmin();
   });
   syncAdmin();
+  if ($("st-pwgo")) wireStaffPassword(m, self);
   $("stf").addEventListener("submit", e => e.preventDefault());
   $("st-save").onclick = saveStaff;
   if ($("st-del")) $("st-del").onclick = () => {
     $("st-del").outerHTML = `<span class="confirm" id="confirm">Remove ${esc(m.full_name || m.email)}? They won't be able to sign in. <button type="button" id="del-yes">Remove</button><button type="button" class="no" id="del-no">Keep</button></span>`;
     $("del-no").onclick = () => openStaff(email);
     $("del-yes").onclick = async () => { const { error } = await sb.from("staff").delete().eq("email", email); if (error) { const er = $("save-err"); er.hidden = false; er.textContent = errText(error); return; } closeDrawer(); toast(`Removed ${m.full_name || m.email} from staff`); loadStaff(); };
+  };
+}
+function wireStaffPassword(m, self) {
+  const stat = $("st-pwstat"), er = $("st-pwerr"), pw = $("st-pw");
+  pw.autocomplete = "new-password";
+  const refresh = async () => {
+    try {
+      const r = await staffAuth("status", null, "GET"), x = (r.staff || []).find(s => s.email === m.email) || {};
+      if (!$("st-pwstat")) return;
+      const bits = [x.has_password ? (x.must_change ? "Has a temporary password (must change it at sign-in)." : "Has a password.") : "No password yet — they can't sign in until you set one."];
+      if (x.locked_until) bits.push(`Locked after 3 wrong passwords until ${new Date(x.locked_until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`);
+      else if (x.failures) bits.push(`${x.failures} wrong ${x.failures === 1 ? "try" : "tries"} recently.`);
+      stat.textContent = bits.join(" "); $("st-unlock").hidden = !x.locked_until;
+    } catch (e) { if ($("st-pwstat")) stat.textContent = "Couldn't check sign-in status: " + e.message; }
+  };
+  refresh();
+  $("st-pwgo").onclick = async () => {
+    er.hidden = true;
+    const v = pw.value;
+    if (v.length < 8) { er.hidden = false; er.textContent = "Use at least 8 characters."; return; }
+    $("st-pwgo").disabled = true;
+    try {
+      if (self) await staffAuth("set-password", { password: v }); else await staffAuth("admin-set", { email: m.email, password: v });
+      pw.value = ""; toast(self ? "Your password is changed." : `Temporary password set for ${m.full_name || m.email}.`); refresh();
+    } catch (e) { er.hidden = false; er.textContent = e.message; }
+    $("st-pwgo").disabled = false;
+  };
+  $("st-unlock").onclick = async () => {
+    try { await staffAuth("admin-unlock", { email: m.email }); toast(`Unlocked ${m.full_name || m.email}.`); refresh(); }
+    catch (e) { er.hidden = false; er.textContent = e.message; }
   };
 }
 async function saveStaff() {
@@ -3755,26 +3791,60 @@ function exportCsv() {
 
 /* ---------------- Sign-in ---------------- */
 function showGate(html) { $("app").hidden = true; $("gate").hidden = false; $("gate-body").innerHTML = html; }
+// Staff sign in with email + password through the staff-auth function: 3 wrong passwords lock that email for 30 minutes.
+async function staffAuth(path, body, method = "POST") {
+  const { data } = await sb.auth.getSession();
+  const token = (data.session && data.session.access_token) || CFG.supabaseKey;
+  const res = await fetch(CFG.supabaseUrl + "/functions/v1/staff-auth/" + path, { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: CFG.supabaseKey }, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
+  let j = {}; try { j = await res.json(); } catch (e) {}
+  if (!res.ok) { const err = new Error(j.error || "Sign-in helper didn't answer (" + res.status + ")."); err.info = j; throw err; }
+  return j;
+}
+let mustChange = false;
 function gateSignIn(msg) {
-  showGate(`<h1>Sign in to the tracker</h1><p>Enter your staff email. We'll send you a one-time sign-in link.</p>
-    <form id="gate-form"><div class="f"><label for="gate-email">Email</label><input id="gate-email" type="email" autocomplete="email" required></div>
-    <button class="primary" type="submit" id="gate-send">Send sign-in link</button><span class="err" id="gate-err"${msg ? "" : " hidden"}>${esc(msg || "")}</span></form>`);
+  showGate(`<h1>Sign in to the tracker</h1><p>Use your staff email and password.</p>
+    <form id="gate-form"><div class="f"><label for="gate-email">Email</label><input id="gate-email" type="email" autocomplete="username" required></div>
+    <div class="f"><label for="gate-pw">Password</label><input id="gate-pw" type="password" autocomplete="current-password" required></div>
+    <button class="primary" type="submit" id="gate-send">Sign in</button><span class="err" id="gate-err"${msg ? "" : " hidden"}>${esc(msg || "")}</span>
+    <p class="small-note" style="margin-top:12px">Forgot your password? Ask an admin to set a new one for you. After 3 wrong passwords the account locks for 30 minutes.</p></form>`);
   $("gate-form").addEventListener("submit", async e => {
     e.preventDefault();
-    const email = $("gate-email").value.trim().toLowerCase(), btn = $("gate-send");
-    btn.disabled = true; btn.textContent = "Sending…";
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) {
-      btn.disabled = false; btn.textContent = "Send sign-in link";
-      const er = $("gate-err"); er.hidden = false;
-      er.textContent = /rate limit|seconds/i.test(error.message) ? "Too many sign-in emails were sent recently. Wait a few minutes, then try again." : errText(error);
-      return;
+    const email = $("gate-email").value.trim().toLowerCase(), password = $("gate-pw").value, btn = $("gate-send"), er = $("gate-err");
+    btn.disabled = true; btn.textContent = "Signing in…"; er.hidden = true;
+    try {
+      const r = await staffAuth("login", { email, password });
+      mustChange = !!r.must_change;
+      const { error } = await sb.auth.setSession(r.session);
+      if (error) throw error;
+    } catch (x) {
+      btn.disabled = false; btn.textContent = "Sign in"; er.hidden = false; er.textContent = x.message || errText(x);
+      $("gate-pw").value = ""; shake(btn); $("gate-pw").focus();
     }
-    $("gate-body").innerHTML = `<h1>Check your email</h1><div class="sent">We sent a sign-in link to <b>${esc(email)}</b>. Open it on this device. It works once and expires in an hour.</div>
-      <p style="margin-top:14px"><button class="ghost" type="button" id="gate-again">Use a different email</button></p>`;
-    $("gate-again").onclick = () => gateSignIn();
   });
   setTimeout(() => $("gate-email") && $("gate-email").focus(), 50);
+}
+// Shown after sign-in when an admin gave a temporary password, or when this staff member has never set one.
+function gateSetPassword(staff, session) {
+  const temp = !!staff.must_change_password || mustChange;
+  showGate(`<h1>${temp ? "Choose a new password" : "Set your password"}</h1>
+    <p>${temp ? "You signed in with a temporary password. Choose your own before you continue." : "The tracker now signs in with email and password instead of an emailed link. Choose a password for <b>" + esc(staff.email) + "</b>."}</p>
+    <form id="gate-form"><input type="email" autocomplete="username" value="${esc(staff.email)}" hidden>
+    <div class="f"><label for="gate-pw1">New password</label><input id="gate-pw1" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="f"><label for="gate-pw2">Type it again</label><input id="gate-pw2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <button class="primary" type="submit" id="gate-send">Save password</button> <button class="ghost" type="button" id="gate-out">Sign out</button>
+    <span class="err" id="gate-err" hidden></span><p class="small-note" style="margin-top:12px">At least 8 characters.</p></form>`);
+  $("gate-out").onclick = async () => { await sb.auth.signOut(); };
+  $("gate-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const a = $("gate-pw1").value, b = $("gate-pw2").value, btn = $("gate-send"), er = $("gate-err");
+    const fail = m => { er.hidden = false; er.textContent = m; shake(btn); };
+    if (a.length < 8) return fail("Use at least 8 characters.");
+    if (a !== b) return fail("The two passwords don't match.");
+    btn.disabled = true; btn.textContent = "Saving…";
+    try { await staffAuth("set-password", { password: a }); mustChange = false; toast("Password saved. Use it next time you sign in."); start(session); }
+    catch (x) { btn.disabled = false; btn.textContent = "Save password"; fail(x.message); }
+  });
+  setTimeout(() => $("gate-pw1") && $("gate-pw1").focus(), 50);
 }
 function gateNotStaff(email) {
   showGate(`<h1>You're not on the staff list yet</h1><p>You're signed in as <b>${esc(email)}</b>, but this address can't open the tracker. Ask an admin to add it, then sign in again.</p>
@@ -3785,7 +3855,10 @@ async function start(session) {
   const email = (session.user.email || "").toLowerCase();
   const { data: staff, error } = await sb.from("staff").select("*").eq("email", email).maybeSingle();
   if (error || !staff || !staff.active) { gateNotStaff(email); return; }
+  if (staff.must_change_password || mustChange || !staff.password_set_at) { gateSetPassword(staff, session); return; }
   S.me = staff;
+  if (appStarted) { $("gate").hidden = true; $("app").hidden = false; return; }
+  appStarted = true;
   $("gate").hidden = true; $("app").hidden = false;
   $("me").textContent = staff.full_name || email; $("me-av").textContent = initials(staff.full_name || email); $("me-av").style.setProperty("--av", avColor(email));
   $("env").textContent = CFG.environment ? CFG.environment + " data" : ""; $("env").hidden = !CFG.environment;
@@ -3808,16 +3881,17 @@ async function start(session) {
 // Local testing only: lets a developer render sample rows without signing in. Writes still need a real session.
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
-let started = false;
+let started = false, appStarted = false;
 sb.auth.onAuthStateChange((event, session) => {
   if (session && !started) { started = true; start(session); }
-  if (!session && event === "SIGNED_OUT") { started = false; gateSignIn(); }
+  if (!session && event === "SIGNED_OUT") { if (appStarted) { location.reload(); return; } started = false; gateSignIn(); }
 });
 sb.auth.getSession().then(({ data }) => {
   if (data.session) { if (!started) { started = true; start(data.session); } }
   else {
     const hash = new URLSearchParams(location.hash.slice(1));
-    gateSignIn(hash.get("error_description") ? "That sign-in link has expired or was already used. Send a new one." : "");
+    if (hash.get("error_description")) history.replaceState(null, "", location.pathname);
+    gateSignIn("");
   }
 });
 })();
