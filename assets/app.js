@@ -742,7 +742,7 @@ const RNA_HHA = (prog, balance, docs, training) => ({
   ticks: [["Registration $50", "Reg $50"], ["Paid in Full", "Balance " + balance], ...docs.map(k => [k, k]), ...training],
   note: "Comment",
   card: [
-    ["Contact", [["Full Name", "Full name", "text", "w"], ["Email", "Email", "email"], ["Phone", "Phone", "tel"], ["Address", "Home address with city", "text", "w"], ["CNA Certification", "Active CNA certification?", "text"]]],
+    ["Contact", [["Full Name", "Full name", "text", "w"], ["Email", "Email", "email"], ["Phone", "Phone", "tel"], ["Address", "Home address with city", "text", "w"], ["CNA Certification", "Active CNA certification?", "text"], ["CNA License Number", "CNA license number", "text"]]],
     ["Enrollment", [["Program", "Program", ["RNA", "HHA"]], ["Start Date", "Start date (M/D/YYYY)", "text"], ["RNA Date", "Date chosen on the form", "ro"], ["Registered", "Signed up", "ro"], ["Added By", "Added by", "ro"]]],
     ["Payments", [["Registration $50", "Registration $50 paid", "tick"], ["Registration $50 Comment", "Registration note (e.g. Z 10/20)", "text"], ["Paid in Full", "Balance " + balance + " paid", "tick"], ["Paid in Full Comment", "Balance note", "text"], ["Payment Proof File", "Proof of payment (uploaded)", "file"]]],
     ["Documents", [...docs.map(k => [DOC_FILE[k], k + " file", "file"]), ...docs.map(k => [k, k, "tick"])]],
@@ -1991,6 +1991,7 @@ function renderClasses() {
     const cfg = OTHER[t]; if (!OT.rows[cfg.table]) loadOtherTable(cfg.table);
     const list = (S.progClasses || []).filter(c => c.program === t && (S.cc.past || (c.end_day || c.day) >= ISO_TODAY)).sort((a, b) => a.day.localeCompare(b.day) || String(a.start_time || "").localeCompare(String(b.start_time || "")));
     if (t === "ceu") body = ceuBox();
+    if (t === "hha") body = `<div class="cc-reg"><span>${icon("link")}<span><b>HHA Registration page</b><small>${esc(HHA_URL)}</small></span></span><span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(HHA_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(HHA_URL)}" target="_blank" rel="noopener">Open</a></span></div>`;
     if (t === "rna") body = `<div class="cc-reg"><span>${icon("link")}<span><b>RNA Registration page</b><small>${esc(RNA_URL)}</small></span></span><span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(RNA_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(RNA_URL)}" target="_blank" rel="noopener">Open</a></span></div>`;
     body += head(`${cfg.label} classes`, t === "ceu" ? `The dates and topics students can pick on the CEU Registration page (cancelled ones are hidden there). Sign-ups are the people registered for each topic.${edit ? "" : " Only admins can change these."}` : `The official ${cfg.label} class dates. The ${cfg.label} page's date filter lists them, and they show on the Schedule. Sign-ups still come from the forms; the count is sign-ups whose date matches.${edit ? "" : " Only admins can change these."}`, "+ Add class", 'data-ccadd="class"')
       + (list.length ? `<div class="cc-list">${list.map(c => { const n = t === "ceu" ? ceuCount(c.id) : ccSignups(t, c.day), site = c.site_id ? S.sites.find(x => x.id === c.site_id) : null;
@@ -2020,6 +2021,7 @@ function renderClasses() {
   if (t === "ceu") wireCeuBox();
 }
 /* CEU: the public registration page, the instructors' check-in page and its PIN. */
+const HHA_URL = "https://jpaulcorpuz-gif.github.io/hha/";
 const RNA_URL = "https://jpaulcorpuz-gif.github.io/rna/";
 const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";
 function ceuCount(id) { const rows = OT.rows.ceu_registrations; return rows ? rows.filter(r => (r.class_ids || []).includes(id) && !(r.data || {}).Cancelled).length : null; }

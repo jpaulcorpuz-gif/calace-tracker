@@ -1,6 +1,6 @@
 /* CAL ACE RNA page (jpaulcorpuz-gif.github.io/rna). Dates come from the tracker's Class Configuration → RNA. */
 (() => {
-  const CFG = window.CALACE_CONFIG, FN = CFG.supabaseUrl + "/functions/v1/rna/";
+  const CFG = window.CALACE_CONFIG, FN = CFG.supabaseUrl + "/functions/v1/rna/", PROGRAM = document.body.dataset.program || "rna", HHA = PROGRAM === "hha";
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const H = { apikey: CFG.supabaseKey, Authorization: "Bearer " + CFG.supabaseKey };
@@ -15,21 +15,31 @@
   }
 
   async function load() {
-    try { OPT = await call("options"); } catch (e) { $("dates").innerHTML = `<p class="note">Couldn't load class dates. You can still join the waitlist.</p>` + wait(); return; }
+    try { OPT = await call("options?program=" + PROGRAM); } catch (e) { $("dates").innerHTML = `<p class="note">Couldn't load class dates. You can still join the waitlist.</p>` + wait(); return; }
     const f = OPT.fees, $$ = (k, v) => document.querySelectorAll(`[data-fee="${k}"]`).forEach(x => x.textContent = "$" + v);
     $$("reg", f.registration); $$("total", f.total); $$("bal", f.balance);
     const next = OPT.classes[0];
-    $("g-status").textContent = next ? next.label : "Waitlist: next date to be announced";
+    if ($("g-status")) $("g-status").textContent = next ? next.label : "Waitlist: next date to be announced";
+    if ($("sched")) $("sched").innerHTML = OPT.classes.length ? OPT.classes.map(c => `<div class="sc"><b>${esc(c.label)}</b>${c.notes ? `<small>${esc(c.notes)}</small>` : ""}${c.seats_left === 0 ? `<span class="seats full">Full</span>` : c.seats_left != null && c.seats_left <= 5 ? `<span class="seats">${c.seats_left} seats left</span>` : ""}</div>`).join("")
+      : `<p class="note">The next class dates will be announced soon. Register below to join the waitlist.</p>`;
     $("dates").innerHTML = OPT.classes.map(c => { const full = c.seats_left === 0;
-      return `<label class="choice${full ? " full" : ""}"><input type="radio" name="date" value="${c.id}"${full ? " disabled" : ""}><span>${esc(c.label)}<small>${esc(c.location || OPT.location)}${c.title ? " · " + esc(c.title) : ""}</small></span>
+      return `<label class="choice${full ? " full" : ""}"><input type="radio" name="date" value="${c.id}"${full ? " disabled" : ""}><span>${esc(c.label)}<small>${esc(c.location || OPT.location)}${c.title && !c.label.includes(c.title) ? " · " + esc(c.title) : ""}</small></span>
         ${full ? `<span class="seats full">Full</span>` : c.seats_left != null && c.seats_left <= 5 ? `<span class="seats">${c.seats_left} left</span>` : ""}</label>`; }).join("") + wait();
     if (!OPT.open) { banner("RNA registration is closed right now. Please call (408) 256-0763."); $("go").disabled = true; }
   }
-  const wait = () => `<label class="choice"><input type="radio" name="date" value="waitlist"><span>Waitlist (Class TBA)<small>We'll contact you when the next RNA date is announced.</small></span></label>`;
+  const wait = () => `<label class="choice"><input type="radio" name="date" value="waitlist"><span>Waitlist (Class TBA)<small>We'll contact you when the next ${HHA ? "HHA" : "RNA"} date is announced.</small></span></label>`;
 
   // CNA certificate upload appears for "Yes" and "just passed"
   $("cna").addEventListener("change", () => { const v = (document.querySelector('input[name="cna"]:checked') || {}).value; $("lic-box").hidden = !v || v === "No"; $("cna").closest(".q").classList.remove("bad"); });
-  $("lic").addEventListener("change", () => { LIC = $("lic").files[0] || null; $("lic-name").textContent = LIC ? LIC.name : "PDF or photo, up to 10 MB. You can also bring it to class."; });
+  $("lic").addEventListener("change", () => { LIC = $("lic").files[0] || null; $("lic-box").classList.remove("bad"); $("lic-name").textContent = LIC ? LIC.name : (HHA ? "Required: a photo or PDF of your license, up to 10 MB." : "PDF or photo, up to 10 MB. You can also bring it to class."); });
+  // HHA: clinical requirement uploads on the thank-you screen
+  document.querySelectorAll("[data-doc]").forEach(inp => inp.addEventListener("change", async () => {
+    const f = inp.files[0], out = inp.closest(".doc-row").querySelector("small"); if (!f || !TOKEN) return;
+    out.textContent = "Uploading " + f.name + "…";
+    try { await upFile(inp.dataset.doc, f); out.textContent = "✓ Uploaded: " + f.name; inp.closest(".doc-row").classList.add("ok"); }
+    catch (x) { out.textContent = x.message; }
+    inp.value = "";
+  }));
   $("dates").addEventListener("change", () => $("dates").closest(".q").classList.remove("bad"));
 
   const phone = $("phone");
@@ -45,9 +55,10 @@
     const cna = document.querySelector('input[name="cna"]:checked'), date = document.querySelector('input[name="date"]:checked');
     $("cna").closest(".q").classList.toggle("bad", !cna); $("dates").closest(".q").classList.toggle("bad", !date);
     if (!ok || !cna || !date) { (document.querySelector(".f.bad input") || document.querySelector(".q.bad")).scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (HHA && !LIC) { $("lic-box").classList.add("bad"); banner("Please upload a photo or PDF of your active California CNA license."); return; }
     const go = $("go"); go.disabled = true; go.textContent = "Submitting…";
     try {
-      const r = await call("register", { first_name: $("first").value, last_name: $("last").value, email: $("email").value, phone: $("phone").value, address: $("address").value, cna: cna.value, class_id: date.value, company: $("company").value });
+      const r = await call("register", { program: PROGRAM, license_number: $("licnum") ? $("licnum").value : "", first_name: $("first").value, last_name: $("last").value, email: $("email").value, phone: $("phone").value, address: $("address").value, cna: cna.value, class_id: date.value, company: $("company").value });
       TOKEN = r.token;
       if (LIC && TOKEN) { try { await upFile("license", LIC); } catch (x) { toast("Registered, but the certificate didn't upload: " + x.message); } }
       $("form").hidden = true; $("done").hidden = false;
