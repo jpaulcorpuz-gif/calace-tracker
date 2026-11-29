@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/brand/emblem.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/register.css?v=20261128d">
+<link rel="stylesheet" href="assets/register.css?v=20261128e">
 </head>
 <body>
 <header class="top">
@@ -24,10 +24,6 @@
     <p class="eyebrow">Certified Nursing Assistant program</p>
     <h1>Register for your <em>CNA class</em></h1>
     <p class="lede">Pick Hybrid or In-Person, then your start date, schedule and clinical facility. It takes about 10 minutes, plus a short reading and math check at the end.</p>
-    <div class="prog" role="radiogroup" aria-label="Program">
-      <button type="button" role="radio" data-prog="hybrid" aria-checked="true"><b>Hybrid</b><small>Online theory · in-person clinicals</small></button>
-      <button type="button" role="radio" data-prog="in_person" aria-checked="false"><b>In-Person</b><small>Full-time in San Jose</small></button>
-    </div>
   </div>
 </section>
 
@@ -35,6 +31,24 @@
   <form class="card form" id="form" novalidate autocomplete="on">
     <div class="banner" id="banner" role="alert" hidden></div>
     <input type="text" name="company" id="company" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+    <fieldset class="step prog-step">
+      <legend>Choose your program</legend>
+      <div class="ptiles" role="radiogroup" aria-label="Program">
+        <button type="button" class="ptile" role="radio" data-prog="hybrid" aria-checked="true">
+          <span class="ptile-ic" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+          <span class="ptile-b"><b>Hybrid</b><small>Online theory on Zoom, then in-person clinicals</small>
+            <span class="ptile-pts"><i>Weekday or weekend clinicals</i><i>About 6–8 weeks</i></span></span>
+          <span class="ptile-check" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="ptile" role="radio" data-prog="in_person" aria-checked="false">
+          <span class="ptile-ic" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-5h6v5"/></svg></span>
+          <span class="ptile-b"><b>In-Person</b><small>Full-time, all in person in San Jose</small>
+            <span class="ptile-pts"><i>Monday to Friday</i><i>3 weeks</i></span></span>
+          <span class="ptile-check" aria-hidden="true"></span>
+        </button>
+      </div>
+    </fieldset>
 
     <fieldset class="step">
       <legend><span class="num">1</span>About you</legend>
@@ -164,6 +178,6 @@
 
 <footer class="foot">CAL ACE Nursing Academy · 1535 Landess Avenue, Unit 103, Milpitas, CA 95035 · <a href="mailto:calace@cna.school">calace@cna.school</a> · (408) 256-0763</footer>
 <script src="assets/config.js"></script>
-<script src="assets/register.js?v=20261128d"></script>
+<script src="assets/register.js?v=20261128e"></script>
 </body>
 </html>
