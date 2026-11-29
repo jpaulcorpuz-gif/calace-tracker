@@ -18,6 +18,7 @@ const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_at
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
 const DOCS = [["live_scan", "Live Scan"], ["283b_signed", "Signed 283B"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
+const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"]]);   // Drive folders to choose: the documents plus receipts students upload
 const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id" };   // the database ticks these on upload
 const DRIVE_FN = CFG.supabaseUrl + "/functions/v1/drive/";
 const DOC_MAX_BYTES = 10 * 1024 * 1024;
@@ -411,7 +412,7 @@ function renderRail() {
   $("nav-drive-li").hidden = !(S.me && S.me.role === "admin");
   $("nav-drive").setAttribute("aria-current", S.page === "drive");
   const fol = S.settings.drive_folders || {};
-  const dct = $("drive-ct"); dct.textContent = S.drive && (!driveReady() || DOCS.some(([k]) => !(fol[k] && fol[k].id))) ? "Set up" : ""; dct.className = "ct" + (dct.textContent ? " warn" : "");
+  const dct = $("drive-ct"); dct.textContent = S.drive && (!driveReady() || FOLDER_KINDS.some(([k]) => !(fol[k] && fol[k].id))) ? "Set up" : ""; dct.className = "ct" + (dct.textContent ? " warn" : "");
   const fresh = S.log.filter(x => x.id > S.seenLogId).length;
   $("log-ct").textContent = fresh && S.page !== "log" ? (fresh > 99 ? "99+" : fresh) + " new" : "";
 }
@@ -661,7 +662,7 @@ function describeLog(e) {
   }
   if (e.action.startsWith("File")) {
     const kind = (e.field || "").replace("file:", "");
-    return `<b>${esc(e.action)}</b> ${esc(lab(DOCS, kind))}${e.new_value ? ` <span class="ar">(${esc(e.new_value)})</span>` : ""}`;
+    return `<b>${esc(e.action)}</b> ${esc(lab(FOLDER_KINDS, kind))}${e.new_value ? ` <span class="ar">(${esc(e.new_value)})</span>` : ""}`;
   }
   return `<b>${esc(e.action)}</b>${e.details ? ` <span class="ar">${esc(e.details)}</span>` : ""}`;
 }
@@ -3179,6 +3180,13 @@ async function loadDriveStatus() {
   catch (e) { S.drive = { configured: false, connected: false, error: e.message }; }
   refreshDocs(); if (S.page === "drive") renderDrive(); if (S.page === "templates" && !$("layer").innerHTML) renderTemplates();
 }
+// Payment receipts students upload from their dashboard (every one is kept). Staff record the payment itself in Payments.
+function receiptsHtml(s) {
+  const list = S.files.filter(f => f.student_id === s.id && f.kind === "receipt" && (f.drive_file_id || f.url)).sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)));
+  if (!list.length) return "";
+  return `<div class="doc"><div class="doc__main"><b>Payment receipts</b>${list.map(f => `<span class="doc__meta"><button type="button" class="doc__name" data-docview="${f.id}" title="Open in a new tab">${esc(f.file_name || "Receipt")}</button> uploaded ${esc(fmtDate(String(f.uploaded_at).slice(0, 10)))}${f.uploaded_by ? " by " + esc(f.uploaded_by) : ""}</span>`).join("")}
+    <span class="doc__meta">Check it, then record the payment in Payments above.</span></div></div>`;
+}
 function driveReady() { return S.drive && S.drive.connected && S.settings.drive_access && S.settings.drive_access.granted_at; }
 function refreshDocs() {
   const box = $("docs-box"); if (!box || !draftId) return;
@@ -3206,7 +3214,7 @@ function refreshDocs() {
           : `<button type="button" class="ghost doc__btn" data-docpick="${kind}"${ok ? "" : " disabled"}>Upload</button>`}
       </div>
     </div>`;
-  }).join("") + `<span class="err" id="doc-err" hidden></span>`;
+  }).join("") + receiptsHtml(s) + `<span class="err" id="doc-err" hidden></span>`;
   DOCS.forEach(([kind]) => { const inp = $("doc-in-" + kind); if (inp) inp.onchange = () => { const file = inp.files[0]; inp.value = ""; if (file) uploadDoc(s, kind, file); }; });
   box.querySelectorAll("[data-docpick]").forEach(b => b.onclick = () => $("doc-in-" + b.dataset.docpick).click());
   box.querySelectorAll("[data-docview]").forEach(b => b.onclick = () => viewDoc(+b.dataset.docview));
@@ -3276,8 +3284,8 @@ function renderDrive() {
   const cfgReady = g.clientId && g.apiKey && g.appId;
   const step = (n, done, title, body) => `<li class="dstep${done ? " done" : ""}"><span class="dstep__n">${done ? CHECK : n}</span><div><h3>${title}</h3>${body}</div></li>`;
   const canPick = d && d.connected && cfgReady;
-  const folderRows = DOCS.map(([k, l]) => { const f = folders[k]; return `<li><b>${esc(l)}</b> → ${f ? `<a href="https://drive.google.com/drive/folders/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a> <button class="linkish-ink" type="button" data-pickfor="${k}"${canPick ? "" : " disabled"}>Change</button>` : `<span class="warn-inline">no folder yet</span> <button class="ghost doc__btn" type="button" data-pickfor="${k}"${canPick ? "" : " disabled"}>Choose folder</button>`}</li>`; }).join("");
-  const allFolders = DOCS.every(([k]) => folders[k] && folders[k].id);
+  const folderRows = FOLDER_KINDS.map(([k, l]) => { const f = folders[k]; return `<li><b>${esc(l)}</b> → ${f ? `<a href="https://drive.google.com/drive/folders/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a> <button class="linkish-ink" type="button" data-pickfor="${k}"${canPick ? "" : " disabled"}>Change</button>` : `<span class="warn-inline">no folder yet</span> <button class="ghost doc__btn" type="button" data-pickfor="${k}"${canPick ? "" : " disabled"}>Choose folder</button>`}</li>`; }).join("");
+  const allFolders = FOLDER_KINDS.every(([k]) => folders[k] && folders[k].id);
   if (S.me.role !== "admin") { w.innerHTML = `<div class="log"><div class="log-empty"><h3>Admins only</h3><p>Ask an admin to set up Google Cloud.</p></div></div>`; return; }
   w.innerHTML = `<div class="log drive-page">
     <p class="small-note">Uploads are saved into your Drive folders and named "{Student full name} - {Start date}", for example "Ava Testa - December 7, 2026.pdf". The tracker can only see files it uploads and the folders you pick below.</p>
@@ -3498,7 +3506,7 @@ async function pickFolders(kind) {
   if (!want.length) driveError("No folders are set yet. Use Choose folder next to each document.");
 }
 async function pickOneFolder(kind, g, folders) {
-  const label = lab(DOCS, kind);
+  const label = lab(FOLDER_KINDS, kind);
   withPicker((token, g2, P) => {
     {
       const b = new P.PickerBuilder().setAppId(g.appId).setOAuthToken(token).setDeveloperKey(g.apiKey).enableFeature(P.Feature.SUPPORT_DRIVES);

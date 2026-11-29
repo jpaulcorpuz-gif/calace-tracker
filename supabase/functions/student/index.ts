@@ -6,6 +6,7 @@
 //   GET  me                   everything the dashboard shows
 //   POST profile  { phone, address, emergency_name, emergency_phone }   the student's own contact details
 //   POST upload   multipart: requirement, file   a requirement document into its Google Drive folder
+//   POST receipt  multipart: file, amount, method, paid_on, note   a payment receipt into the Payment receipts folder
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -156,8 +157,9 @@ async function dashboard(req: Request) {
     requirements: REQS.map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: (files ?? []).find(f => f.kind === REQ_TO_KIND[k])?.file_name ?? null })),
     progress: { theory: !!s.theory_attendance, clinical: !!s.clinical_attendance, quizzes: !!s.quizzes, final_exam: !!s.final_exam, skills: !!s.skills_checklist },
     payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
-      options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })) },
-    documents: (files ?? []).map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
+      options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })),
+      receipts: (files ?? []).filter(f => f.kind === "receipt").map(f => ({ name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })) },
+    documents: (files ?? []).filter(f => f.kind !== "receipt").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
     announcements: annList,
     today: t,
   });
@@ -213,6 +215,51 @@ async function upload(req: Request) {
   return json(req, { ok: true, name: g.name, replaced: (old ?? []).length });
 }
 
+// ---------------------------------------------------------------- payment receipts
+// Saved in the "Payment receipts" Drive folder (chosen on the Google Cloud page). Every receipt is kept; staff check it and
+// record the payment themselves. The office gets an email about it when a Gmail sending account is connected.
+const METHODS: Record<string, string> = { zelle: "Zelle", check: "Check", cash: "Cash", card: "Card", other: "Other" };
+async function receipt(req: Request) {
+  const s = await me(req);
+  const form = await req.formData();
+  const file = form.get("file"), method = METHODS[String(form.get("method") ?? "")] ?? "Other";
+  const amount = Math.round(Number(String(form.get("amount") ?? "").replace(/[^0-9.]/g, "")) * 100) / 100;
+  const paidOn = /^\d{4}-\d{2}-\d{2}$/.test(String(form.get("paid_on") ?? "")) ? String(form.get("paid_on")) : today();
+  const note = clean(form.get("note"), 200);
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose your receipt (a photo or PDF).");
+  if (file.size > 10 * 1024 * 1024) throw new HttpError(413, "Files can be up to 10 MB. Try a smaller photo or a PDF.");
+  if (file.type && !UP_TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF or a photo (JPG, PNG or HEIC).");
+  if (!(amount > 0) || amount > 5000) throw new HttpError(400, "Enter the amount you paid.");
+  if (paidOn > today()) throw new HttpError(400, "The payment date can't be in the future.");
+  const { data: fs } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
+  const folder = ((fs?.value ?? {}) as Record<string, { id: string; name: string }>).receipt;
+  if (!folder?.id) throw new HttpError(503, "Receipt uploads aren't set up yet. Email your receipt to calace@cna.school instead.");
+  const full = `${s.first_name} ${s.last_name}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+  const name = `${full} - Receipt ${long(paidOn)} - ${method} $${amount.toFixed(amount % 1 ? 2 : 0)}${extOf(file.name, file.type)}`, type = file.type || "application/octet-stream";
+  const token = await driveToken(), boundary = "calace" + crypto.randomUUID().replace(/-/g, "");
+  const meta = JSON.stringify({ name, parents: [folder.id], mimeType: type, description: `Payment receipt uploaded by the student (${s.email}) from the student dashboard${note ? ". Note: " + note : ""}` });
+  const up = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,size", {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    body: new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`, file, `\r\n--${boundary}--`]) });
+  if (!up.ok) { console.error("receipt upload", up.status, await up.text().catch(() => "")); throw new HttpError(502, "We couldn't save your receipt just now. Try again in a minute, or email it to calace@cna.school."); }
+  const g = await up.json();
+  const { error } = await db.from("student_files").insert({ student_id: s.id, kind: "receipt", url: g.webViewLink, file_name: g.name, size_bytes: Number(g.size ?? file.size), drive_file_id: g.id, uploaded_by: `Student: ${s.email}` });
+  if (error) { await trash(token, g.id); console.error(error); throw new HttpError(500, "We couldn't save your receipt just now. Please try again."); }
+  const what = `$${amount.toFixed(2)} by ${method} on ${long(paidOn)}${note ? ` (${note})` : ""}`;
+  await db.from("activity_log").insert({ user_email: String(s.email), action: "Student uploaded a payment receipt", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: what });
+  // Let the office know (only when a Gmail sending account is connected).
+  try {
+    const gm = await gmail();
+    if (gm) {
+      const html = `<div style="font-family:Arial,sans-serif;font-size:14px"><p><b>${full}</b> (${s.email}) uploaded a payment receipt from the student dashboard:</p><p style="font-size:16px"><b>${what.replace(/</g, "&lt;")}</b></p>
+        <p>File: <a href="${g.webViewLink}">${g.name}</a></p><p>Check it, then record the payment on the student's profile in the tracker.</p></div>`;
+      const raw = [`From: =?UTF-8?B?${b64("CAL ACE Tracker")}?= <${gm.account}>`, "To: calace@cna.school", `Subject: =?UTF-8?B?${b64(`Payment receipt: ${full}, $${amount.toFixed(2)} ${method}`)}?=`, "MIME-Version: 1.0", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
+      await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${gm.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64u(raw) }) });
+    }
+  } catch (e) { console.error("receipt notice", e); }
+  return json(req, { ok: true, name: g.name });
+}
+
 async function profile(req: Request) {
   const s = await me(req);
   const d = await req.json().catch(() => ({}));
@@ -237,6 +284,7 @@ Deno.serve(async (req) => {
     if (route === "me" && req.method === "GET") return await dashboard(req);
     if (route === "profile" && req.method === "POST") return await profile(req);
     if (route === "upload" && req.method === "POST") return await upload(req);
+    if (route === "receipt" && req.method === "POST") return await receipt(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;

@@ -195,8 +195,43 @@
         <p class="small muted">After paying, allow a business day for the office to confirm it. This page updates once it's recorded.</p></div>` : ""}
       <div class="grid2"><div class="card"><h2>Zelle <small class="muted">no fee</small></h2><p><b>payments@calacenursingacademy.com</b><br>Put your full name in the memo.</p></div>
         <div class="card"><h2>Check <small class="muted">no fee</small></h2><p>Payable to <b>CALACE NURSING ACADEMY</b><br>1535 Landess Ave, Unit 103, Milpitas, CA 95035</p></div></div>
-      <div class="card"><h2>Payment receipts</h2><p class="muted">Paid by Zelle or check? Email your receipt to <a href="mailto:calace@cna.school?subject=${encodeURIComponent("Payment receipt – " + DATA.student.first_name + " " + DATA.student.last_name)}">calace@cna.school</a> so we can confirm it.</p></div>
+      <div class="card" id="rc-card"><h2>Upload your receipt</h2><p class="muted">Paid by Zelle, check or cash, or paid by card somewhere else? Send us your proof of payment so the office can confirm it on your account.</p>
+        <form id="rcf" class="fgrid" novalidate>
+          <div class="f"><label for="rc-method">How you paid</label><select id="rc-method"><option value="zelle">Zelle</option><option value="check">Check</option><option value="cash">Cash</option><option value="card">Card</option><option value="other">Other</option></select></div>
+          <div class="f"><label for="rc-amount">Amount paid</label><input id="rc-amount" inputmode="decimal" placeholder="$0.00"></div>
+          <div class="f"><label for="rc-date">Date paid</label><input id="rc-date" type="date" value="${esc(DATA.today)}" max="${esc(DATA.today)}"></div>
+          <div class="f"><label for="rc-note">Note (optional)</label><input id="rc-note" maxlength="200" placeholder="e.g. Zelle confirmation number"></div>
+          <div class="f w"><label>Receipt or screenshot</label><label class="drop" id="rc-drop"><input type="file" id="rc-file" accept="application/pdf,image/*" hidden>${svg("up")}<span id="rc-fname"><b>Choose a photo or PDF</b><small>or drag it here · up to 10 MB</small></span></label></div>
+          <p class="err w" id="rc-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="rc-go">Send receipt to the office</button></div>
+        </form>
+        ${p.receipts && p.receipts.length ? `<p class="lbl">Receipts you've sent</p>${p.receipts.map(r => `<div class="docrow">${svg("check")}<span><b>${esc(r.name)}</b><small>Sent ${esc(shortDate(r.date))} · the office confirms it in your payment history</small></span></div>`).join("")}` : ""}</div>
       <div class="card"><h2>Payment history</h2>${p.history.length ? `<table class="tbl"><thead><tr><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${p.history.map(h => `<tr><td>${esc(shortDate(h.date))}</td><td>${esc(STAGE[h.stage] || h.stage || "Payment")}</td><td>${esc(METHOD[h.method] || h.method || "")}</td><td class="r">${money(h.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No payments recorded yet.</p>`}</div>`);
+    // Receipt upload
+    let file = null;
+    const setFile = f => { if (!f) return; if (f.size > 10 * 1024 * 1024) { toast("That file is over 10 MB. Try a smaller photo or a PDF."); return; } if (f.type && !/^(application\/pdf|image\/)/.test(f.type)) { toast("Upload a PDF or a photo."); return; }
+      file = f; $("rc-fname").innerHTML = `<b>${esc(f.name || "Receipt")}</b><small>${(f.size / 1048576).toFixed(1)} MB · tap to choose another</small>`; $("rc-drop").classList.add("has"); };
+    $("rc-file").onchange = () => setFile($("rc-file").files[0]);
+    const drop = $("rc-drop");
+    ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+    drop.addEventListener("drop", e => setFile(e.dataTransfer.files[0]));
+    $("rcf").onsubmit = async e => {
+      e.preventDefault(); const err = $("rc-err"), b = $("rc-go"), fail = m => { err.hidden = false; err.textContent = m; };
+      err.hidden = true;
+      const amount = Number(String($("rc-amount").value).replace(/[^0-9.]/g, ""));
+      if (!(amount > 0)) return fail("Enter the amount you paid.");
+      if (!file) return fail("Choose your receipt (a photo or PDF).");
+      b.disabled = true; b.textContent = "Sending…";
+      try {
+        const fd = new FormData(); fd.append("file", file, file.name || "receipt"); fd.append("amount", String(amount)); fd.append("method", $("rc-method").value);
+        fd.append("paid_on", $("rc-date").value); fd.append("note", $("rc-note").value);
+        const { data } = await sb.auth.getSession();
+        const r = await fetch(API + "receipt", { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token) }, body: fd });
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "The upload didn't go through. Please try again.");
+        DATA = await api("me"); payments(); toast("Receipt sent. The office will confirm it in your payment history, usually within a business day.");
+        const c = $("rc-card"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" });
+      } catch (x) { fail(x.message); b.disabled = false; b.textContent = "Send receipt to the office"; }
+    };
   }
 
   // ---------------------------------------------------------------- Requirements

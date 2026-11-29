@@ -162,3 +162,11 @@ main{flex:1}
 .up-btn .ic{width:16px;height:16px}
 .up-btn.busy{pointer-events:none;opacity:.6}
 @media (max-width:520px){.req{flex-wrap:wrap}.up-btn{margin-left:38px}}
+/* receipt upload */
+.f select{height:46px;border:1.5px solid var(--line);border-radius:12px;padding:0 10px;background:var(--sheet);width:100%;margin-bottom:6px;font:inherit;color:inherit}
+.f select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.drop{display:flex;align-items:center;gap:12px;border:2px dashed var(--mint-line);border-radius:14px;padding:16px;cursor:pointer;background:color-mix(in srgb,var(--mint) 40%,var(--sheet));margin-bottom:6px;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--mint)}
+.drop.has{border-style:solid;border-color:var(--accent)}
+.drop .ic{width:26px;height:26px;color:var(--accent-deep)}
+.drop span{display:flex;flex-direction:column}.drop small{color:var(--muted);font-weight:600}
