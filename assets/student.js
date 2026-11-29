@@ -42,8 +42,12 @@
     return j;
   }
 
+  // A staff member opened this dashboard with the master password (this browser tab only).
+  function staffView() { try { return sessionStorage.getItem("calace.staffView"); } catch (_) { return null; } }
+
   // ---------------------------------------------------------------- sign in
   function signIn(msg) {
+    try { sessionStorage.removeItem("calace.staffView"); } catch (_) {}
     $("who").hidden = true; $("signout").hidden = true;
     app.innerHTML = `<section class="auth"><div class="auth-card card">
       <img src="${BASE}brand/emblem.png" alt="" width="56" height="56" class="auth-logo">
@@ -55,14 +59,21 @@
         <label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required>
         <div id="pw-box"><label for="a-pw">Password</label><input id="a-pw" type="password" autocomplete="current-password"></div>
         <div id="code-box" hidden><label for="a-code">6-digit code</label><input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456"></div>
+        <div id="staff-box" hidden><label for="a-staff">Your staff email</label><input id="a-staff" type="email" autocomplete="username">
+          <label for="a-master">Master password</label><input id="a-master" type="password" autocomplete="off"></div>
         <p class="err" id="a-err" hidden></p>
         <button class="btn primary big" type="submit" id="a-go">Sign in</button>
       </form>
       <p class="small muted" id="a-help">First time here, or forgot your password? Choose <b>Email me a code</b>. Use the email you registered with.</p>
+      <p class="small muted staff-link"><button type="button" class="linkbtn" id="a-stafft">CAL ACE staff: open a student's dashboard</button></p>
     </div></section>`;
     let mode = "pw", sent = false;
     const setMode = m => { mode = m; sent = false; document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.mode === m)));
-      $("pw-box").hidden = m !== "pw"; $("code-box").hidden = true; $("a-go").textContent = m === "pw" ? "Sign in" : "Send me a code"; $("a-err").hidden = true; };
+      $("pw-box").hidden = m !== "pw"; $("code-box").hidden = true; $("staff-box").hidden = m !== "staff"; $("a-go").textContent = m === "code" ? "Send me a code" : m === "staff" ? "Open dashboard" : "Sign in"; $("a-err").hidden = true;
+      document.querySelector('label[for="a-email"]').textContent = m === "staff" ? "Student's email" : "Email";
+      $("a-help").innerHTML = m === "staff" ? "Staff only. Sign in with the student's email, your staff email and the master password from an admin. Every sign-in is logged in the tracker." : "First time here, or forgot your password? Choose <b>Email me a code</b>. Use the email you registered with.";
+      $("a-stafft").textContent = m === "staff" ? "Back to student sign-in" : "CAL ACE staff: open a student's dashboard"; };
+    $("a-stafft").onclick = () => setMode(mode === "staff" ? "pw" : "staff");
     document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
     const fail = m => { $("a-err").hidden = false; $("a-err").textContent = m; };
     $("af").onsubmit = async e => {
@@ -71,7 +82,14 @@
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return fail("Enter the email you registered with.");
       go.disabled = true;
       try {
-        if (mode === "pw") {
+        if (mode === "staff") {
+          go.textContent = "Opening…";
+          const r = await api("master", { method: "POST", body: JSON.stringify({ email, staff_email: $("a-staff").value.trim().toLowerCase(), password: $("a-master").value }) });
+          const { error } = await sb.auth.verifyOtp({ token_hash: r.token_hash, type: "magiclink" });
+          if (error) throw new Error("Couldn't open the dashboard. Please try again.");
+          try { sessionStorage.setItem("calace.staffView", r.staff || "Staff"); } catch (_) {}
+          await load();
+        } else if (mode === "pw") {
           const { error } = await sb.auth.signInWithPassword({ email, password: $("a-pw").value });
           if (error) throw new Error(/invalid/i.test(error.message) ? "That email and password don't match. If you haven't set a password yet, choose Email me a code." : error.message);
           await load();
@@ -88,7 +106,7 @@
           if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code didn't work or has expired. Send a new one." : error.message);
           await load(true);
         }
-      } catch (err) { fail(err.message); go.textContent = mode === "pw" ? "Sign in" : sent ? "Sign in" : "Send me a code"; }
+      } catch (err) { fail(err.message); go.textContent = mode === "staff" ? "Open dashboard" : mode === "pw" ? "Sign in" : sent ? "Sign in" : "Send me a code"; }
       go.disabled = false;
     };
   }
@@ -109,7 +127,8 @@
   function layout() {
     if (!TABS.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
-    app.innerHTML = `<div class="shell"><nav class="nav" aria-label="Dashboard">${TABS.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
+    const sv = staffView();
+    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${TABS.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
     ({ home, calendar, payments, requirements, announcements, profile, clinical })[TAB]();
@@ -281,7 +300,7 @@
           <div class="f"><label for="p-ecn">Emergency contact name</label><input id="p-ecn" value="${esc(s.emergency_name || "")}"></div>
           <div class="f"><label for="p-ecp">Emergency contact phone</label><input id="p-ecp" type="tel" value="${esc(s.emergency_phone || "")}"></div>
           <p class="err w" id="p-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="p-save">Save changes</button></div></form></div>
-      <div class="card"><h2>Password</h2><p class="muted">Set or change the password you use to sign in. At least 8 characters.</p>
+      <div class="card"${staffView() ? " hidden" : ""}><h2>Password</h2><p class="muted">Set or change the password you use to sign in. At least 8 characters.</p>
         <form id="pwf" class="fgrid" novalidate><div class="f"><label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password"></div>
           <div class="f"><label for="pw2">Confirm new password</label><input id="pw2" type="password" autocomplete="new-password"></div>
           <p class="err w" id="pw-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="pw-save">Save password</button></div></form></div>`);
@@ -324,7 +343,7 @@
   // Local testing only: render the dashboard from sample data without signing in.
   if (location.hostname === "localhost") window.__studentDebug = { show(p, tab) { DATA = p; TAB = tab || "home"; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
   // ---------------------------------------------------------------- start
-  $("signout").onclick = async () => { await sb.auth.signOut(); DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
+  $("signout").onclick = async () => { try { sessionStorage.removeItem("calace.staffView"); } catch (_) {} await sb.auth.signOut(); DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !DATA && /access_token|code=/.test(location.href)) load(true); });
   load();
 })();

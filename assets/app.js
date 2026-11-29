@@ -2810,8 +2810,31 @@ function renderStaff() {
         <td>${edit && (m.role !== "admin" || isAdmin()) ? `<button class="doc__name" type="button" data-staff="${esc(m.email)}">Change access</button>` : ""}</td></tr>`).join("")}
       </tbody></table></div>
       <p class="small-note">Google Cloud setup and the Project1 import are for admins only. Export CSV only hides the button; anyone who can view a page can still copy what's on it.</p></section>
+    ${isAdmin() ? `<section class="ov-sec"><h2>Student dashboard master password</h2>
+      <div class="cc-cal"><div class="cc-cal-h"><span>${icon("shield")}<span><b>Master password</b><small id="mp-stat">Checking…</small></span></span></div>
+        <div class="cc-pin"><input type="password" id="mp-new" placeholder="New master password (10+ characters)" autocomplete="new-password" aria-label="New master password"><button class="ghost" type="button" id="mp-set">Set password</button><button class="lnk" type="button" id="mp-off" hidden>Turn off</button></div>
+        <p class="small-note">Staff open any student's dashboard at <a href="https://jpaulcorpuz-gif.github.io/student/" target="_blank" rel="noopener">the student dashboard</a> → <b>CAL ACE staff: open a student's dashboard</b>, with the student's email, their own staff email and this password. Every sign-in is logged in Logs. 3 wrong tries lock that student for 30 minutes; 10 wrong tries lock it for everyone for 30 minutes. Share it only with staff, and change it when someone leaves.</p></div></section>` : ""}
   </div>`;
   if ($("staff-add")) $("staff-add").addEventListener("submit", addStaff);
+  if ($("mp-set")) wireMasterPassword();
+}
+async function wireMasterPassword() {
+  const stat = on => { if (!$("mp-stat")) return; $("mp-stat").textContent = on ? "Set. Staff can open student dashboards with it." : "Not set: no one can use a master password."; $("mp-off").hidden = !on; };
+  try { const { data } = await sb.rpc("student_master_is_set"); stat(!!data); } catch (e) { if ($("mp-stat")) $("mp-stat").textContent = "Couldn't check."; }
+  $("mp-set").onclick = async () => {
+    const v = $("mp-new").value; if (v.length < 10) { toast("Use at least 10 characters."); return; }
+    $("mp-set").disabled = true;
+    const { error } = await sb.rpc("set_student_master_password", { p_password: v });
+    $("mp-set").disabled = false;
+    if (error) { toast(errText(error)); return; }
+    $("mp-new").value = ""; stat(true); toast("Master password saved.");
+  };
+  $("mp-off").onclick = async () => {
+    if (!confirm("Turn off the master password? Staff won't be able to open student dashboards until an admin sets a new one.")) return;
+    const { error } = await sb.rpc("clear_student_master_password");
+    if (error) { toast(errText(error)); return; }
+    stat(false); toast("Master password turned off.");
+  };
 }
 async function addStaff(e) {
   e.preventDefault();

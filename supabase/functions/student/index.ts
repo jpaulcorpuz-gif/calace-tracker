@@ -3,6 +3,7 @@
 // this function matches the signed-in email to their student record and returns only their own data.
 //
 //   POST start    { email }   make sure the student can sign in, and send a sign-in code (Gmail if connected)
+//   POST master   { email, staff_email, password }   staff: open this student's dashboard with the master password
 //   GET  me                   everything the dashboard shows
 //   POST profile  { phone, address, emergency_name, emergency_phone }   the student's own contact details
 //   POST upload   multipart: requirement, file   a requirement document into its Google Drive folder
@@ -276,11 +277,46 @@ async function profile(req: Request) {
   return json(req, { ok: true, changed: changed.length });
 }
 
+// ---------------------------------------------------------------- staff master password
+// Staff open a student's dashboard with the student's email, their own staff email and the master password (set by an admin
+// in the tracker). Returns a one-time sign-in token for that student. 3 wrong tries lock that student email for 30 minutes;
+// 10 wrong tries in total lock master sign-ins for everyone for 30 minutes. Every attempt that gets through is logged.
+const LOCK_MIN = 30;
+async function guard(key: string) { const { data } = await db.from("student_master_guard").select("*").eq("key", key).maybeSingle(); return data as { failures: number; locked_until: string | null; last_at: string | null } | null; }
+async function bump(key: string, limit: number) {
+  const g = await guard(key), fresh = !g?.last_at || Date.now() - Date.parse(g.last_at) > LOCK_MIN * 60_000;
+  const failures = (fresh ? 0 : g!.failures) + 1;
+  await db.from("student_master_guard").upsert({ key, failures, last_at: new Date().toISOString(), locked_until: failures >= limit ? new Date(Date.now() + LOCK_MIN * 60_000).toISOString() : null });
+}
+async function master(req: Request) {
+  const d = await req.json().catch(() => ({}));
+  const email = clean(d.email, 160).toLowerCase(), staffEmail = clean(d.staff_email, 160).toLowerCase(), password = String(d.password ?? "");
+  if (!validEmail(email)) throw new HttpError(400, "Enter the student's email.");
+  if (!validEmail(staffEmail)) throw new HttpError(400, "Enter your staff email.");
+  for (const k of [email, "*"]) { const g = await guard(k); if (g?.locked_until && Date.parse(g.locked_until) > Date.now()) throw new HttpError(429, `Too many wrong tries. Master sign-in is locked until ${new Date(g.locked_until).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}.`); }
+  const [{ data: ok }, { data: st }] = await Promise.all([db.rpc("student_master_ok", { p_password: password }), db.from("staff").select("email, full_name, active").eq("email", staffEmail).maybeSingle()]);
+  if (!ok || !st?.active) {
+    await bump(email, 3); await bump("*", 10);
+    await db.from("activity_log").insert({ user_email: staffEmail, action: "Student dashboard master sign-in failed", details: `For ${email}` });
+    throw new HttpError(401, "That staff email and master password don't match.");
+  }
+  const { data: rows } = await db.from("students").select("id, first_name, last_name").ilike("email", email).order("created_at", { ascending: false }).limit(1);
+  const s = rows?.[0]; if (!s) throw new HttpError(404, `No student in the tracker uses ${email}.`);
+  await db.from("student_master_guard").upsert({ key: email, failures: 0, locked_until: null, last_at: new Date().toISOString() });
+  const { error: cErr } = await db.auth.admin.createUser({ email, email_confirm: true, user_metadata: { kind: "student" } });
+  if (cErr && !/already|registered|exists/i.test(cErr.message)) console.error("createUser", cErr.message);
+  const { data: link, error } = await db.auth.admin.generateLink({ type: "magiclink", email });
+  const token = link?.properties?.hashed_token; if (error || !token) throw new HttpError(502, "Couldn't open the dashboard. Please try again.");
+  await db.from("activity_log").insert({ user_email: staffEmail, action: "Opened student dashboard (master password)", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `Signed in as ${email}` });
+  return json(req, { token_hash: token, staff: st.full_name || staffEmail });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   const route = new URL(req.url).pathname.split("/").filter(Boolean).pop();
   try {
     if (route === "start" && req.method === "POST") return await start(req);
+    if (route === "master" && req.method === "POST") return await master(req);
     if (route === "me" && req.method === "GET") return await dashboard(req);
     if (route === "profile" && req.method === "POST") return await profile(req);
     if (route === "upload" && req.method === "POST") return await upload(req);

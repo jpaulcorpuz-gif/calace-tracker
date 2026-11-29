@@ -174,3 +174,9 @@ main{flex:1}
 /* Amber icons */
 .nav .ic,.nav button[aria-current="true"] .ic,.step .ic,.docrow .ic,.drop .ic,.banner-ann .ic,.classroom>.ic{color:var(--amber-deep)}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .nav .ic,:root:not([data-theme="light"]) .step .ic,:root:not([data-theme="light"]) .docrow .ic,:root:not([data-theme="light"]) .drop .ic{color:#FBBF24}}
+
+/* Staff opening a student's dashboard with the master password */
+.staff-link{margin-top:14px;text-align:center}
+.linkbtn{border:0;background:none;padding:0;font:inherit;color:var(--accent-deep);font-weight:600;text-decoration:underline;cursor:pointer}
+#staff-box label{display:block;margin-top:12px}
+.staff-view{margin:0 0 14px;background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:10px 14px;font-weight:600}
