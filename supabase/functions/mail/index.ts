@@ -49,20 +49,32 @@ async function requireSender(req: Request): Promise<Caller> {
 }
 
 // ---------------------------------------------------------------- Gmail
-// Sends from the email sending account (row 2) when one is connected, otherwise from the Drive account (row 1) if it allowed sending.
-let token: { value: string; expires: number; scopes: string; key: string } | null = null;
-async function gmailToken(): Promise<{ value: string; account: string | null }> {
-  const { data: rows } = await db.from("drive_connection").select("id, refresh_token, account_email, scopes, connected_at");
-  const data = (rows ?? []).find(r => r.id === 2) ?? (rows ?? []).find(r => r.id === 1 && String(r.scopes ?? "").includes("gmail.send"));
-  if (!data?.refresh_token) throw new HttpError(409, "No email sending account is connected. An admin can connect one on the Google Drive page.");
-  const key = data.id + "|" + data.connected_at;
-  if (token && token.key === key && token.expires > Date.now() + 60_000) return { value: token.value, account: data.account_email };
+// "shared": the school's sending account (row 2), or the Drive account (row 1) if it allowed sending.
+// A staff email: that staff member's own work mailbox (staff_mailboxes), connected by them with send permission.
+const tokens = new Map<string, { value: string; expires: number; key: string }>();
+async function refresh(cacheKey: string, key: string, refreshToken: string, mine: boolean) {
+  const t = tokens.get(cacheKey);
+  if (t && t.key === key && t.expires > Date.now() + 60_000) return t.value;
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: data.refresh_token, grant_type: "refresh_token" }) });
+    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: refreshToken, grant_type: "refresh_token" }) });
   const j = await r.json();
-  if (!r.ok) throw new HttpError(j.error === "invalid_grant" ? 409 : 502, j.error === "invalid_grant" ? "Google access was revoked. An admin needs to reconnect on the Google Drive page." : `Google sign-in failed: ${j.error_description ?? j.error}`);
-  token = { value: j.access_token, expires: Date.now() + (j.expires_in ?? 3600) * 1000, scopes: j.scope ?? "", key };
-  return { value: token.value, account: data.account_email };
+  if (!r.ok) throw new HttpError(j.error === "invalid_grant" ? 409 : 502, j.error === "invalid_grant" ? (mine ? "Your work email's Google access was revoked. Connect it again from the From list." : "Google access was revoked. An admin needs to reconnect on the Google Cloud page.") : `Google sign-in failed: ${j.error_description ?? j.error}`);
+  tokens.set(cacheKey, { value: j.access_token, expires: Date.now() + (j.expires_in ?? 3600) * 1000, key });
+  return j.access_token as string;
+}
+async function sharedBox() {
+  const { data: rows } = await db.from("drive_connection").select("id, refresh_token, account_email, scopes, connected_at");
+  return (rows ?? []).find(r => r.id === 2) ?? (rows ?? []).find(r => r.id === 1 && String(r.scopes ?? "").includes("gmail.send")) ?? null;
+}
+async function gmailToken(staffEmail?: string): Promise<{ value: string; account: string | null }> {
+  if (staffEmail) {
+    const { data: m } = await db.from("staff_mailboxes").select("account_email, refresh_token, connected_at").eq("staff_email", staffEmail).maybeSingle();
+    if (!m) throw new HttpError(409, "Your work email isn't connected. Choose it in the From list and connect it first.");
+    return { value: await refresh("mine:" + staffEmail, String(m.connected_at), m.refresh_token, true), account: m.account_email };
+  }
+  const data = await sharedBox();
+  if (!data?.refresh_token) throw new HttpError(409, "No email sending account is connected. An admin can connect one on the Google Cloud page.");
+  return { value: await refresh("shared", data.id + "|" + data.connected_at, data.refresh_token, false), account: data.account_email };
 }
 const b64 = (bytes: Uint8Array) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 const b64utf8 = (s: string) => b64(new TextEncoder().encode(s));
@@ -96,10 +108,11 @@ function inlineFiles(list: unknown): Att[] {
     return { name: String(a?.name ?? "letter.pdf").replace(/[\r\n"]/g, "").slice(0, 120), type: "application/pdf", data };
   });
 }
-function mime(from: string, to: string, bcc: string, subject: string, html: string, atts: Att[]): string {
+function mime(from: string, to: string, bcc: string, subject: string, html: string, atts: Att[], o: { cc?: string; fromName?: string; messageId?: string } = {}): string {
   const alt = "alt" + crypto.randomUUID().replace(/-/g, ""), mix = "mix" + crypto.randomUUID().replace(/-/g, "");
   const doc = `<!doctype html><html><body style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#1e252d">${html}</body></html>`;
-  const head = [`From: ${encHeader("CAL ACE Nursing Academy")} <${from}>`, to ? `To: ${to}` : "", bcc ? `Bcc: ${bcc}` : "", `Subject: ${encHeader(subject)}`, "MIME-Version: 1.0"].filter(Boolean);
+  const head = [`From: ${encHeader(o.fromName || "CAL ACE Nursing Academy")} <${from}>`, to ? `To: ${to}` : "", o.cc ? `Cc: ${o.cc}` : "", bcc ? `Bcc: ${bcc}` : "", `Subject: ${encHeader(subject)}`,
+    o.messageId ? `Message-ID: ${o.messageId}` : "", "MIME-Version: 1.0"].filter(Boolean);
   const altPart = [`--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap76(b64utf8(htmlToText(html))),
     `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap76(b64utf8(doc)), `--${alt}--`].join("\r\n");
   if (!atts.length) return [...head, `Content-Type: multipart/alternative; boundary="${alt}"`, "", altPart].join("\r\n");
@@ -128,13 +141,17 @@ async function logSend(row: Record<string, unknown>, studentName: string | null,
 
 // ---------------------------------------------------------------- routes
 async function status(req: Request) {
-  await requireSender(req).catch(() => null);   // anyone signed in may ask; details only matter to senders
-  const { data: rows } = await db.from("drive_connection").select("id, account_email, scopes");
-  const data = (rows ?? []).find(r => r.id === 2) ?? (rows ?? []).find(r => r.id === 1 && String(r.scopes ?? "").includes("gmail.send"));
+  const me = await requireSender(req).catch(() => null);   // anyone signed in may ask; details only matter to senders
+  const data = await sharedBox();
   const since = new Date(Date.now() - 24 * 3600_000).toISOString();
   const { count } = await db.from("email_sends").select("id", { count: "exact", head: true }).eq("status", "sent").gte("sent_at", since);
-  return json(req, { connected: !!data, can_send: !!data, account: data?.account_email ?? null, sent_24h: count ?? 0 });
+  const { data: mine } = me ? await db.from("staff_mailboxes").select("account_email").eq("staff_email", me.email).maybeSingle() : { data: null };
+  return json(req, { connected: !!data, can_send: !!data, account: data?.account_email ?? null, sent_24h: count ?? 0,
+    me: me ? { email: me.email, name: me.name, mailbox: mine?.account_email ?? null } : null });
 }
+// Who gets copied automatically: from my work email → the school mailbox; from the school mailbox → my work email.
+function autoCc(fromMine: boolean, me: Caller, shared: string | null) { return fromMine ? (shared ?? "") : me.email; }
+const newMessageId = () => `<${crypto.randomUUID()}@calace-tracker>`;
 
 async function send(req: Request) {
   const c = await requireSender(req);
@@ -142,28 +159,39 @@ async function send(req: Request) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   if (!messages.length) throw new HttpError(400, "Nothing to send.");
   if (messages.length > MAX_PER_REQUEST) throw new HttpError(400, `Send at most ${MAX_PER_REQUEST} emails at a time.`);
-  const tok = await gmailToken(); if (!tok.account) throw new HttpError(409, "The connected Google account has no email address.");
+  // From: "mine" = the signed-in staff member's own work email (if they connected it), otherwise the school mailbox.
+  const fromMine = body.from === "mine";
+  const shared = await sharedBox();
+  const tok = await gmailToken(fromMine ? c.email : undefined); if (!tok.account) throw new HttpError(409, "The connected Google account has no email address.");
+  const fromName = fromMine ? `${c.name} · CAL ACE Nursing Academy` : "CAL ACE Nursing Academy";
+  const ccAuto = autoCc(fromMine, c, shared?.account_email ?? null);
+  const ccExtra = splitList(body.cc), bccExtra = splitList(body.bcc);
+  if (ccExtra.length + bccExtra.length > 20) throw new HttpError(400, "Add at most 20 CC and BCC addresses.");
   const atts = await loadAttachments(body.attachments ?? []);
   const results: { to: string; ok: boolean; error?: string }[] = [];
   for (const m of messages) {
-    const to = splitList(m.to).join(", "), bcc = splitList(m.bcc).join(", "), subject = String(m.subject ?? "").trim(), html = String(m.html ?? "");
+    const to = splitList(m.to).join(", "), subject = String(m.subject ?? "").trim(), html = String(m.html ?? "");
+    const bcc = [...new Set([...splitList(m.bcc), ...bccExtra])].join(", ");
+    const ccList = [...new Set([...(ccAuto ? [ccAuto.toLowerCase()] : []), ...ccExtra])].filter(x => x !== tok.account?.toLowerCase() && !splitList(to).includes(x));
+    const cc = m.kind === "test" ? "" : ccList.join(", ");
     if (!to && !bcc) { results.push({ to: String(m.to ?? ""), ok: false, error: "No valid email address" }); continue; }
     if (!subject) throw new HttpError(400, "Add a subject.");
     let student: { id: string; first_name: string; last_name: string } | null = null;
     if (m.student_id) { const { data } = await db.from("students").select("id, first_name, last_name").eq("id", m.student_id).maybeSingle(); student = data; }
+    const messageId = newMessageId();
     try {
-      await gmailSend(tok.value, mime(tok.account, to, bcc, subject, html, [...atts, ...inlineFiles(m.files)]));
-      await logSend({ student_id: student?.id ?? null, kind: String(m.kind ?? "manual"), subject, sent_by: c.email, to_email: to || bcc, template_id: m.template_id ?? null, status: "sent", auto: false },
-        student ? `${student.last_name}, ${student.first_name}` : null, c.email);
+      const gid = await gmailSend(tok.value, mime(tok.account, to, bcc, subject, html, [...atts, ...inlineFiles(m.files)], { cc, fromName, messageId }));
+      await logSend({ student_id: student?.id ?? null, kind: String(m.kind ?? "manual"), subject, sent_by: c.email, sender_name: c.name, from_email: tok.account, to_email: to || bcc, cc: cc || null, bcc: bcc || null,
+        message_id: messageId, gmail_id: gid, template_id: m.template_id ?? null, status: "sent", auto: false }, student ? `${student.last_name}, ${student.first_name}` : null, c.email);
       results.push({ to: to || bcc, ok: true });
     } catch (e) {
       if (e instanceof HttpError && (e.status === 409 || e.status === 429)) throw e;   // stop: nothing else will go either
       const msg = e instanceof Error ? e.message : "Failed";
-      await db.from("email_sends").insert({ student_id: student?.id ?? null, kind: String(m.kind ?? "manual"), subject, sent_by: c.email, to_email: to || bcc, status: "failed", error: msg, auto: false });
+      await db.from("email_sends").insert({ student_id: student?.id ?? null, kind: String(m.kind ?? "manual"), subject, sent_by: c.email, sender_name: c.name, from_email: tok.account, to_email: to || bcc, cc: cc || null, status: "failed", error: msg, auto: false });
       results.push({ to: to || bcc, ok: false, error: msg });
     }
   }
-  return json(req, { sent: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok), from: tok.account });
+  return json(req, { sent: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok), from: tok.account, cc: ccAuto });
 }
 
 // ---------------------------------------------------------------- automatic emails
@@ -259,7 +287,9 @@ async function auto(req: Request) {
       const { error: claimErr } = await db.from("email_sends").insert({ student_id: s.id, kind, subject, sent_by: "Automatic", to_email: s.email, template_id: t.id, status: "sent", auto: true });
       if (claimErr) continue;
       try {
-        await gmailSend(tok.value, mime(tok.account!, String(s.email), "", subject, html, atts));
+        const mid = newMessageId();
+        await gmailSend(tok.value, mime(tok.account!, String(s.email), "", subject, html, atts, { messageId: mid }));
+        await db.from("email_sends").update({ message_id: mid, from_email: tok.account, sender_name: "Automatic email" }).eq("student_id", s.id).eq("kind", kind).eq("auto", true).eq("status", "sent");
         await db.from("activity_log").insert({ user_email: "Automatic email", action: "Email sent", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: subject });
         if (f) await db.from("students").update({ [f[1]]: new Date().toISOString() }).eq("id", s.id);
         n++; total++;

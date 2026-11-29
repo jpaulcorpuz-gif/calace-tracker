@@ -57,12 +57,26 @@ async function quo(path: string, init: RequestInit = {}) {
   return j;
 }
 async function quoSettings() { const { data } = await db.from("settings").select("value").eq("key", "quo").maybeSingle(); return (data?.value ?? {}) as { phone_number_id?: string; phone_number?: string; name?: string; webhook_id?: string }; }
-let users: { map: Map<string, string>; at: number } | null = null;
-async function quoUsers() {
-  if (users && Date.now() - users.at < 3600_000) return users.map;
-  const map = new Map<string, string>(); let after = "";
-  for (let i = 0; i < 10; i++) { const j = await quo(`/users?limit=50${after ? "&after=" + encodeURIComponent(after) : ""}`); (j.data ?? []).forEach((u: Record<string, string>) => map.set(u.id, [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email)); if (!j.nextCursor) break; after = j.nextCursor; }
-  users = { map, at: Date.now() }; return map;
+let users: { map: Map<string, string>; emails: Map<string, string>; at: number } | null = null;
+async function quoUserList() {
+  if (users && Date.now() - users.at < 3600_000) return users;
+  const map = new Map<string, string>(), emails = new Map<string, string>(); let after = "";
+  for (let i = 0; i < 10; i++) { const j = await quo(`/users?limit=50${after ? "&after=" + encodeURIComponent(after) : ""}`);
+    (j.data ?? []).forEach((u: Record<string, string>) => { map.set(u.id, [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email); if (u.email) emails.set(u.email.toLowerCase(), u.id); });
+    if (!j.nextCursor) break; after = j.nextCursor; }
+  users = { map, emails, at: Date.now() }; return users;
+}
+async function quoUsers() { return (await quoUserList()).map; }
+// Staff ↔ Quo users: the link set on the staff card, otherwise the Quo user with the same email.
+async function staffQuo() {
+  const { data: staff } = await db.from("staff").select("email, full_name, quo_user_id");
+  const list = await quoUserList().catch(() => null);
+  const byQuo = new Map<string, string>(), byStaff = new Map<string, string>();
+  for (const s of staff ?? []) {
+    const q = s.quo_user_id || list?.emails.get(String(s.email).toLowerCase()) || "";
+    if (q) { byQuo.set(q, s.full_name || s.email); byStaff.set(String(s.email).toLowerCase(), q); }
+  }
+  return { byQuo, byStaff, quoNames: list?.map ?? new Map<string, string>() };
 }
 
 // ---------------------------------------------------------------- Gmail (calace@cna.school, row 2; row 1 if it has read access)
@@ -100,8 +114,15 @@ function walk(p: Part, out: { html: string; text: string; atts: { id: string; na
 // ---------------------------------------------------------------- staff routes
 async function status(req: Request) {
   const me = await staff(req), q = await quoSettings(), g = await gmail().catch(() => null);
+  let quoUser: string | null = null;
+  if (QUO_KEY && q.phone_number_id) { try { const m = await staffQuo(); const id = m.byStaff.get(me.email); quoUser = id ? (m.quoNames.get(id) ?? id) : null; } catch (_) { /* Quo unreachable */ } }
   return json(req, { quo: { key: !!QUO_KEY, ready: !!(QUO_KEY && q.phone_number_id), phone_number: q.phone_number ?? null, name: q.name ?? null, live: !!q.webhook_id },
-    gmail: { connected: !!g, account: g?.account ?? null, can_read: !!g?.read }, admin: me.admin });
+    gmail: { connected: !!g, account: g?.account ?? null, can_read: !!g?.read }, admin: me.admin, me: { email: me.email, name: me.name, quo_user: quoUser } });
+}
+async function quoUsersList(req: Request) {
+  await staff(req, true);
+  const l = await quoUserList();
+  return json(req, { users: [...l.map.entries()].map(([id, name]) => ({ id, name, email: [...l.emails.entries()].find(([, v]) => v === id)?.[0] ?? null })) });
 }
 async function quoNumbers(req: Request) {
   await staff(req, true);
@@ -136,14 +157,19 @@ async function thread(req: Request) {
     if (!QUO_KEY || !q.phone_number_id) { errors.push(QUO_KEY ? "Choose the Quo number on the Communications page." : "Quo isn't connected yet."); return; }
     if (!phone) { errors.push("This student has no phone number."); return; }
     const pn = `phoneNumberId=${q.phone_number_id}`;
-    const [inc, out, calls, who] = await Promise.all([
+    const [inc, out, calls, sq, { data: sentHere }] = await Promise.all([
       quo(`/messages?${pn}&from=${encodeURIComponent(phone)}&limit=50`), quo(`/messages?${pn}&to=${encodeURIComponent(phone)}&limit=50`),
-      quo(`/calls?${pn}&participant=${encodeURIComponent(phone)}&include=summary,voicemail&limit=40`), quoUsers().catch(() => new Map<string, string>())]);
-    for (const m of [...(inc.data ?? []), ...(out.data ?? [])]) items.push({ id: m.id, kind: "sms", direction: m.direction, at: m.createdAt, text: m.text, status: m.status, media: m.media ?? [], by: m.userId ? who.get(m.userId) ?? null : null });
+      quo(`/calls?${pn}&participant=${encodeURIComponent(phone)}&include=summary,voicemail&limit=40`),
+      staffQuo().catch(() => ({ byQuo: new Map<string, string>(), byStaff: new Map<string, string>(), quoNames: new Map<string, string>() })),
+      db.from("comm_events").select("external_id, data").eq("kind", "sms").eq("direction", "outgoing").eq("student_id", s.id)]);
+    // Who sent it: the staff member recorded when it went out from the tracker, else the staff linked to the Quo user, else the Quo user's name.
+    const sentBy = new Map((sentHere ?? []).map(e => [e.external_id, (e.data as Record<string, string>)?.by]));
+    const nameOf2 = (id?: string | null) => id ? (sq.byQuo.get(id) ?? sq.quoNames.get(id) ?? null) : null;
+    for (const m of [...(inc.data ?? []), ...(out.data ?? [])]) items.push({ id: m.id, kind: "sms", direction: m.direction, at: m.createdAt, text: m.text, status: m.status, media: m.media ?? [], by: m.direction === "outgoing" ? (sentBy.get(m.id) ?? nameOf2(m.userId)) : null });
     for (const c of calls.data ?? []) {
       const vm = c.voicemail, sum = c.summary;
       items.push({ id: c.id, kind: vm ? "voicemail" : "call", direction: c.direction, at: c.createdAt, status: c.status, duration: c.duration ?? 0,
-        by: c.answeredBy ? who.get(c.answeredBy) ?? null : c.initiatedBy ? who.get(c.initiatedBy) ?? null : null,
+        by: nameOf2(c.answeredBy) ?? nameOf2(c.initiatedBy),
         summary: sum && sum.status === "completed" ? { title: sum.title, points: sum.summary ?? [], next: sum.nextSteps ?? [] } : null,
         voicemail: vm ? { url: vm.recordingUrl, transcript: vm.transcript, duration: vm.duration } : null });
     }
@@ -152,11 +178,21 @@ async function thread(req: Request) {
     if (!email) { errors.push("This student has no email address."); return; }
     const g = await gmail(); if (!g?.read) { errors.push("Emails need read access to the CAL ACE mailbox (Google Cloud page)."); return; }
     const list = await gapi(`messages?maxResults=30&q=${encodeURIComponent(`from:${email} OR to:${email} OR cc:${email}`)}`);
-    const msgs = await Promise.all((list.messages ?? []).map((m: { id: string }) => gapi(`messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`)));
+    const msgs = await Promise.all((list.messages ?? []).map((m: { id: string }) => gapi(`messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID`)));
+    // Emails sent from the tracker carry our Message-ID: look up who sent them (whichever mailbox they used).
+    const ids = msgs.map(m => hdr(m, "Message-ID")).filter(Boolean);
+    const { data: sends } = ids.length ? await db.from("email_sends").select("message_id, sender_name, sent_by, from_email").in("message_id", ids) : { data: [] };
+    const sendBy = new Map((sends ?? []).map(x => [x.message_id, x]));
+    const { data: staffRows } = await db.from("staff").select("email, full_name");
+    const staffName = new Map((staffRows ?? []).map(x => [String(x.email).toLowerCase(), x.full_name || x.email]));
+    const seen = new Set<string>();
     for (const m of msgs) {
-      const from = hdr(m, "From"), incoming = addr(from) === email;
+      const from = hdr(m, "From"), incoming = addr(from) === email, mid = hdr(m, "Message-ID");
+      if (mid && seen.has(mid)) continue; if (mid) seen.add(mid);   // the same email in two mailboxes (sent + CC copy)
+      const rec = mid ? sendBy.get(mid) : undefined;
       items.push({ id: m.id, kind: "email", direction: incoming ? "incoming" : "outgoing", at: new Date(Number(m.internalDate)).toISOString(), subject: hdr(m, "Subject") || "(no subject)",
-        from: nameOf(from), to: hdr(m, "To"), snippet: m.snippet, thread: m.threadId, atts: (m.payload?.parts ?? []).filter((p: Part) => p.filename).length });
+        from: nameOf(from), from_email: addr(from), to: hdr(m, "To"), cc: hdr(m, "Cc"), snippet: m.snippet, thread: m.threadId, atts: (m.payload?.parts ?? []).filter((p: Part) => p.filename).length,
+        by: incoming ? null : (rec?.sender_name ?? staffName.get(addr(from)) ?? null), mailbox: incoming ? null : (rec?.from_email ?? addr(from)) });
     }
   };
   await Promise.all([quoPart().catch(e => errors.push(e.message)), mailPart().catch(e => errors.push(e.message))]);
@@ -190,9 +226,14 @@ async function sms(req: Request) {
   const { data: s } = await db.from("students").select("id, first_name, last_name, phone").eq("id", d.student_id).maybeSingle();
   const to = e164(s?.phone); if (!s || !to) throw new HttpError(400, "This student has no phone number.");
   const q = await quoSettings(); if (!q.phone_number_id) throw new HttpError(409, "Choose the Quo number on the Communications page first.");
-  const sent = (await quo("/messages", { method: "POST", body: JSON.stringify({ content: text, from: q.phone_number_id, to: [to] }) })).data;
+  // Still from the CAL ACE number; attributed to the sender's own Quo user when they have one on that number.
+  const quoUser = (await staffQuo().catch(() => null))?.byStaff.get(me.email) ?? null;
+  let sent;
+  try { sent = (await quo("/messages", { method: "POST", body: JSON.stringify({ content: text, from: q.phone_number_id, to: [to], ...(quoUser ? { senderUserId: quoUser } : {}) }) })).data; }
+  catch (e) { if (!quoUser) throw e; sent = (await quo("/messages", { method: "POST", body: JSON.stringify({ content: text, from: q.phone_number_id, to: [to] }) })).data; }
   const who = `${s.first_name} ${s.last_name}`.trim();
-  await db.from("comm_events").upsert({ source: "quo", kind: "sms", direction: "outgoing", external_id: sent.id, phone: to, student_id: s.id, who, preview: text.slice(0, 300), status: sent.status, occurred_at: sent.createdAt, read_at: new Date().toISOString(), read_by: me.email, data: { by: me.name } }, { onConflict: "external_id" });
+  await db.from("comm_events").upsert({ source: "quo", kind: "sms", direction: "outgoing", external_id: sent.id, phone: to, student_id: s.id, who, preview: text.slice(0, 300), status: sent.status, occurred_at: sent.createdAt, read_at: new Date().toISOString(), read_by: me.email,
+    data: { by: me.name, by_email: me.email, quo_user: quoUser, sent_as: sent.userId ?? null } }, { onConflict: "external_id" });
   await db.from("activity_log").insert({ user_email: me.email, action: "Text sent", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: text.slice(0, 300) });
   return json(req, { ok: true, item: { id: sent.id, kind: "sms", direction: "outgoing", at: sent.createdAt, text, status: sent.status, media: [], by: me.name } });
 }
@@ -270,6 +311,7 @@ Deno.serve(async (req) => {
     if (route === "webhook" && req.method === "POST") return await webhook(req);
     if (req.method === "GET" && route === "status") return await status(req);
     if (req.method === "GET" && route === "quo-numbers") return await quoNumbers(req);
+    if (req.method === "GET" && route === "quo-users") return await quoUsersList(req);
     if (req.method === "POST") switch (route) {
       case "quo-setup": return await quoSetup(req);
       case "thread": return await thread(req);

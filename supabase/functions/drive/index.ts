@@ -23,7 +23,9 @@ const RETURN_URLS = ["https://jpaulcorpuz-gif.github.io/calace-tracker/", "http:
 // Two separate Google sign-ins: the account that owns the Drive folders (row 1, drive.file) and the account
 // emails are sent from (row 2, gmail.send + gmail.readonly so Communications can show students' emails).
 // If no sending account is connected, mail falls back to row 1.
-const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly openid email" } as const;
+// "mine": any staff member connects their own work email so they can pick it in the From list (send permission only).
+const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly openid email",
+  mine: "https://www.googleapis.com/auth/gmail.send openid email" } as const;
 const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:5173"];
 
 const KINDS: Record<string, string> = {
@@ -127,29 +129,30 @@ async function trashDriveFile(token: string, fileId: string | null) {
 // ---------------------------------------------------------------- routes
 
 async function connectUrl(req: Request) {
-  const c = await requireStaff(req, true);
-  if (!CLIENT_ID || !CLIENT_SECRET) throw new HttpError(503, "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the Supabase Edge Function secrets first.");
   const body = await req.json().catch(() => ({}));
+  const purpose = body.purpose === "mail" ? "mail" : body.purpose === "mine" ? "mine" : "drive";
+  const c = await requireStaff(req, purpose !== "mine");
+  if (!CLIENT_ID || !CLIENT_SECRET) throw new HttpError(503, "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the Supabase Edge Function secrets first.");
   // Google sends the admin back to the tracker page itself; it must be one of the registered redirect URIs.
   const returnTo = typeof body.return_to === "string" && RETURN_URLS.includes(body.return_to) ? body.return_to : RETURN_URLS[0];
-  const purpose = body.purpose === "mail" ? "mail" : "drive";
   const state = crypto.randomUUID() + crypto.randomUUID();
   await admin.from("drive_oauth_states").delete().lt("created_at", new Date(Date.now() - 3600_000).toISOString());
   const { error } = await admin.from("drive_oauth_states").insert({ state, created_by: c.email, return_to: returnTo, purpose });
   if (error) throw new HttpError(500, error.message);
   const url = "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({
     client_id: CLIENT_ID, redirect_uri: returnTo, response_type: "code", scope: SCOPES[purpose],
-    access_type: "offline", prompt: "select_account consent", state,
+    access_type: "offline", prompt: "select_account consent", state, ...(purpose === "mine" ? { login_hint: c.email } : {}),
   });
   return json(req, { url });
 }
 
 // The tracker page receives ?code&state from Google and posts them here with the admin's sign-in.
 async function exchange(req: Request) {
-  const c = await requireStaff(req, true);
+  const c = await requireStaff(req);
   const { code, state } = await req.json().catch(() => ({}));
   const { data: st } = await admin.from("drive_oauth_states").select("*").eq("state", String(state ?? "")).maybeSingle();
   if (!st) throw new HttpError(400, "This Google sign-in link is no longer valid. Click Connect Google Drive again.");
+  if (st.purpose !== "mine" && c.role !== "admin") throw new HttpError(403, "Only an admin can do this.");
   await admin.from("drive_oauth_states").delete().eq("state", st.state);
   if (st.created_by !== c.email) throw new HttpError(403, "Finish the Google sign-in with the same tracker account that started it.");
   if (Date.now() - new Date(st.created_at).getTime() > 15 * 60_000) throw new HttpError(400, "The Google sign-in took too long. Click Connect Google Drive again.");
@@ -162,6 +165,16 @@ async function exchange(req: Request) {
   const tok = await r.json();
   if (!r.ok) throw new HttpError(502, `Google didn't accept the sign-in: ${tok.error_description ?? tok.error}`);
   if (!tok.refresh_token) throw new HttpError(502, "Google didn't grant offline access. Remove CAL ACE Tracker at myaccount.google.com/permissions, then connect again.");
+  if (st.purpose === "mine") {
+    // A staff member's own work email: it has to be the same address they sign in to the tracker with.
+    if (!String(tok.scope ?? "").includes("gmail.send")) throw new HttpError(400, "Sending wasn't allowed. Connect again and tick \"Send email on your behalf\".");
+    let acct = ""; try { acct = String(JSON.parse(atob(tok.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).email ?? "").toLowerCase(); } catch { /* checked below */ }
+    if (acct !== c.email) throw new HttpError(400, `That Google account is ${acct || "unknown"}. Connect the work email you sign in to the tracker with (${c.email}).`);
+    const { error: e2 } = await admin.from("staff_mailboxes").upsert({ staff_email: c.email, account_email: acct, refresh_token: tok.refresh_token, scopes: String(tok.scope ?? ""), connected_at: new Date().toISOString() });
+    if (e2) throw new HttpError(500, e2.message);
+    await admin.from("activity_log").insert({ user_email: c.email, action: "Work email connected", details: `${acct} can now be chosen as the From address` });
+    return json(req, { connected: true, purpose: "mine", account_email: acct });
+  }
   const mail = st.purpose === "mail";
   if (mail && !String(tok.scope ?? "").includes("gmail.send")) throw new HttpError(400, "Sending wasn't allowed. Connect again and tick \"Send email on your behalf\".");
   if (!mail && !String(tok.scope ?? "").includes("drive.file")) throw new HttpError(400, "Drive access wasn't allowed. Connect again and tick the Google Drive box.");
@@ -182,8 +195,9 @@ async function exchange(req: Request) {
 }
 
 async function status(req: Request) {
-  await requireStaff(req);
+  const me = await requireStaff(req);
   const { data: rows } = await admin.from("drive_connection").select("id, account_email, connected_by, connected_at, scopes");
+  const { data: mine } = await admin.from("staff_mailboxes").select("account_email, connected_at").eq("staff_email", me.email).maybeSingle();
   const d = (rows ?? []).find(r => r.id === 1), m = (rows ?? []).find(r => r.id === 2);
   const driveSends = !!d && String(d.scopes ?? "").includes("gmail.send");
   return json(req, {
@@ -192,7 +206,14 @@ async function status(req: Request) {
     can_send: !!m || driveSends, send_account: m ? m.account_email : driveSends ? d!.account_email : null,
     send_separate: !!m, send_connected_at: m?.connected_at ?? null, send_connected_by: m?.connected_by ?? null,
     can_read_mail: !!m && String(m.scopes ?? "").includes("gmail.readonly"),
+    my_mailbox: mine ? { account: mine.account_email, connected_at: mine.connected_at } : null,
   });
+}
+async function disconnectMine(req: Request) {
+  const c = await requireStaff(req);
+  await admin.from("staff_mailboxes").delete().eq("staff_email", c.email);
+  await admin.from("activity_log").insert({ user_email: c.email, action: "Work email disconnected" });
+  return json(req, { removed: true });
 }
 
 async function disconnectMail(req: Request) {
@@ -364,6 +385,7 @@ Deno.serve(async (req) => {
     if (route === "connect-url" && req.method === "POST") return await connectUrl(req);
     if (route === "status" && req.method === "GET") return await status(req);
     if (route === "disconnect-mail" && req.method === "POST") return await disconnectMail(req);
+    if (route === "disconnect-mine" && req.method === "POST") return await disconnectMine(req);
     if (route === "upload" && req.method === "POST") return await upload(req);
     if (route === "file" && req.method === "GET") return await viewFile(req);
     if (route === "remove" && req.method === "POST") return await removeFile(req);

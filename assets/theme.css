@@ -632,3 +632,16 @@ html,body{height:100%;overflow:hidden}
 .rec-up .ic{width:14px;height:14px;transform:rotate(180deg)}
 .rec-up:hover{background:var(--amber-soft,#FEF3C7)}
 .rec-up{width:max-content;flex:none}
+
+/* Email From / automatic CC, and admin filters on a student's history */
+.mail-from{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mail-from select{flex:1 1 260px;min-width:0}
+.mail-cc{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;background:var(--sheet);padding:4px 6px}
+.mail-cc input{flex:1 1 180px;border:0;background:transparent;min-width:0;height:32px;outline:none;box-shadow:none}
+.cc-auto{display:inline-flex;align-items:center;gap:6px;background:var(--mint, #e6f4f1);color:var(--teal);border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:600}
+.cc-auto i{font-style:normal;font-weight:700;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;background:var(--amber);color:var(--on-amber);border-radius:999px;padding:1px 7px}
+.cm-adf{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+.cm-adf select{flex:1 1 160px;min-width:0;height:34px}
+.cm-adf label{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.cm-adf input[type=date]{height:34px;max-width:150px}
+.cm-as b{color:var(--teal)}

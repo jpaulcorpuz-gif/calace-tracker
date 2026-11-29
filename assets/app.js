@@ -1677,6 +1677,10 @@ function openComposer(o) {
   const canSend = !!(S.drive && S.drive.can_send);
   const one = o.student || null, tpls = (S.templates || []).slice().sort((a, b) => a.name.localeCompare(b.name));
   const canEditTpl = can("templates", 2) && o.templateId;
+  // From: the signed-in staff member's own work email (once connected) or the CAL ACE mailbox. The other one is copied automatically.
+  const mine = canSend && S.drive.my_mailbox ? S.drive.my_mailbox.account : null, shared = canSend ? S.drive.send_account : null;
+  let lastFrom = null; try { lastFrom = localStorage.getItem("calace.mailFrom"); } catch (e) {}
+  const fromDefault = mine && (o.from || lastFrom || "mine") === "mine" ? "mine" : "shared";
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer mail wide" role="dialog" aria-modal="true" aria-labelledby="dh-title">
     <div class="dh"><div><h2 id="dh-title">${esc(o.title || "New email")}</h2>${o.sub ? `<p>${esc(o.sub)}</p>` : ""}</div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
@@ -1685,7 +1689,10 @@ function openComposer(o) {
       ${o.followup && one && !one.email ? `<p class="warn-note">There's no email address for this student. Add one in their card, or copy the message and send it another way.</p>` : ""}
       <section><div class="fg">
         ${o.pickTemplate ? sel("m-tpl", "Start from a template", "", [["", "Blank email"]].concat(tpls.map(t => [t.id, t.name])), "w") : ""}
+        ${canSend ? `<div class="f w"><label for="m-from">From</label><div class="mail-from"><select id="m-from">${mine ? `<option value="mine"${fromDefault === "mine" ? " selected" : ""}>${esc(S.me.name || "Me")} · ${esc(mine)} (my work email)</option>` : ""}<option value="shared"${fromDefault === "shared" ? " selected" : ""}>CAL ACE · ${esc(shared || "school mailbox")}</option></select>${mine ? "" : `<button class="lnk" type="button" id="m-connect">Connect my work email</button>`}</div></div>` : ""}
         <div class="f w"><label for="m-to">${o.bcc != null ? (canSend ? "To: each student gets their own copy" : "Bcc (each student only sees their own address)") : "To"}</label><textarea id="m-to" class="mail-to" rows="2">${esc(o.bcc != null ? o.bcc : o.to || "")}</textarea></div>
+        ${canSend ? `<div class="f w"><label for="m-cc">CC</label><div class="mail-cc"><span class="cc-auto" id="m-ccauto" title="Copied automatically so the school keeps a record"></span><input id="m-cc" type="text" placeholder="Add more people (optional)" value="${esc(o.cc || "")}"></div></div>
+        <div class="f w"><label for="m-bcc">BCC</label><input id="m-bcc" type="text" placeholder="Optional" value=""></div>` : ""}
         ${field("m-subject", "Subject", o.subject || "", "text", "w")}
       </div>
       ${!one && !(canSend && o.bcc != null) && /\{\w+\}/.test((o.subject || "") + (o.html || "")) ? `<p class="small-note">Fields like {first_name} are filled in only when you email one student, or when you click Send for a group. Remove them before copying.</p>` : ""}
@@ -1693,7 +1700,7 @@ function openComposer(o) {
       <div class="f w" style="margin-top:10px"><label>Message</label>${editorHtml("m-ed", o.html || "", o.atts || [])}</div>
       <div class="mail-acts">${canSend ? `<button class="primary" type="button" id="m-send">Send</button><button class="ghost" type="button" id="m-test">Send test to me</button>` : ""}<button class="${canSend ? "ghost" : "primary"}" type="button" id="m-copy">Copy email</button><button class="ghost" type="button" id="m-gmail">Open in Gmail</button><button class="ghost" type="button" id="m-copyto">Copy addresses</button>
         ${canEditTpl ? `<button class="lnk" type="button" id="m-edit-tpl">Edit this template</button>` : ""}</div>
-      <p class="small-note">${canSend ? `<b>Send</b> emails it from ${esc(S.drive.send_account || "the school's Gmail")} with the attachments${o.bcc != null ? "; each student gets their own copy, with fields like {first_name} filled in for them" : ""}${o.followup ? ", and marks the follow-up sent" : ""}. ` : ""}<b>Copy email</b> keeps fonts, colours and images for pasting into Gmail. <b>Open in Gmail</b> starts a plain-text draft.${canSend ? "" : " Attachments are added as links."}${o.followup && !canSend ? " After you send it, click <b>Mark as sent</b>." : ""}</p>
+      <p class="small-note">${canSend ? `<b>Send</b> emails it from the address in From with the attachments, and copies the other CAL ACE address automatically${o.bcc != null ? "; each student gets their own copy, with fields like {first_name} filled in for them" : ""}${o.followup ? ", and marks the follow-up sent" : ""}. ` : ""}<b>Copy email</b> keeps fonts, colours and images for pasting into Gmail. <b>Open in Gmail</b> starts a plain-text draft.${canSend ? "" : " Attachments are added as links."}${o.followup && !canSend ? " After you send it, click <b>Mark as sent</b>." : ""}</p>
       <span class="err" id="m-err" hidden></span></section>
     </div>
     <div class="df">${o.followup ? `<button class="primary" type="button" id="m-sent">Mark as sent</button>` : ""}<button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div>
@@ -1702,6 +1709,14 @@ function openComposer(o) {
   if (o.letter && one) wireLetterPanel(one, () => { if (o.refill) { $("m-subject").value = o.refill.subject(); ed.set(o.refill.html()); } });
   const letterFiles = async s => o.letter && s ? [{ name: letterName(s), data: bytesToB64(await welcomeLetterPdf(s, classroomFor(s))) }] : undefined;
   const addr =() => $("m-to").value.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean).join(", ");
+  // CC follows From: my work email → CAL ACE is copied; CAL ACE → my work email is copied.
+  const fromVal = () => $("m-from") ? $("m-from").value : "shared";
+  const ccAuto = () => fromVal() === "mine" ? shared : (S.me && S.me.email);
+  const drawCc = () => { const el = $("m-ccauto"); if (!el) return; const a = ccAuto(); el.hidden = !a; el.innerHTML = a ? `${esc(a)} <i>Automatic</i>` : ""; };
+  const sendOpts = () => canSend ? { from: fromVal(), cc: $("m-cc").value, bcc: $("m-bcc").value } : {};
+  drawCc();
+  if ($("m-from")) $("m-from").onchange = () => { drawCc(); try { localStorage.setItem("calace.mailFrom", fromVal()); } catch (e) {} };
+  if ($("m-connect")) $("m-connect").onclick = () => { if (confirm("You'll sign in with Google as " + (S.me && S.me.email) + " and come back to the tracker. This email draft will close. Continue?")) connectDrive("mine"); };
   if ($("m-tpl")) $("m-tpl").onchange = e => {
     const t = tpls.find(x => String(x.id) === e.target.value);
     if (!t) { $("m-subject").value = ""; ed.set("", []); return; }
@@ -1715,7 +1730,7 @@ function openComposer(o) {
     const subject = $("m-subject").value.trim(); if (!subject) { err.hidden = false; err.textContent = "Add a subject."; return; }
     b.disabled = true; b.textContent = "Sending test…"; err.hidden = true;
     try {
-      const r = await mailCall("send", { messages: [{ to: S.me.email, subject: "[Test] " + fillEmail(subject, sample), html: fillEmail(ed.html(), sample, true), student_id: null, kind: "test", files: await letterFiles(sample) }], attachments: ed.atts() });
+      const r = await mailCall("send", { messages: [{ to: S.me.email, subject: "[Test] " + fillEmail(subject, sample), html: fillEmail(ed.html(), sample, true), student_id: null, kind: "test", files: await letterFiles(sample) }], attachments: ed.atts(), from: fromVal() });
       toast(`Test sent to ${S.me.email}` + (sample ? `, filled in as ${sample.first_name} ${sample.last_name}` : "") + ` (from ${r.from})`);
     } catch (e) { err.hidden = false; err.textContent = e.message; }
     b.disabled = false; b.textContent = "Send test to me";
@@ -1747,10 +1762,10 @@ function openComposer(o) {
         for (const m of messages) { const s = S.students.find(x => x.id === m.student_id); if (!s) throw new Error("The Welcome Letter can only go to a student in the tracker."); m.files = await letterFiles(s); }
         $("m-send").textContent = "Sending…";
       }
-      const r = await mailCall("send", { messages, attachments: ed.atts() });
+      const r = await mailCall("send", { messages, attachments: ed.atts(), ...sendOpts() });
       if (o.followup && r.sent) { try { await updateStudent(o.followup.id, { [o.followup.k]: new Date().toISOString() }); } catch (e) {} }
       closeDrawer(); if (o.onSent) o.onSent();
-      toast(`Sent ${r.sent} ${r.sent === 1 ? "email" : "emails"} from ${r.from}` + (r.failed && r.failed.length ? `. ${r.failed.length} didn't go: ${r.failed.map(f => f.to + " (" + f.error + ")").slice(0, 3).join(", ")}` : ""));
+      toast(`Sent ${r.sent} ${r.sent === 1 ? "email" : "emails"} from ${r.from}` + (r.cc ? `, CC ${r.cc}` : "") + (r.failed && r.failed.length ? `. ${r.failed.length} didn't go: ${r.failed.map(f => f.to + " (" + f.error + ")").slice(0, 3).join(", ")}` : ""));
     } catch (e) { btn.disabled = false; btn.textContent = "Send"; delete btn.dataset.sure; fail(e.message); }
   };
   $("m-gmail").onclick = () => { const a = addr(), atts = ed.atts(); const h = ed.html() + (atts.length ? "<p>Attachments:<br>" + atts.map(x => esc(x.name) + ": " + esc(x.url)).join("<br>") + "</p>" : "");
@@ -2240,7 +2255,15 @@ function openProgClass(id) {
 /* ---------------- Communications ----------------
    Texts, calls, voicemails (Quo) and emails (Gmail, calace@cna.school) per student, read live through the comms function,
    plus the Communications page: a feed of new incoming activity (comm_events) with read/unread. */
-const CM = { sid: null, data: null, filter: "all", q: "", open: {}, detail: {}, mail: {}, status: null, feed: "unread", fq: "" };
+const CM = { sid: null, data: null, filter: "all", q: "", open: {}, detail: {}, mail: {}, status: null, feed: "unread", fq: "", by: "", dfrom: "", dto: "" };
+// Admin filters on a student's history: who sent it (staff), and a date range.
+function cmFilterOk(it) {
+  if (CM.by && (CM.by === "__student" ? it.direction !== "incoming" : it.by !== CM.by)) return false;
+  const day = it.at ? new Date(it.at).toLocaleDateString("en-CA") : "";   // YYYY-MM-DD in local time
+  if (CM.dfrom && day < CM.dfrom) return false;
+  if (CM.dto && day > CM.dto) return false;
+  return true;
+}
 async function commsCall(path, body, method) {
   const { data } = await sb.auth.getSession();
   const res = await fetch(CFG.supabaseUrl + "/functions/v1/comms/" + path, { method: method || "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session && data.session.access_token), apikey: CFG.supabaseKey }, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
@@ -2290,7 +2313,15 @@ function cmShell(s) {
       <button class="cm-act" type="button" data-cmmail="new">${icon("mail")}<span>Compose email</span></button></div>
     <div class="cm-filters" role="tablist">${CM_FILTERS.map(([k, l, ic]) => `<button type="button" role="tab" data-cmf="${k}" aria-selected="${CM.filter === k}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
     <div class="cm-search">${icon("search")}<input id="cm-q" type="search" placeholder="Search ${CM.filter === "all" ? "communications" : CM.filter === "sms" ? "texts" : CM_FILTERS.find(f => f[0] === CM.filter)[1].toLowerCase()}…" value="${esc(CM.q)}" aria-label="Search communications"></div>
+    ${st.admin ? cmAdminFilters() : ""}
     <div id="cm-body"></div>`;
+}
+function cmAdminFilters() {
+  const names = [...new Set(((CM.data && CM.data.items) || []).map(i => i.by).filter(Boolean))].sort();
+  if (CM.by && CM.by !== "__student" && !names.includes(CM.by)) names.push(CM.by);
+  const on = CM.by || CM.dfrom || CM.dto;
+  return `<div class="cm-adf"><select id="cm-by" aria-label="Sent by"><option value="">Everyone</option>${names.map(n => `<option value="${esc(n)}"${CM.by === n ? " selected" : ""}>Sent by ${esc(n)}</option>`).join("")}<option value="__student"${CM.by === "__student" ? " selected" : ""}>From the student</option></select>
+    <label>From <input id="cm-df" type="date" value="${esc(CM.dfrom)}"></label><label>To <input id="cm-dt" type="date" value="${esc(CM.dto)}"></label>${on ? `<button class="lnk" type="button" id="cm-adclr">Clear</button>` : ""}</div>`;
 }
 function wireCmShell(s) {
   const box = $("comms");
@@ -2298,12 +2329,16 @@ function wireCmShell(s) {
   const go = box.querySelector("[data-cmgo]"); if (go) go.onclick = () => { CM.filter = "sms"; drawStuComms(s); setTimeout(() => $("cm-sms") && $("cm-sms").focus(), 30); };
   box.querySelectorAll("[data-cmmail]").forEach(b => b.onclick = () => cmCompose(s, b.dataset.cmmail === "new" ? null : b.dataset.cmmail));
   const q = $("cm-q"); if (q) q.oninput = () => { CM.q = q.value; const pos = q.selectionStart; drawStuComms(s); const n = $("cm-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
+  if ($("cm-by")) $("cm-by").onchange = e => { CM.by = e.target.value; drawStuComms(s); };
+  if ($("cm-df")) $("cm-df").onchange = e => { CM.dfrom = e.target.value; drawStuComms(s); };
+  if ($("cm-dt")) $("cm-dt").onchange = e => { CM.dto = e.target.value; drawStuComms(s); };
+  if ($("cm-adclr")) $("cm-adclr").onclick = () => { CM.by = CM.dfrom = CM.dto = ""; drawStuComms(s); };
 }
 function drawStuComms(s) {
   const box = $("comms"); if (!box) return;
   box.innerHTML = cmShell(s); wireCmShell(s);
   const d = CM.data; if (!d) { $("cm-body").innerHTML = `<div class="skel"><i></i><i></i></div>`; return; }
-  const q = CM.q.trim().toLowerCase(), all = d.items.filter(it => cmMatch(it, q));
+  const q = CM.q.trim().toLowerCase(), all = d.items.filter(it => cmMatch(it, q) && cmFilterOk(it));
   const notes = (d.errors || []).length ? `<div class="cm-notes">${d.errors.map(e => `<p>${esc(e)}</p>`).join("")}</div>` : "";
   let body = "";
   if (CM.filter === "sms") body = cmSms(s, all.filter(i => i.kind === "sms"), d);
@@ -2319,7 +2354,7 @@ function cmTimeline(list) {
   let day = "", out = `<div class="cm-sub"><b>Communication timeline</b><small>Newest first</small></div>`;
   list.slice(0, 120).forEach(it => {
     const dd = cmDay(it.at); if (dd !== day) { day = dd; out += `<p class="cm-day">${esc(dd)}</p>`; }
-    const line = it.kind === "email" ? `<b>${esc(it.subject)}</b><small>${esc(it.snippet || "")}</small><em>Gmail${it.atts ? ` · ${it.atts} attachment${it.atts === 1 ? "" : "s"}` : ""}</em>`
+    const line = it.kind === "email" ? `<b>${esc(it.subject)}</b><small>${esc(it.snippet || "")}</small><em>Gmail${it.direction !== "incoming" && it.by ? " · Sent by " + esc(it.by) + (it.mailbox ? " (" + esc(it.mailbox) + ")" : "") : ""}${it.atts ? ` · ${it.atts} attachment${it.atts === 1 ? "" : "s"}` : ""}</em>`
       : it.kind === "sms" ? `<b>${esc(it.direction === "incoming" ? "Student → CAL ACE" : (it.by || "CAL ACE") + " → Student")}</b><small>${esc(it.text || (it.media && it.media.length ? "Photo" : ""))}</small><em>Quo${it.status ? " · " + esc(lab([["delivered", "Delivered"], ["received", "Received"], ["sent", "Sent"], ["failed", "Failed"], ["undelivered", "Not delivered"], ["queued", "Sending"]], it.status)) : ""}</em>`
       : `<b>${esc(cmMissed(it) ? "Not answered" : it.kind === "voicemail" ? "Left a voicemail" : (it.by ? (it.direction === "incoming" ? "Answered by " : "By ") + it.by : "Call") + (it.duration ? " · " + cmDur(it.duration) : ""))}</b>
          <small>${esc(it.summary ? it.summary.points.join(" ") : it.voicemail && it.voicemail.transcript ? it.voicemail.transcript : "")}</small><em>Quo${it.voicemail || it.duration > 0 ? " · Recording available" : ""}</em>`;
@@ -2337,7 +2372,7 @@ function cmSms(s, list, d) {
     <div class="chat" id="cm-chat">${bubbles || `<p class="cm-empty">No texts yet.</p>`}</div>
     <div class="cm-compose"><textarea id="cm-sms" rows="3" maxlength="1600" placeholder="${ready ? "Write a text to " + esc(s.first_name) + "…" : "Connect Quo on the Communications page to send texts."}"${ready && d.phone ? "" : " disabled"}></textarea>
       <div class="cm-cbar"><span id="cm-count">0/1600</span><button class="primary" type="button" id="cm-send"${ready && d.phone ? "" : " disabled"}>${icon("send")} Send SMS</button></div>
-      <p class="small-note">From: CAL ACE business phone${d.quo_number ? " " + esc(d.quo_number) : ""} · Quo${d.phone ? " · To " + esc(d.phone) : ""}</p></div>`;
+      <p class="small-note cm-as">Sending as: <b>${esc((CM.status && CM.status.me && CM.status.me.name) || (S.me && S.me.name) || "you")}</b> · CAL ACE · Quo${d.quo_number ? " " + esc(d.quo_number) : ""}${d.phone ? " · To " + esc(d.phone) : ""}</p></div>`;
 }
 function cmCalls(s, list) {
   const calls = list, inc = calls.filter(c => c.direction === "incoming" && !cmMissed(c)).length, out = calls.filter(c => c.direction === "outgoing").length, miss = calls.filter(cmMissed).length;
@@ -2362,9 +2397,9 @@ function cmVoicemails(list) {
     <div class="cm-box">${v.voicemail && v.voicemail.url ? `<audio controls preload="none" src="${esc(v.voicemail.url)}"></audio>` : `<p class="small-note">The recording is still processing.</p>`}${v.voicemail && v.voicemail.transcript ? `<p>${esc(v.voicemail.transcript)}</p>` : ""}</div></div>`).join("") : `<p class="cm-empty">No voicemails from this student.</p>`);
 }
 function cmEmails(s, list) {
-  return `<div class="cm-sub"><span><b>Email conversations</b><small>CAL ACE business mailbox${CM.status && CM.status.gmail && CM.status.gmail.account ? " · " + esc(CM.status.gmail.account) : ""}</small></span><button class="cm-new" type="button" data-cmmail="new">+ Compose</button></div>`
+  return `<div class="cm-sub"><span><b>Email conversations</b><small>CAL ACE mailbox${CM.status && CM.status.gmail && CM.status.gmail.account ? " · " + esc(CM.status.gmail.account) : ""} · includes emails staff sent from their own work email</small></span><button class="cm-new" type="button" data-cmmail="new">+ Compose</button></div>`
     + (list.length ? list.map(m => { const full = CM.open[m.id] && CM.mail[m.id];
-      if (!CM.open[m.id]) return `<button type="button" class="cm-card" data-cmtoggle="${esc(m.id)}"><span class="cm-ic">${icon("mail")}</span><span class="cm-txt"><b>${esc(m.subject)}</b><small>${esc(m.direction === "incoming" ? m.from : "Sent to " + s.first_name)} · ${esc(cmTime(m.at))}</small><small>${esc(m.snippet || "")}</small></span>${m.atts ? `<span class="cm-time">📎 ${m.atts}</span>` : ""}</button>`;
+      if (!CM.open[m.id]) return `<button type="button" class="cm-card" data-cmtoggle="${esc(m.id)}"><span class="cm-ic">${icon("mail")}</span><span class="cm-txt"><b>${esc(m.subject)}</b><small>${esc(m.direction === "incoming" ? m.from : (m.by ? "Sent by " + m.by : "Sent") + (m.mailbox ? " from " + m.mailbox : "") + " to " + s.first_name)} · ${esc(cmTime(m.at))}</small><small>${esc(m.snippet || "")}</small></span>${m.atts ? `<span class="cm-time">📎 ${m.atts}</span>` : ""}</button>`;
       if (!full) return `<div class="cm-mail"><p class="small-note">Opening…</p></div>`;
       return `<div class="cm-mail"><div class="cm-mh"><span class="av" style="--av:${avColor(full.from)}">${esc(initials(full.from.replace(/<.*>/, "") || "?"))}</span><span><b>${esc(full.from.replace(/<.*>/, "").replace(/"/g, "").trim() || full.from)}</b><small>To: ${esc(full.to)}${full.cc ? " · Cc: " + esc(full.cc) : ""}</small></span><small class="cm-time">${esc(cmTime(full.date))}</small><button class="x" type="button" data-cmtoggle="${esc(m.id)}" aria-label="Close email">×</button></div>
         <h4>${esc(full.subject || "(no subject)")}</h4>
@@ -2408,7 +2443,7 @@ function cmQuote(m, fwd) {
 }
 function cmCompose(s, _id, o) {
   o = o || {};
-  openComposer({ title: o.subject ? o.subject : "Email " + s.first_name + " " + s.last_name, sub: "Sent from the CAL ACE mailbox", to: o.to != null ? o.to : s.email || "", subject: o.subject || "", html: o.html || "", student: s, pickTemplate: !o.subject, cc: o.cc || "" });
+  openComposer({ title: o.subject ? o.subject : "Email " + s.first_name + " " + s.last_name, sub: "Choose who it's from: your work email or the CAL ACE mailbox", to: o.to != null ? o.to : s.email || "", subject: o.subject || "", html: o.html || "", student: s, pickTemplate: !o.subject, cc: o.cc || "" });
 }
 
 /* The Communications page: everything new from students in one feed. */
@@ -3835,9 +3870,9 @@ async function runImport() {
 }
 async function connectDrive(purpose) {
   try {
-    const out = await (await driveCall("connect-url", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ return_to: location.origin + location.pathname, purpose: purpose === "mail" ? "mail" : "drive" }) })).json();
+    const out = await (await driveCall("connect-url", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ return_to: location.origin + location.pathname, purpose: purpose === "mail" || purpose === "mine" ? purpose : "drive" }) })).json();
     location.assign(out.url);
-  } catch (e) { driveError(e.message); }
+  } catch (e) { if (purpose === "mine") toast(e.message); else driveError(e.message); }
 }
 // kind given: pick one folder for that document type. No kind: pick the original four together.
 async function pickFolders(kind) {
@@ -4198,7 +4233,7 @@ async function start(session) {
     await loadAll(); render(); subscribe(); loadOtherCounts();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
-      try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); toast(r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
+      try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
       catch (e) { toast("Google Cloud didn't connect: " + e.message); }
     } else if (google) toast(google.error === "access_denied" ? "Google Cloud connection was cancelled." : "Google Cloud didn't connect: " + google.error);
     loadDriveStatus();
