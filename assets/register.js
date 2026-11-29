@@ -50,7 +50,7 @@
     return st.cohort.groups.filter(g => st.program === "in_person" || g.schedule === st.sched);
   }
   // Facility card colours: [accent, soft background, dark text].
-  const SITE_COLORS = [["#1FA878", "#E3F7EF", "#0F5A43"], ["#2E7DD7", "#E6F0FC", "#174A86"], ["#8E5BD8", "#F1EAFC", "#55309A"],
+  const SITE_COLORS = [["#0F766E", "#D1FAE5", "#0B4F4A"], ["#2E7DD7", "#E6F0FC", "#174A86"], ["#8E5BD8", "#F1EAFC", "#55309A"],
     ["#E08A1E", "#FDF1DE", "#8A4F06"], ["#D6589B", "#FCE9F2", "#8E2D60"], ["#159AAE", "#E1F5F8", "#0B5C69"]];
   // "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute"
   function siteName(g) { const n = String(g.site || g.short || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim(); return n || g.short; }

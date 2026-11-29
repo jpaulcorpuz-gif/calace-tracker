@@ -1,16 +1,16 @@
-/* CAL ACE public Registration page. Same palette as the tracker: mint workspace, emerald accent, Mulish. */
+/* CAL ACE public Registration page. Same palette as the tracker: mint workspace, teal, mint and amber, Mulish. */
 :root{
-  --paper:#F3F8F6; --sheet:#FFFFFF; --ink:#1F3330; --muted:#61707A; --line:#DCE7E2; --soft:#EDF4F1;
-  --accent:#2CC990; --accent-deep:#1FA878; --ink-green:#164E45; --mint:#E3F7EF; --mint-line:#BFEBD8;
-  --warn:#B4690E; --warn-soft:#FFF6E5; --bad:#C2412D; --bad-soft:#FDE9E5;
-  --shadow:0 1px 2px rgba(22,78,69,.05), 0 18px 40px -28px rgba(22,78,69,.35);
+  --paper:#F0FDF7; --sheet:#FFFFFF; --ink:#12302D; --muted:#5E716E; --line:#D3EDE3; --soft:#E7F8F0;
+  --accent:#0F766E; --accent-deep:#0B5D57; --ink-green:#0F766E; --mint:#D1FAE5; --mint-line:#A7F3D0; --amber:#F59E0B; --amber-deep:#D97706; --on-amber:#2A1A00;
+  --warn:#B45309; --warn-soft:#FEF3C7; --bad:#C2412D; --bad-soft:#FDE9E5;
+  --shadow:0 1px 2px rgba(15,118,110,.05), 0 18px 40px -28px rgba(15,118,110,.35);
   --r:18px; color-scheme:light;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --paper:#0F1916; --sheet:#16231F; --ink:#E4F1EC; --muted:#9AB0A9; --line:#27392F; --soft:#1C2B26;
-  --accent:#2CC990; --accent-deep:#3FD9A1; --ink-green:#B8F0DA; --mint:#173A2E; --mint-line:#22553F;
+  --paper:#0C1A18; --sheet:#132522; --ink:#E2F5EF; --muted:#93AFA8; --line:#22403A; --soft:#1A322E;
+  --accent:#2DB3A6; --accent-deep:#5CCFC3; --ink-green:#A7F3D0; --mint:#123A34; --mint-line:#1D5A50;
   --warn:#F0B04A; --warn-soft:#3A2C12; --bad:#FF8A70; --bad-soft:#3D1F18; --shadow:0 1px 2px rgba(0,0,0,.35); color-scheme:dark}}
-:root[data-theme="dark"]{--paper:#0F1916; --sheet:#16231F; --ink:#E4F1EC; --muted:#9AB0A9; --line:#27392F; --soft:#1C2B26; --accent-deep:#3FD9A1; --ink-green:#B8F0DA; --mint:#173A2E; --mint-line:#22553F; --warn:#F0B04A; --warn-soft:#3A2C12; --bad:#FF8A70; --bad-soft:#3D1F18; color-scheme:dark}
+:root[data-theme="dark"]{--paper:#0C1A18; --sheet:#132522; --ink:#E2F5EF; --muted:#93AFA8; --line:#22403A; --soft:#1A322E; --accent:#2DB3A6; --accent-deep:#5CCFC3; --ink-green:#A7F3D0; --mint:#123A34; --mint-line:#1D5A50; --warn:#F0B04A; --warn-soft:#3A2C12; --bad:#FF8A70; --bad-soft:#3D1F18; color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
 html,body{margin:0}
@@ -87,8 +87,8 @@ input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 
 .opt.isfull .meter i{background:var(--bad)}
 .submit{padding-top:22px}
 .btn{border:0;border-radius:14px;padding:12px 20px;font-weight:800;cursor:pointer;font-size:15px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}
-.btn.primary{background:var(--accent);color:#fff;box-shadow:0 10px 24px -14px var(--accent)}
-.btn.primary:hover{background:var(--accent-deep)}
+.btn.primary{background:var(--amber);color:var(--on-amber);box-shadow:0 10px 24px -14px var(--amber)}
+.btn.primary:hover{background:var(--amber-deep)}
 .btn.primary:disabled{opacity:.5;cursor:not-allowed}
 .btn.ghost{background:var(--soft);color:var(--ink-green)}
 .btn.big{width:100%;padding:15px 20px;font-size:16px}
@@ -185,7 +185,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 
 .ccal-d.k-makeup,.ccal-key .k-makeup{background:#E8F0FE;color:#174EA6;box-shadow:inset 0 0 0 1.5px #8AB0F0}
 .ccal-d.k-makeup{background-image:repeating-linear-gradient(135deg,transparent 0 5px,rgba(23,78,166,.08) 5px 7px)}
 .ccal-d.k-cmk,.ccal-key .k-cmk{background:var(--mint);color:var(--ink-green);box-shadow:inset 0 0 0 1.5px var(--mint-line)}
-.ccal-d.k-cmk{background-image:repeating-linear-gradient(135deg,transparent 0 5px,rgba(22,78,69,.08) 5px 7px)}
+.ccal-d.k-cmk{background-image:repeating-linear-gradient(135deg,transparent 0 5px,rgba(15,118,110,.08) 5px 7px)}
 .ccal-d.k-hol,.ccal-key .k-hol{background:#F1F1EF;color:#9A9A94}
 .ccal-d.k-hol{text-decoration:line-through}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .ccal-d.k-hol,:root:not([data-theme="light"]) .ccal-key .k-hol{background:#26302C;color:#7F8C87}}

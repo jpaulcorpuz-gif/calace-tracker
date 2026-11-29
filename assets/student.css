@@ -1,13 +1,13 @@
-/* CAL ACE student dashboard. Same palette as the tracker and Registration page: mint, emerald, Mulish. */
+/* CAL ACE student dashboard. Same palette as the tracker and Registration page: teal, mint and amber, Mulish. */
 :root{
-  --paper:#F3F8F6; --sheet:#FFFFFF; --ink:#1F3330; --muted:#61707A; --line:#DCE7E2; --soft:#EDF4F1;
-  --accent:#2CC990; --accent-deep:#1FA878; --ink-green:#164E45; --mint:#E3F7EF; --mint-line:#BFEBD8;
-  --warn:#B4690E; --warn-soft:#FFF6E5; --bad:#C2412D; --bad-soft:#FDE9E5; --blue:#2E7DD7; --blue-soft:#E8F0FE;
-  --shadow:0 1px 2px rgba(22,78,69,.05), 0 18px 40px -28px rgba(22,78,69,.35); --r:18px; color-scheme:light;
+  --paper:#F0FDF7; --sheet:#FFFFFF; --ink:#12302D; --muted:#5E716E; --line:#D3EDE3; --soft:#E7F8F0;
+  --accent:#0F766E; --accent-deep:#0B5D57; --ink-green:#0F766E; --mint:#D1FAE5; --mint-line:#A7F3D0; --amber:#F59E0B; --amber-deep:#D97706; --on-amber:#2A1A00;
+  --warn:#B45309; --warn-soft:#FEF3C7; --bad:#C2412D; --bad-soft:#FDE9E5; --blue:#2E7DD7; --blue-soft:#E8F0FE;
+  --shadow:0 1px 2px rgba(15,118,110,.05), 0 18px 40px -28px rgba(15,118,110,.35); --r:18px; color-scheme:light;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --paper:#0F1916; --sheet:#16231F; --ink:#E4F1EC; --muted:#9AB0A9; --line:#27392F; --soft:#1C2B26;
-  --accent-deep:#3FD9A1; --ink-green:#B8F0DA; --mint:#173A2E; --mint-line:#22553F; --warn:#F0B04A; --warn-soft:#3A2C12; --bad:#FF8A70; --bad-soft:#3D1F18;
+  --paper:#0C1A18; --sheet:#132522; --ink:#E2F5EF; --muted:#93AFA8; --line:#22403A; --soft:#1A322E;
+  --accent:#2DB3A6; --accent-deep:#5CCFC3; --ink-green:#A7F3D0; --mint:#123A34; --mint-line:#1D5A50; --warn:#F0B04A; --warn-soft:#3A2C12; --bad:#FF8A70; --bad-soft:#3D1F18;
   --blue:#7FB2F5; --blue-soft:#1B2B4A; --shadow:0 1px 2px rgba(0,0,0,.35); color-scheme:dark}}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
@@ -25,7 +25,7 @@ main{flex:1}
 .top-r{display:flex;align-items:center;gap:10px}
 .who{font-weight:700;color:var(--ink-green);font-size:14px}
 .btn{border:0;border-radius:12px;padding:10px 18px;font-weight:800;cursor:pointer;font-size:14.5px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}
-.btn.primary{background:var(--accent);color:#fff}.btn.primary:hover{background:var(--accent-deep)}
+.btn.primary{background:var(--amber);color:var(--on-amber)}.btn.primary:hover{background:var(--amber-deep)}
 .btn.ghost{background:var(--soft);color:var(--ink-green)}.btn.ghost:hover{background:var(--mint)}
 .btn.sm{padding:6px 12px;font-size:13px}
 .btn.big{width:100%;padding:13px;font-size:16px}
@@ -59,7 +59,7 @@ main{flex:1}
 .nav button:hover{background:var(--soft)}
 .nav button[aria-current="true"]{background:var(--mint);color:var(--ink-green)}
 .nav button[aria-current="true"] .ic{color:var(--accent-deep)}
-.nav .dot{margin-left:auto;font-style:normal;font-size:11.5px;background:var(--accent);color:#fff;border-radius:999px;padding:1px 7px}
+.nav .dot{margin-left:auto;font-style:normal;font-size:11.5px;background:var(--amber);color:var(--on-amber);border-radius:999px;padding:1px 7px}
 .pane{min-width:0}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .grid2>.card{margin-bottom:16px}
@@ -82,7 +82,7 @@ main{flex:1}
 .dayline{display:flex;gap:12px;align-items:center;border-radius:12px;padding:8px 10px;margin:6px 0;border-left:4px solid var(--c,var(--line));background:color-mix(in srgb,var(--c,var(--soft)) 10%,var(--sheet))}
 .dayline span:last-child{display:flex;flex-direction:column}.dayline small{color:var(--muted);font-size:12.5px}
 .dl-date{display:flex;flex-direction:column;align-items:center;min-width:44px}.dl-date b{font-size:20px;line-height:1;color:var(--ink-green)}.dl-date small{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase}
-.k-theory{--c:#2E7DD7}.k-makeup{--c:#8AB0F0}.k-clin{--c:#1FA878}.k-cmk{--c:#7DD3AE}.k-hol{--c:#B9B9B2}
+.k-theory{--c:#2E7DD7}.k-makeup{--c:#8AB0F0}.k-clin{--c:#0F766E}.k-cmk{--c:#7DD3AE}.k-hol{--c:#B9B9B2}
 .classroom{display:flex;gap:14px;align-items:flex-start}.classroom>.ic{width:26px;height:26px;color:var(--blue);margin-top:2px}
 .classroom p{margin:0;overflow-wrap:anywhere}.code{font-size:17px;letter-spacing:1px;color:var(--ink-green)}
 .steps{display:grid;gap:8px}
