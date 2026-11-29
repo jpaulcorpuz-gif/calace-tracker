@@ -758,9 +758,10 @@ const OTHER = {
     card: [
       ["Contact", [["First Name", "First name", "text"], ["Last Name", "Last name", "text"], ["Your Email", "Email", "email"], ["Your Phone number", "Phone", "tel"], ["Address", "Address", "text", "w"]]],
       ["Classes", [["Topics and Dates you will attend?", "Topics and dates", "long"], ["Name", "Signed up", "ro"], ["Registration ID", "Registration ID", "ro"], ["Email Sent", "Confirmation email sent", "ro"]]],
-      ["Check-in", [["Attended At", "Attended on (M/D/YYYY)", "text"], ["Checked In By", "Checked in by", "text"]]]
+      ["Check-in", [["Attended At", "Attended on (M/D/YYYY)", "text"], ["Attended Time", "Time", "text"], ["Checked In By", "Checked in by", "text"], ["Cash Received", "Cash received", "text"], ["Walk-in", "Walk-in", "ro"], ["Cancelled", "Cancelled (any text here cancels it)", "text", "w"]]]
     ],
-    views: [["all", "All", () => true], ["in", "Checked in", r => !!r.data["Attended At"]], ["notin", "Not checked in", r => !r.data["Attended At"]]]
+    views: [["all", "All", () => true], ["in", "Checked in", r => !!r.data["Attended At"]], ["notin", "Not checked in", r => !r.data["Attended At"]],
+      ["nocash", "Cash not received", r => !!r.data["Attended At"] && !!r.data["Registration ID"] && !r.data["Cash Received"]]]
   }
 };
 const OTHER_KEYS = Object.keys(OTHER);
@@ -1967,8 +1968,9 @@ function renderClasses() {
   } else {
     const cfg = OTHER[t]; if (!OT.rows[cfg.table]) loadOtherTable(cfg.table);
     const list = (S.progClasses || []).filter(c => c.program === t && (S.cc.past || (c.end_day || c.day) >= ISO_TODAY)).sort((a, b) => a.day.localeCompare(b.day) || String(a.start_time || "").localeCompare(String(b.start_time || "")));
-    body = head(`${cfg.label} classes`, `The official ${cfg.label} class dates. The ${cfg.label} page's date filter lists them, and they show on the Schedule. Sign-ups still come from the forms; the count is sign-ups whose date matches.${edit ? "" : " Only admins can change these."}`, "+ Add class", 'data-ccadd="class"')
-      + (list.length ? `<div class="cc-list">${list.map(c => { const n = ccSignups(t, c.day), site = c.site_id ? S.sites.find(x => x.id === c.site_id) : null;
+    if (t === "ceu") body = ceuBox();
+    body += head(`${cfg.label} classes`, t === "ceu" ? `The dates and topics students can pick on the CEU Registration page (cancelled ones are hidden there). Sign-ups are the people registered for each topic.${edit ? "" : " Only admins can change these."}` : `The official ${cfg.label} class dates. The ${cfg.label} page's date filter lists them, and they show on the Schedule. Sign-ups still come from the forms; the count is sign-ups whose date matches.${edit ? "" : " Only admins can change these."}`, "+ Add class", 'data-ccadd="class"')
+      + (list.length ? `<div class="cc-list">${list.map(c => { const n = t === "ceu" ? ceuCount(c.id) : ccSignups(t, c.day), site = c.site_id ? S.sites.find(x => x.id === c.site_id) : null;
         return `<button type="button" class="cc-card${c.archived ? " arch" : ""}" data-ccclass="${c.id}">
           <span class="cc-date"><b>${esc(fmtDate(c.day))}${c.end_day && c.end_day !== c.day ? " – " + esc(fmtDate(c.end_day)) : ""}</b><small>${esc([c.title, timeRange(c), site ? site.short_name || site.name : c.location, c.instructor].filter(Boolean).join(" · "))}</small></span>
           <span class="cc-tags">${c.archived ? `<span class="cc-tag mute">Cancelled</span>` : (c.end_day || c.day) < ISO_TODAY ? `<span class="cc-tag mute">Finished</span>` : `<span class="cc-tag ok">Scheduled</span>`}
@@ -1992,6 +1994,39 @@ function renderClasses() {
   w.querySelectorAll("[data-cccohort]").forEach(b => b.onclick = () => openCohort(+b.dataset.cccohort));
   w.querySelectorAll("[data-ccsite]").forEach(b => b.onclick = () => openSite(+b.dataset.ccsite));
   w.querySelectorAll("[data-ccclass]").forEach(b => b.onclick = () => openProgClass(+b.dataset.ccclass));
+  if (t === "ceu") wireCeuBox();
+}
+/* CEU: the public registration page, the instructors' check-in page and its PIN. */
+const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";
+function ceuCount(id) { const rows = OT.rows.ceu_registrations; return rows ? rows.filter(r => (r.class_ids || []).includes(id) && !(r.data || {}).Cancelled).length : null; }
+function ceuBox() {
+  const link = (label, url) => `<div class="cc-reg"><span>${icon("link")}<span><b>${esc(label)}</b><small>${esc(url)}</small></span></span>
+    <span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(url)}">Copy link</button><a class="ghost btnlink" href="${esc(url)}" target="_blank" rel="noopener">Open</a></span></div>`;
+  return link("CEU Registration page", CEU_URL) + link("Instructor check-in page (phone)", CEU_CHECKIN_URL)
+    + `<div class="cc-cal"><div class="cc-cal-h"><span>${icon("shield")}<span><b>Check-in PIN</b><small id="ceu-pinstat">Checking…</small></span></span></div>
+      ${isAdmin() ? `<div class="cc-pin"><input type="password" id="ceu-pin" placeholder="New PIN (4+ characters)" autocomplete="new-password" aria-label="New check-in PIN"><button class="ghost" type="button" id="ceu-pinset">Set PIN</button>
+        <button class="ghost" type="button" id="ceu-pull" title="Copies sign-ups the old Apps Script form added to Project1">Bring in old-form sign-ups</button></div>
+        <p class="small-note">Instructors enter this PIN and their name on the check-in page. Setting a new PIN signs every instructor out. Each topic is 3 units unless you set Units on the class; sign-ups are the people registered for that topic.</p>` : ""}</div>`;
+}
+async function wireCeuBox() {
+  try { const { data } = await sb.rpc("ceu_pin_is_set"); if ($("ceu-pinstat")) $("ceu-pinstat").textContent = data ? "Set. Share it only with instructors." : "Not set yet: instructors can't sign in until an admin sets it."; }
+  catch (e) { if ($("ceu-pinstat")) $("ceu-pinstat").textContent = "Couldn't check."; }
+  if ($("ceu-pinset")) $("ceu-pinset").onclick = async () => {
+    const v = $("ceu-pin").value.trim(); if (v.length < 4) { toast("Use at least 4 characters."); return; }
+    const { error } = await sb.rpc("set_ceu_pin", { p_pin: v });
+    if (error) { toast(errText(error)); return; }
+    $("ceu-pin").value = ""; toast("Check-in PIN saved."); $("ceu-pinstat").textContent = "Set. Share it only with instructors.";
+  };
+  if ($("ceu-pull")) $("ceu-pull").onclick = async () => {
+    const b = $("ceu-pull"); b.disabled = true; b.textContent = "Bringing in…";
+    try { const { data } = await sb.auth.getSession();
+      const r = await fetch(CFG.supabaseUrl + "/functions/v1/ceu/pull-old", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token, apikey: CFG.supabaseKey }, body: "{}" });
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Couldn't bring them in (" + r.status + ").");
+      toast(`${j.added} new sign-up${j.added === 1 ? "" : "s"} brought in${j.updated ? `, ${j.updated} check-in${j.updated === 1 ? "" : "s"} copied` : ""}.`);
+      delete OT.rows.ceu_registrations; loadOtherTable("ceu_registrations");
+    } catch (e) { toast(e.message); }
+    b.disabled = false; b.textContent = "Bring in old-form sign-ups";
+  };
 }
 function ccDrawer(title, sub, form, acts) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
@@ -2115,6 +2150,8 @@ function openProgClass(id) {
   const insts = [...new Set((S.events || []).map(e => e.instructor).concat((S.progClasses || []).map(e => e.instructor)).filter(Boolean))].sort();
   const form = `<section><div class="fg">
       ${field("pc-title", k === "ceu" ? "Topic" : "Title (optional)", c.title || "", "text", "w")}
+      ${k === "ceu" && !id ? field("pc-title2", "Second topic on the same date (optional)", "", "text", "w") : ""}
+      ${k === "ceu" ? field("pc-units", "Units per topic (empty = 3)", c.units ?? "", "number") : ""}
       ${field("pc-day", "Class date", c.day || "", "date")}${field("pc-end", "Last day (if more than one day)", c.end_day || "", "date")}
       ${field("pc-start", "Starts", (c.start_time || "").slice(0, 5), "time")}${field("pc-endt", "Ends", (c.end_time || "").slice(0, 5), "time")}
       ${sel("pc-site", "Location", c.site_id || "", [["", "Other / type below"]].concat(sites.map(x => [x.id, (x.short_name || x.name) + (x.city ? ", " + x.city : "")])))}
@@ -2133,11 +2170,13 @@ function openProgClass(id) {
     if (k === "ceu" && !row.title) return ui.fail("Enter the CEU topic.", b);
     if (row.end_day && row.end_day < row.day) return ui.fail("The last day is before the class date.", b);
     if (row.start_time && row.end_time && row.end_time <= row.start_time) return ui.fail("The end time is before the start time.", b);
+    if (k === "ceu") { row.units = $("pc-units").value ? +$("pc-units").value : null; if (row.units != null && (row.units < 1 || row.units > 12)) return ui.fail("Units should be between 1 and 12.", b); }
+    const second = k === "ceu" && !id && $("pc-title2") ? $("pc-title2").value.trim() : "";
     b.disabled = true;
     try {
-      const q = id ? sb.from("program_classes").update(row).eq("id", id) : sb.from("program_classes").insert(row);
-      const { data, error } = await q.select().single(); if (error) throw error;
-      S.progClasses = S.progClasses || []; upsertLocal(S.progClasses, data); closeDrawer(); ccRefresh(); toast(id ? "Class saved." : "Class added.");
+      const q = id ? sb.from("program_classes").update(row).eq("id", id) : sb.from("program_classes").insert(second ? [row, { ...row, title: second }] : row);
+      const { data, error } = second ? await q.select() : await q.select().single(); if (error) throw error;
+      S.progClasses = S.progClasses || []; (Array.isArray(data) ? data : [data]).forEach(d => upsertLocal(S.progClasses, d)); closeDrawer(); ccRefresh(); toast(id ? "Class saved." : second ? "Both topics added." : "Class added.");
     } catch (e) { b.disabled = false; ui.fail(dbMsg(e), b); }
   };
   if ($("cc-arch")) $("cc-arch").onclick = async () => {

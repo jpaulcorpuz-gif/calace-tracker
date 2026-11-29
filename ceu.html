@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>/* The live page is at jpaulcorpuz-gif.github.io/ceu; this copy stays for local testing. */ if (/github.io$/.test(location.hostname)) location.replace("/ceu/" + location.search);</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0F766E">
+<title>CEU Registration · CAL ACE Nursing Academy</title>
+<meta name="description" content="Register for in-person CEU classes at CAL ACE Nursing Academy in Milpitas.">
+<link rel="icon" href="assets/brand/emblem.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/ceu.css?v=1">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="https://calacenursingacademy.com/"><img src="assets/brand/emblem.png" alt="" width="38" height="38"><span><b>CAL ACE</b><small>Continuing Education</small></span></a>
+    <span class="help">Questions? Text <a id="top-text" href="sms:+14082560763">(408) 256-0763</a></span>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="hero-in">
+    <p class="eyebrow">CEU · In-person</p>
+    <h1>Register for your <em>CEU classes</em></h1>
+    <p class="lede">Pick your class dates and topics, then get a QR code for each date. Show it to your instructor at class to record your attendance.</p>
+    <div class="facts">
+      <div class="fact"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg><span><small>When</small><b id="f-when">Classes at 1:00 PM</b></span></div>
+      <div class="fact"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg><span><small>Fee</small><b id="f-fee">$9.50 per unit, cash at class</b></span></div>
+      <div class="fact"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg><span><small>Where</small><b id="f-where">Milpitas</b></span></div>
+    </div>
+  </div>
+</section>
+
+<main class="wrap" id="main">
+  <form class="card" id="form" novalidate autocomplete="on">
+    <div class="banner" id="banner" role="alert" hidden></div>
+    <input type="text" name="company" id="company" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+    <section class="step">
+      <h2><span class="num">1</span>Choose your classes</h2>
+      <p class="note" style="margin:-6px 0 14px">Each topic is <b id="n-units">3 units</b>. You can take up to <b id="n-max">6 units</b> on one date.</p>
+      <div class="months" id="months" role="group" aria-label="Month"></div>
+      <div class="days" id="days"><div class="empty">Loading classes…</div></div>
+    </section>
+
+    <fieldset class="step">
+      <legend><span class="num">2</span>About you</legend>
+      <div class="fg">
+        <div class="f"><label for="first">First name</label><input id="first" autocomplete="given-name" required maxlength="60"><span class="err" hidden></span></div>
+        <div class="f"><label for="last">Last name</label><input id="last" autocomplete="family-name" required maxlength="60"><span class="err" hidden></span></div>
+        <div class="f"><label for="email">Email</label><input id="email" type="email" autocomplete="email" inputmode="email" required maxlength="160"><span class="err" hidden></span></div>
+        <div class="f"><label for="phone">Phone</label><input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(408) 555-1234" required><span class="err" hidden></span></div>
+        <div class="f w"><label for="city">City</label><input id="city" autocomplete="address-level2" placeholder="e.g. San Jose" required maxlength="80"><span class="err" hidden></span></div>
+      </div>
+      <p class="note">Use the name on your CNA certificate. Your QR codes are emailed to this address.</p>
+    </fieldset>
+
+    <fieldset class="step">
+      <legend><span class="num">3</span>Class rules</legend>
+      <label class="agree"><input type="checkbox" class="ag"><span>I'll bring <b>exact cash</b> to class: <b id="ag-fee">$9.50 per unit</b> (6 units is $57.00).</span></label>
+      <label class="agree"><input type="checkbox" class="ag"><span>I'll <b>text <span class="tn">(408) 256-0763</span></b> to confirm on the day of or the day before each class, and bring my own copy of my most recent <b>Form 283A</b>.</span></label>
+      <label class="agree"><input type="checkbox" class="ag"><span>I understand classes can be cancelled or postponed for low attendance, and I haven't already completed these topics.</span></label>
+    </fieldset>
+
+    <button class="btn primary big" type="submit" id="go">Register</button>
+    <p class="note" style="text-align:center">Your information is only used for CEU registration and attendance records.</p>
+  </form>
+
+  <aside class="card sum" id="sum" aria-live="polite">
+    <h2>Your classes</h2>
+    <div id="sum-body"><p class="sum-none">Pick a topic to get started.</p></div>
+    <ul class="sum-info">
+      <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h3v-3"/></svg><span>One QR code per class date, emailed to you and shown after you register.</span></li>
+      <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg><span>Pay cash at each class. No payment today.</span></li>
+    </ul>
+  </aside>
+
+  <section class="card done" id="done" hidden style="grid-column:1/-1">
+    <div class="tick">✓</div>
+    <h2>You're registered!</h2>
+    <p id="done-note"></p>
+    <div class="qrs" id="qrs"></div>
+    <div class="remind"><b>Before each class</b>
+      <ul><li>Text <b class="tn">(408) 256-0763</b> to confirm on the day of or the day before.</li><li>Bring <b>exact cash</b> for that day's units and your own copy of your most recent <b>Form 283A</b>.</li><li>Take a screenshot of your QR code in case you don't have signal.</li></ul>
+    </div>
+    <p style="margin-top:18px"><button class="btn ghost" type="button" id="again">Register someone else</button></p>
+  </section>
+</main>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="assets/config.js?v=1"></script>
+<script src="assets/ceu.js?v=1"></script>
+</body>
+</html>

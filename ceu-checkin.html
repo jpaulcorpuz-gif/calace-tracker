@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>/* The live page is at jpaulcorpuz-gif.github.io/ceu/checkin; this copy stays for local testing. */ if (/github.io$/.test(location.hostname)) location.replace("/ceu/checkin/");</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F766E">
+<meta name="robots" content="noindex">
+<title>CEU Check-in · CAL ACE</title>
+<link rel="icon" href="assets/brand/emblem.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/ceu.css?v=1">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <span class="brand"><img src="assets/brand/emblem.png" alt="" width="34" height="34"><span><b>CEU Check-in</b><small>CAL ACE Nursing Academy</small></span></span>
+    <button type="button" class="btn ghost" id="out" hidden style="height:36px;font-size:13px">Sign out</button>
+  </div>
+</header>
+
+<main id="app">
+  <form class="card ck-login" id="login" hidden>
+    <h2 style="margin:0 0 6px;color:var(--teal-deep)">Instructor sign-in</h2>
+    <p class="note" style="margin:0 0 16px">Enter your name and the check-in PIN from the office.</p>
+    <div class="f" style="margin-bottom:12px"><label for="inst">Your name</label><input id="inst" autocomplete="name" required maxlength="60"></div>
+    <div class="f" style="margin-bottom:16px"><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" required maxlength="40"></div>
+    <div class="banner" id="lerr" hidden></div>
+    <button class="btn primary big" type="submit" id="lgo">Start check-in</button>
+  </form>
+
+  <section class="ck" id="desk" hidden>
+    <div class="ck-bar">
+      <div class="dt"><button class="arrow" type="button" id="prev" aria-label="Previous day">‹</button><input type="date" id="date" aria-label="Class date"><button class="arrow" type="button" id="next" aria-label="Next day">›</button></div>
+      <span class="ck-who" id="who"></span>
+    </div>
+    <p class="ck-topics" id="topics"></p>
+    <div class="ck-stats">
+      <div class="ck-stat"><b id="s-in">0/0</b><small>Checked in</small></div>
+      <div class="ck-stat"><b id="s-cash">$0</b><small>Cash received</small></div>
+      <div class="ck-stat"><b id="s-due">$0</b><small>Still to collect</small></div>
+    </div>
+    <div class="ck-acts"><button class="btn primary big" type="button" id="scanbtn">Scan QR code</button><button class="btn ghost" type="button" id="walkbtn" style="height:48px">+ Walk-in</button></div>
+    <form class="ck-code" id="codeform"><input id="code" placeholder="Or type the code, e.g. CEU-7KQ4MX" autocomplete="off" aria-label="Registration ID"><button class="btn teal" type="submit" style="height:46px">Check in</button></form>
+    <div class="ck-list" id="list"></div>
+  </section>
+</main>
+
+<div class="scan" id="scan" hidden><video id="video" playsinline muted></video><div class="frame"></div>
+  <div class="bar"><p id="scanmsg">Point the camera at the student's QR code.</p><button class="btn ghost" type="button" id="scanstop" style="height:42px">Done</button></div></div>
+<div id="layer"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="assets/config.js?v=1"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="assets/ceu-checkin.js?v=1"></script>
+</body>
+</html>
