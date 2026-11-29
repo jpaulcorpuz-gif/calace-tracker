@@ -624,3 +624,4 @@ html,body{height:100%;overflow:hidden}
 .home-ov{margin-top:26px;padding-top:20px;border-top:1px dashed var(--line);scroll-margin-top:12px}
 .home-ov>.home-h{margin-bottom:12px}
 .home-ov .ov{padding:0;max-width:none}
+.ov-head-r{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
