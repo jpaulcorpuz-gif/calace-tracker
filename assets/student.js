@@ -31,7 +31,7 @@
     t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 4200); }
 
   const KIND = { theory: ["Theory", "k-theory"], makeup: ["Theory make-up", "k-makeup"], clin: ["Clinical", "k-clin"], cmk: ["Clinical make-up", "k-cmk"], hol: ["Holiday, no class", "k-hol"] };
-  let DATA = null, TAB = (location.hash || "").slice(1) || "home", FAQ = null;
+  let DATA = null, TAB = (location.hash || "").slice(1) || "home";
 
   async function api(path, opts = {}) {
     const { data } = await sb.auth.getSession();
@@ -104,7 +104,7 @@
     layout();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["payments", "Payments", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical & FAQ", "info"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["payments", "Payments", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
   function layout() {
     if (!TABS.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
@@ -253,9 +253,8 @@
     };
   }
 
-  // ---------------------------------------------------------------- Clinical & FAQ
-  async function clinical() {
-    const inPerson = DATA.student.program === "in_person";
+  // ---------------------------------------------------------------- Clinical info
+  function clinical() {
     pane(`<div class="card"><h2>Before every clinical day</h2><ul class="ticks">${[
         "Bring a black pen and a small notebook.", "Wear your scrubs and ID badge.", "Travel light and bring only what you need.",
         "Non-skid or rubber-soled shoes are required. No Crocs or flip-flops.", "Tie your hair back; avoid strong perfume and large jewelry (small studs only, if the facility allows).",
@@ -267,10 +266,7 @@
         "No loitering: wait for your instructor.", "No phones during clinical hours. If you bring one, keep it silent and put away.",
         "Don't stand in front of the entrance. Wait under the umbrella or gazebo, or in your car."].map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
       <div class="card"><h2>Student Handbook</h2><p class="muted">Program policies, attendance and make-up rules, dress code and conduct.</p><a class="btn ghost" href="https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwokXKr1Y0m/view" target="_blank" rel="noopener">Open the Student Handbook</a></div>
-      <div class="card"><h2>Frequently asked questions</h2><div id="faq"><p class="muted">Loading…</p></div></div>`);
-    try { if (!FAQ) FAQ = await (await fetch(BASE + "student-faq.json?v=1")).json(); } catch (e) { $("faq").innerHTML = `<p class="muted">Couldn't load the questions. Email calace@cna.school.</p>`; return; }
-    if (!$("faq")) return;
-    $("faq").innerHTML = FAQ.map(g => `<p class="faq-g">${esc(g.group)}</p>${g.items.map(it => `<details class="faq"><summary>${esc(it.q)}</summary><p>${esc(inPerson && it.aIP ? it.aIP : it.a)}</p></details>`).join("")}`).join("");
+      <div class="card"><h2>Questions?</h2><p class="muted">Text us at <a href="sms:+14082561347">(408) 256-1347</a> or email <a href="mailto:calace@cna.school">calace@cna.school</a>.</p></div>`);
   }
 
   // Local testing only: render the dashboard from sample data without signing in.
