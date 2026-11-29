@@ -80,6 +80,7 @@ function pageAllowed(p) {
   if (p === "export") return canFlag("export");
   if (p === "classes") return can("cna") || can("training") || can("programs");
   if (p === "portal") return can("cna");
+  if (p === "comms") return can("cna") || can("leads") || can("training");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -151,7 +152,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (["home", "schedule", "leads", "overview", "staff", "templates", "export", "classes", "portal"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (["home", "schedule", "leads", "overview", "staff", "templates", "export", "classes", "portal", "comms"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -178,6 +179,16 @@ const ICONS = {
   link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   file: '<path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  phoneIn: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/><path d="M15 3v6h6M21 3l-6 6"/>',
+  phoneOut: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/><path d="M15 3h6v6M21 3l-6 6"/>',
+  phoneX: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/><path d="m15 3 6 6M21 3l-6 6"/>',
+  voicemail: '<circle cx="6.5" cy="12" r="3.5"/><circle cx="17.5" cy="12" r="3.5"/><path d="M6.5 15.5h11"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   people: '<circle cx="9" cy="9" r="3"/><path d="M4 18c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/><circle cx="16.5" cy="9.5" r="2.4"/><path d="M15.5 14.2c2.2.1 3.9 1.5 4.5 3.8"/>'
 };
 function icon(n, cls) { return `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`; }
@@ -338,6 +349,13 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "rna_hha_registrations" }, p => onRecordChange("rna_hha_registrations", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "bls_registrations" }, p => onRecordChange("bls_registrations", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "ceu_registrations" }, p => onRecordChange("ceu_registrations", p))
+    .on("postgres_changes", { event: "*", schema: "public", table: "comm_events" }, p => {
+      if (!S.comm) return;
+      if (p.eventType === "DELETE") removeLocal(S.comm, p.old.id); else { upsertLocal(S.comm, p.new); S.comm.sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at))); }
+      renderRail(); if (S.page === "comms" && !$("layer").innerHTML) renderComms();
+      if (p.eventType === "INSERT" && p.new.direction === "incoming" && !p.new.read_at) toast(`${p.new.who || "Someone"}: ${p.new.kind === "sms" ? "new text" : p.new.kind === "email" ? "new email" : p.new.kind === "voicemail" ? "new voicemail" : p.new.status === "missed" ? "missed call" : "call"}`);
+      if (drawerTab === "comms" && draftId && p.new && p.new.student_id === draftId) renderStuComms(true);
+    })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "activity_log" }, p => {
       if (!S.log.some(x => x.id === p.new.id)) { S.log.unshift(p.new); S.log.sort(byNewest); }
       renderRail(); if (S.page === "log") renderLog(); renderHistory(); renderRecHistory();
@@ -415,6 +433,10 @@ function renderRail() {
     ? `<li><button type="button" data-stuhub="1" aria-current="${S.page === "students" || S.page === "other"}"><span>${icon("users")}Students</span><span class="ct">${nStu || ""}</span></button></li>` : "";
   $("add-student").textContent = S.page === "other" ? "+ Add " + OTHER[S.other].label + " sign-up" : "+ Add student";
   $("nav-log").setAttribute("aria-current", S.page === "log");
+  $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
+  if (!S.comm && pageAllowed("comms")) loadComm();
+  const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
+  cct.textContent = nComm ? (nComm > 99 ? "99+" : nComm) : ""; cct.className = "ct" + (nComm ? " warn" : "");
   $("nav-drive-li").hidden = !(S.me && S.me.role === "admin");
   $("nav-drive").setAttribute("aria-current", S.page === "drive");
   const fol = S.settings.drive_folders || {};
@@ -455,6 +477,7 @@ function renderHeader() {
     templates: ["Email Templates", "Write emails, keep templates, and choose which emails go out automatically."],
     export: ["Export Student File", "Download the ticked students as a CSV file."],
     portal: ["Student Portal", "The student dashboard and the announcements students see there."],
+    comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
@@ -2192,6 +2215,230 @@ function openProgClass(id) {
   };
 }
 
+/* ---------------- Communications ----------------
+   Texts, calls, voicemails (Quo) and emails (Gmail, calace@cna.school) per student, read live through the comms function,
+   plus the Communications page: a feed of new incoming activity (comm_events) with read/unread. */
+const CM = { sid: null, data: null, filter: "all", q: "", open: {}, detail: {}, mail: {}, status: null, feed: "unread", fq: "" };
+async function commsCall(path, body, method) {
+  const { data } = await sb.auth.getSession();
+  const res = await fetch(CFG.supabaseUrl + "/functions/v1/comms/" + path, { method: method || "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session && data.session.access_token), apikey: CFG.supabaseKey }, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
+  let j = {}; try { j = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(j.error || "Communications didn't answer (" + res.status + ").");
+  return j;
+}
+async function loadComm() {
+  S.comm = [];
+  const { data, error } = await sb.from("comm_events").select("*").order("occurred_at", { ascending: false }).limit(400);
+  S.comm = error ? [] : data; renderRail(); if (S.page === "comms" && !$("layer").innerHTML) renderComms();
+}
+async function commsStatus(force) { if (CM.status && !force) return CM.status; try { CM.status = await commsCall("status", null, "GET"); } catch (e) { CM.status = { error: e.message }; } return CM.status; }
+const cmDay = isoTs => { const d = new Date(isoTs), t = new Date(); const same = d.toDateString() === t.toDateString(); const y = new Date(t); y.setDate(t.getDate() - 1);
+  return (same ? "Today · " : d.toDateString() === y.toDateString() ? "Yesterday · " : "") + d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); };
+const cmTime = isoTs => { const d = new Date(isoTs), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + ", " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); };
+const cmDur = s => { s = Math.round(+s || 0); return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`; };
+const cmMissed = it => it.kind === "call" && /missed|no-answer|unanswered|abandoned/.test(it.status || "");
+function cmTitle(it) {
+  if (it.kind === "email") return it.direction === "incoming" ? "Incoming email" : "Sent email";
+  if (it.kind === "sms") return it.direction === "incoming" ? "Incoming SMS" : "Outgoing SMS";
+  if (it.kind === "voicemail") return "Voicemail";
+  return cmMissed(it) ? "Missed call" : it.direction === "incoming" ? "Incoming call" : "Outgoing call";
+}
+const cmIcon = it => icon(it.kind === "email" ? "mail" : it.kind === "sms" ? "chat" : it.kind === "voicemail" ? "voicemail" : cmMissed(it) ? "phoneX" : it.direction === "incoming" ? "phoneIn" : "phoneOut");
+const CM_FILTERS = [["all", "All", "inbox"], ["sms", "SMS", "chat"], ["calls", "Calls", "phone"], ["email", "Email", "mail"], ["voicemail", "Voicemail", "voicemail"]];
+function cmMatch(it, q) { if (!q) return true; return [it.text, it.subject, it.snippet, it.from, it.by, it.summary && it.summary.points.join(" "), it.voicemail && it.voicemail.transcript].filter(Boolean).join(" ").toLowerCase().includes(q); }
+
+function renderStuComms(refresh) {
+  const box = $("comms"); if (!box || !draftId) return;
+  const s = S.students.find(x => x.id === draftId); if (!s) return;
+  if (CM.sid !== s.id || refresh || !CM.data) {
+    const first = CM.sid !== s.id; CM.sid = s.id;
+    if (first) { CM.data = null; CM.open = {}; CM.q = ""; box.innerHTML = cmShell(s) + `<div class="skel"><i></i><i></i><i></i></div>`; wireCmShell(s); }
+    Promise.all([commsCall("thread", { student_id: s.id }), commsStatus()]).then(([d]) => { if (CM.sid !== s.id) return; CM.data = d; drawStuComms(s); (S.comm || []).forEach(e => { if (e.student_id === s.id && !e.read_at) e.read_at = new Date().toISOString(); }); renderRail(); })
+      .catch(e => { if (CM.sid !== s.id) return; CM.data = { items: [], errors: [e.message] }; drawStuComms(s); });
+    return;
+  }
+  drawStuComms(s);
+}
+function cmShell(s) {
+  const st = CM.status || {}, q = st.quo || {}, g = st.gmail || {}, tel = String(s.phone || "").replace(/[^\d+]/g, "");
+  return `<div class="cm-head"><h3>Communications</h3><span class="cm-src"><i class="${q.ready ? "on" : ""}"></i>Quo<i class="${g.can_read ? "on" : ""}"></i>Gmail</span></div>
+    <div class="cm-acts">
+      ${tel ? `<a class="cm-act main" href="tel:${esc(tel)}">${icon("phone")}<span>Call student</span></a>` : `<button class="cm-act main" type="button" disabled>${icon("phone")}<span>No phone</span></button>`}
+      <button class="cm-act" type="button" data-cmgo="sms">${icon("chat")}<span>Send SMS</span></button>
+      <button class="cm-act" type="button" data-cmmail="new">${icon("mail")}<span>Compose email</span></button></div>
+    <div class="cm-filters" role="tablist">${CM_FILTERS.map(([k, l, ic]) => `<button type="button" role="tab" data-cmf="${k}" aria-selected="${CM.filter === k}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
+    <div class="cm-search">${icon("search")}<input id="cm-q" type="search" placeholder="Search ${CM.filter === "all" ? "communications" : CM.filter === "sms" ? "texts" : CM_FILTERS.find(f => f[0] === CM.filter)[1].toLowerCase()}…" value="${esc(CM.q)}" aria-label="Search communications"></div>
+    <div id="cm-body"></div>`;
+}
+function wireCmShell(s) {
+  const box = $("comms");
+  box.querySelectorAll("[data-cmf]").forEach(b => b.onclick = () => { CM.filter = b.dataset.cmf; drawStuComms(s); });
+  const go = box.querySelector("[data-cmgo]"); if (go) go.onclick = () => { CM.filter = "sms"; drawStuComms(s); setTimeout(() => $("cm-sms") && $("cm-sms").focus(), 30); };
+  box.querySelectorAll("[data-cmmail]").forEach(b => b.onclick = () => cmCompose(s, b.dataset.cmmail === "new" ? null : b.dataset.cmmail));
+  const q = $("cm-q"); if (q) q.oninput = () => { CM.q = q.value; const pos = q.selectionStart; drawStuComms(s); const n = $("cm-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
+}
+function drawStuComms(s) {
+  const box = $("comms"); if (!box) return;
+  box.innerHTML = cmShell(s); wireCmShell(s);
+  const d = CM.data; if (!d) { $("cm-body").innerHTML = `<div class="skel"><i></i><i></i></div>`; return; }
+  const q = CM.q.trim().toLowerCase(), all = d.items.filter(it => cmMatch(it, q));
+  const notes = (d.errors || []).length ? `<div class="cm-notes">${d.errors.map(e => `<p>${esc(e)}</p>`).join("")}</div>` : "";
+  let body = "";
+  if (CM.filter === "sms") body = cmSms(s, all.filter(i => i.kind === "sms"), d);
+  else if (CM.filter === "calls") body = cmCalls(s, all.filter(i => i.kind === "call" || i.kind === "voicemail"), d);
+  else if (CM.filter === "email") body = cmEmails(s, all.filter(i => i.kind === "email"));
+  else if (CM.filter === "voicemail") body = cmVoicemails(all.filter(i => i.kind === "voicemail"));
+  else body = cmTimeline(all);
+  $("cm-body").innerHTML = notes + body;
+  wireCmBody(s);
+}
+function cmTimeline(list) {
+  if (!list.length) return `<div class="cm-empty">${icon("inbox")}<p>No texts, calls or emails with this student yet.</p></div>`;
+  let day = "", out = `<div class="cm-sub"><b>Communication timeline</b><small>Newest first</small></div>`;
+  list.slice(0, 120).forEach(it => {
+    const dd = cmDay(it.at); if (dd !== day) { day = dd; out += `<p class="cm-day">${esc(dd)}</p>`; }
+    const line = it.kind === "email" ? `<b>${esc(it.subject)}</b><small>${esc(it.snippet || "")}</small><em>Gmail${it.atts ? ` · ${it.atts} attachment${it.atts === 1 ? "" : "s"}` : ""}</em>`
+      : it.kind === "sms" ? `<b>${esc(it.direction === "incoming" ? "Student → CAL ACE" : (it.by || "CAL ACE") + " → Student")}</b><small>${esc(it.text || (it.media && it.media.length ? "Photo" : ""))}</small><em>Quo${it.status ? " · " + esc(lab([["delivered", "Delivered"], ["received", "Received"], ["sent", "Sent"], ["failed", "Failed"], ["undelivered", "Not delivered"], ["queued", "Sending"]], it.status)) : ""}</em>`
+      : `<b>${esc(cmMissed(it) ? "Not answered" : it.kind === "voicemail" ? "Left a voicemail" : (it.by ? (it.direction === "incoming" ? "Answered by " : "By ") + it.by : "Call") + (it.duration ? " · " + cmDur(it.duration) : ""))}</b>
+         <small>${esc(it.summary ? it.summary.points.join(" ") : it.voicemail && it.voicemail.transcript ? it.voicemail.transcript : "")}</small><em>Quo${it.voicemail || it.duration > 0 ? " · Recording available" : ""}</em>`;
+    out += `<button type="button" class="cm-card${cmMissed(it) ? " miss" : ""}" data-cmopen="${esc(it.id)}" data-kind="${it.kind}"><span class="cm-ic">${cmIcon(it)}</span><span class="cm-txt"><span class="cm-t">${esc(cmTitle(it))}</span>${line}</span><span class="cm-time">${esc(cmTime(it.at).replace(/^.*, /, ""))}</span></button>`;
+  });
+  return out;
+}
+function cmSms(s, list, d) {
+  const msgs = list.slice().reverse(); let day = "";
+  const bubbles = msgs.map(m => { const dd = cmDay(m.at), head = dd !== day ? `<p class="cm-day c">${esc(dd.replace(/^(Today|Yesterday) · /, ""))}</p>` : ""; day = dd;
+    const me = m.direction === "outgoing";
+    return head + `<div class="bub ${me ? "me" : ""}"><small>${esc(me ? (m.by || "CAL ACE") : s.first_name)} · ${esc(cmTime(m.at))}</small><p>${esc(m.text || "")}${(m.media || []).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">Attachment</a>`).join(" ")}</p>${me ? `<em>${esc(lab([["delivered", "Delivered ✓✓"], ["sent", "Sent ✓"], ["queued", "Sending…"], ["failed", "Failed"], ["undelivered", "Not delivered"]], m.status || ""))}</em>` : ""}</div>`; }).join("");
+  const ready = CM.status && CM.status.quo && CM.status.quo.ready;
+  return `<div class="cm-sub"><b>SMS conversation</b><small>${esc(s.first_name + " " + s.last_name)} · Quo</small></div>
+    <div class="chat" id="cm-chat">${bubbles || `<p class="cm-empty">No texts yet.</p>`}</div>
+    <div class="cm-compose"><textarea id="cm-sms" rows="3" maxlength="1600" placeholder="${ready ? "Write a text to " + esc(s.first_name) + "…" : "Connect Quo on the Communications page to send texts."}"${ready && d.phone ? "" : " disabled"}></textarea>
+      <div class="cm-cbar"><span id="cm-count">0/1600</span><button class="primary" type="button" id="cm-send"${ready && d.phone ? "" : " disabled"}>${icon("send")} Send SMS</button></div>
+      <p class="small-note">From: CAL ACE business phone${d.quo_number ? " " + esc(d.quo_number) : ""} · Quo${d.phone ? " · To " + esc(d.phone) : ""}</p></div>`;
+}
+function cmCalls(s, list) {
+  const calls = list, inc = calls.filter(c => c.direction === "incoming" && !cmMissed(c)).length, out = calls.filter(c => c.direction === "outgoing").length, miss = calls.filter(cmMissed).length;
+  return `<div class="cm-sub"><b>Call history</b></div>
+    <div class="cm-stats"><div><small>Incoming</small><b>${inc}</b></div><div><small>Outgoing</small><b>${out}</b></div><div class="miss"><small>Missed</small><b>${miss}</b></div></div>
+    ${calls.length ? calls.map(c => cmCallCard(s, c)).join("") : `<p class="cm-empty">No calls with this student yet.</p>`}`;
+}
+function cmCallCard(s, c) {
+  const open = CM.open[c.id], det = CM.detail[c.id], tel = String(s.phone || "").replace(/[^\d+]/g, "");
+  const head = `<div class="cm-callh" data-cmtoggle="${esc(c.id)}"><span class="cm-ic">${cmIcon(c)}</span><span class="cm-txt"><span class="cm-t">${esc(cmTitle(c))}</span><small>${esc(cmTime(c.at))}${c.by ? " · " + esc((c.direction === "incoming" ? "Answered by " : "") + c.by) : cmMissed(c) ? " · Not answered" : ""}</small></span>
+    ${c.duration ? `<b class="cm-dur">${esc(cmDur(c.duration))}</b>` : tel ? `<a class="cm-cb" href="tel:${esc(tel)}" title="Call back" aria-label="Call back">${icon("phone")}</a>` : ""}</div>`;
+  if (!open) return `<div class="cm-call${cmMissed(c) ? " miss" : ""}">${head}</div>`;
+  const rec = det ? (det.recordings.length ? det.recordings.map(r => `<audio controls preload="none" src="${esc(r.url)}"></audio>`).join("") : `<p class="small-note">No recording for this call.</p>`) : `<p class="small-note">Loading recording…</p>`;
+  const vm = c.voicemail ? `<div class="cm-box"><p class="cm-lab">Voicemail</p>${c.voicemail.url ? `<audio controls preload="none" src="${esc(c.voicemail.url)}"></audio>` : ""}${c.voicemail.transcript ? `<p>${esc(c.voicemail.transcript)}</p>` : ""}</div>` : "";
+  const sum = c.summary ? `<div class="cm-ai"><p class="cm-lab">${icon("sparkle")} AI call summary</p>${c.summary.points.map(p => `<p>${esc(p)}</p>`).join("")}
+      ${c.summary.next.length ? `<p class="cm-lab" style="margin-top:10px">Action items</p><ul>${c.summary.next.map(n => `<li>${esc(n)}</li>`).join("")}</ul><button class="ghost" type="button" data-cmfollow="${esc(c.id)}">Compose follow-up email</button>` : ""}</div>` : "";
+  const tr = det && det.transcript.length ? `<details class="cm-tr"><summary>View full transcript</summary>${det.transcript.map(x => `<p><b>${esc(x.who)}</b> ${esc(x.text)}</p>`).join("")}</details>` : "";
+  return `<div class="cm-call open${cmMissed(c) ? " miss" : ""}">${head}${c.duration ? `<div class="cm-box"><p class="cm-lab">Call recording</p>${rec}</div>` : ""}${vm}${sum}${tr}</div>`;
+}
+function cmVoicemails(list) {
+  return `<div class="cm-sub"><b>Voicemail</b></div>` + (list.length ? list.map(v => `<div class="cm-call open"><div class="cm-callh"><span class="cm-ic">${cmIcon(v)}</span><span class="cm-txt"><span class="cm-t">Voicemail</span><small>${esc(cmTime(v.at))}${v.voicemail && v.voicemail.duration ? " · " + esc(cmDur(v.voicemail.duration)) : ""}</small></span></div>
+    <div class="cm-box">${v.voicemail && v.voicemail.url ? `<audio controls preload="none" src="${esc(v.voicemail.url)}"></audio>` : `<p class="small-note">The recording is still processing.</p>`}${v.voicemail && v.voicemail.transcript ? `<p>${esc(v.voicemail.transcript)}</p>` : ""}</div></div>`).join("") : `<p class="cm-empty">No voicemails from this student.</p>`);
+}
+function cmEmails(s, list) {
+  return `<div class="cm-sub"><span><b>Email conversations</b><small>CAL ACE business mailbox${CM.status && CM.status.gmail && CM.status.gmail.account ? " · " + esc(CM.status.gmail.account) : ""}</small></span><button class="cm-new" type="button" data-cmmail="new">+ Compose</button></div>`
+    + (list.length ? list.map(m => { const full = CM.open[m.id] && CM.mail[m.id];
+      if (!CM.open[m.id]) return `<button type="button" class="cm-card" data-cmtoggle="${esc(m.id)}"><span class="cm-ic">${icon("mail")}</span><span class="cm-txt"><b>${esc(m.subject)}</b><small>${esc(m.direction === "incoming" ? m.from : "Sent to " + s.first_name)} · ${esc(cmTime(m.at))}</small><small>${esc(m.snippet || "")}</small></span>${m.atts ? `<span class="cm-time">📎 ${m.atts}</span>` : ""}</button>`;
+      if (!full) return `<div class="cm-mail"><p class="small-note">Opening…</p></div>`;
+      return `<div class="cm-mail"><div class="cm-mh"><span class="av" style="--av:${avColor(full.from)}">${esc(initials(full.from.replace(/<.*>/, "") || "?"))}</span><span><b>${esc(full.from.replace(/<.*>/, "").replace(/"/g, "").trim() || full.from)}</b><small>To: ${esc(full.to)}${full.cc ? " · Cc: " + esc(full.cc) : ""}</small></span><small class="cm-time">${esc(cmTime(full.date))}</small><button class="x" type="button" data-cmtoggle="${esc(m.id)}" aria-label="Close email">×</button></div>
+        <h4>${esc(full.subject || "(no subject)")}</h4>
+        <iframe class="cm-frame" sandbox="" referrerpolicy="no-referrer" title="Email body" srcdoc="${esc(full.html ? full.html : `<pre style="white-space:pre-wrap;font:14px/1.5 sans-serif">${esc(full.text)}</pre>`)}"></iframe>
+        ${full.atts.length ? `<p class="cm-lab">${full.atts.length} attachment${full.atts.length === 1 ? "" : "s"}</p><div class="cm-atts">${full.atts.map(a => `<button type="button" class="cm-att" data-cmatt="${esc(m.id)}|${esc(a.id)}|${esc(a.name)}|${esc(a.type)}">${icon("file")}<span>${esc(a.name)}</span><small>${Math.max(1, Math.round(a.size / 1024))} KB</small></button>`).join("")}</div>` : ""}
+        <div class="cm-mailacts"><button class="ghost" type="button" data-cmreply="${esc(m.id)}">↩ Reply</button><button class="ghost" type="button" data-cmreply="${esc(m.id)}" data-all="1">Reply all</button><button class="ghost" type="button" data-cmfwd="${esc(m.id)}">Forward</button></div></div>`; }).join("")
+      : `<p class="cm-empty">No emails with ${esc(s.email || "this student")} yet.</p>`);
+}
+function wireCmBody(s) {
+  const box = $("cm-body"); if (!box) return;
+  box.querySelectorAll("[data-cmopen]").forEach(b => b.onclick = () => { const k = b.dataset.kind; CM.filter = k === "sms" ? "sms" : k === "email" ? "email" : k === "voicemail" ? "voicemail" : "calls"; CM.open[b.dataset.cmopen] = true; drawStuComms(s); cmLoad(s, b.dataset.cmopen, k); });
+  box.querySelectorAll("[data-cmtoggle]").forEach(b => b.onclick = e => { if (e.target.closest("a")) return; const id = b.dataset.cmtoggle; CM.open[id] = !CM.open[id]; drawStuComms(s); if (CM.open[id]) cmLoad(s, id, CM.filter === "email" ? "email" : "call"); });
+  box.querySelectorAll("[data-cmmail]").forEach(b => b.onclick = () => cmCompose(s, null));
+  box.querySelectorAll("[data-cmfollow]").forEach(b => b.onclick = () => { const c = CM.data.items.find(i => i.id === b.dataset.cmfollow); cmCompose(s, null, { subject: "Following up on our call", html: `<p>Hi ${esc(s.first_name)},</p><p>Thank you for calling CAL ACE today. As discussed:</p><ul>${(c.summary.next || []).map(n => `<li>${esc(n)}</li>`).join("")}</ul><p>Let us know if you have any questions.</p>` }); });
+  box.querySelectorAll("[data-cmreply]").forEach(b => b.onclick = () => { const m = CM.mail[b.dataset.cmreply]; if (m) cmCompose(s, null, { subject: /^re:/i.test(m.subject) ? m.subject : "Re: " + m.subject, html: `<p></p>${cmQuote(m)}`, cc: b.dataset.all ? m.cc : "" }); });
+  box.querySelectorAll("[data-cmfwd]").forEach(b => b.onclick = () => { const m = CM.mail[b.dataset.cmfwd]; if (m) cmCompose(s, null, { to: "", subject: /^fwd?:/i.test(m.subject) ? m.subject : "Fwd: " + m.subject, html: `<p></p><p>---------- Forwarded message ----------<br>From: ${esc(m.from)}<br>Date: ${esc(new Date(m.date).toLocaleString())}<br>Subject: ${esc(m.subject)}<br>To: ${esc(m.to)}</p>${cmQuote(m, true)}` }); });
+  box.querySelectorAll("[data-cmatt]").forEach(b => b.onclick = async () => {
+    const [mid, aid, name, type] = b.dataset.cmatt.split("|"); b.disabled = true;
+    try { const r = await commsCall("attachment", { message_id: mid, attachment_id: aid }); const bin = atob(r.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([u], { type: type || "application/octet-stream" })), a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); }
+    catch (e) { toast(e.message); } b.disabled = false;
+  });
+  const ta = $("cm-sms"), send = $("cm-send");
+  if (ta) { ta.oninput = () => { $("cm-count").textContent = ta.value.length + "/1600"; }; ta.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send.click(); }; }
+  if (send) send.onclick = async () => {
+    const text = ta.value.trim(); if (!text) return; send.disabled = true; send.textContent = "Sending…";
+    try { const r = await commsCall("sms", { student_id: s.id, text }); CM.data.items.unshift(r.item); ta.value = ""; drawStuComms(s); toast("Text sent."); }
+    catch (e) { toast(e.message); send.disabled = false; send.innerHTML = icon("send") + " Send SMS"; }
+  };
+  const chat = $("cm-chat"); if (chat) chat.scrollTop = chat.scrollHeight;
+}
+async function cmLoad(s, id, kind) {
+  try {
+    if (kind === "email") { if (!CM.mail[id]) { CM.mail[id] = await commsCall("email", { id }); if (CM.sid === s.id && drawerTab === "comms") drawStuComms(s); } }
+    else if (/^AC/.test(id) && !CM.detail[id]) { const it = (CM.data.items || []).find(i => i.id === id); if (it && (it.duration > 0)) { CM.detail[id] = await commsCall("call", { call_id: id }); if (CM.sid === s.id && drawerTab === "comms") drawStuComms(s); } }
+  } catch (e) { if (kind !== "email") CM.detail[id] = { recordings: [], transcript: [], error: e.message }; else CM.open[id] = false; toast(e.message); if (CM.sid === s.id && drawerTab === "comms") drawStuComms(s); }
+}
+function cmQuote(m, fwd) {
+  const body = m.html ? m.html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, "") : `<p>${esc(m.text).replace(/\n/g, "<br>")}</p>`;
+  return `${fwd ? "" : `<p>On ${esc(new Date(m.date).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }))}, ${esc(m.from)} wrote:</p>`}<blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${body}</blockquote>`;
+}
+function cmCompose(s, _id, o) {
+  o = o || {};
+  openComposer({ title: o.subject ? o.subject : "Email " + s.first_name + " " + s.last_name, sub: "Sent from the CAL ACE mailbox", to: o.to != null ? o.to : s.email || "", subject: o.subject || "", html: o.html || "", student: s, pickTemplate: !o.subject, cc: o.cc || "" });
+}
+
+/* The Communications page: everything new from students in one feed. */
+const CM_FEED = [["unread", "Unread"], ["all", "All"], ["sms", "Texts"], ["calls", "Calls & voicemail"], ["email", "Email"]];
+async function renderComms() {
+  const w = $("wrap");
+  if (!S.comm) { w.innerHTML = `<div class="skel"><i></i><i></i><i></i></div>`; loadComm(); return; }
+  const st = await commsStatus(); if (S.page !== "comms") return;
+  const q = st.quo || {}, g = st.gmail || {}, admin = isAdmin();
+  const setup = !q.ready || !g.can_read ? `<section class="cm-setup"><h2>Finish connecting</h2>
+      <div class="cm-step${q.key ? " done" : ""}"><b>1. Quo API key</b><p>${q.key ? "Added." : `In Quo, go to Settings → API and create a key. Then in Supabase, open <a href="https://supabase.com/dashboard/project/gtltpewsxxycrmnnhqum/functions/secrets" target="_blank" rel="noopener">Edge Functions → Secrets</a> and add <code>QUO_API_KEY</code> with that key. Don't paste it anywhere else.`}</p></div>
+      <div class="cm-step${q.ready ? " done" : ""}"><b>2. Which Quo number</b><p>${q.ready ? `Texts and calls use ${esc(q.phone_number || "")}${q.name ? " (" + esc(q.name) + ")" : ""}. ${q.live ? "Live updates are on." : ""}` : q.key ? (admin ? `<span id="cm-nums">Loading the workspace's numbers…</span>` : "Ask an admin to choose the CAL ACE number.") : "After the key is added."}</p></div>
+      <div class="cm-step${g.can_read ? " done" : ""}"><b>3. CAL ACE mailbox</b><p>${g.can_read ? `Reading and sending as ${esc(g.account)}.` : `On the <button type="button" class="linkish-ink" data-page="drive">Google Cloud</button> page, connect the sending account (calace@cna.school) again and allow <b>Read your email</b> as well as sending.`}</p></div></section>` : "";
+  const list = S.comm.filter(e => {
+    if (CM.feed === "unread" && (e.read_at || e.direction !== "incoming")) return false;
+    if (CM.feed === "sms" && e.kind !== "sms") return false; if (CM.feed === "calls" && !(e.kind === "call" || e.kind === "voicemail")) return false; if (CM.feed === "email" && e.kind !== "email") return false;
+    const qq = CM.fq.trim().toLowerCase(); return !qq || [e.who, e.preview, e.title, e.phone, e.email].filter(Boolean).join(" ").toLowerCase().includes(qq);
+  });
+  const unread = S.comm.filter(e => !e.read_at && e.direction === "incoming").length;
+  w.innerHTML = `<div class="cmp">${setup}
+    <div class="cmp-bar"><div class="cm-filters wrapf" role="tablist">${CM_FEED.map(([k, l]) => `<button type="button" role="tab" data-cmfeed="${k}" aria-selected="${CM.feed === k}"><span>${l}${k === "unread" && unread ? ` <i class="cm-badge">${unread}</i>` : ""}</span></button>`).join("")}</div>
+      <div class="cm-search">${icon("search")}<input id="cmp-q" type="search" placeholder="Search names, numbers, messages…" value="${esc(CM.fq)}" aria-label="Search the feed"></div>
+      ${unread ? `<button class="ghost" type="button" id="cmp-allread">Mark all read</button>` : ""}</div>
+    ${list.length ? `<div class="cmp-list">${list.slice(0, 200).map(e => { const it = { kind: e.kind, direction: e.direction, status: e.status };
+      return `<button type="button" class="cmp-row${!e.read_at && e.direction === "incoming" ? " new" : ""}${cmMissed(it) ? " miss" : ""}" data-cmev="${e.id}">
+        <span class="av" style="--av:${avColor(e.who || e.phone || "?")}">${esc(initials(e.who && !/^\+/.test(e.who) ? e.who : "?"))}</span>
+        <span class="cmp-main"><b>${esc(e.who || e.phone || e.email || "Unknown")}${e.student_id ? "" : ` <small class="cc-tag mute">Not in the tracker</small>`}</b>
+          <small><span class="cm-k">${cmIcon(it)}${esc(e.title || cmTitle(it))}</span> ${esc(e.preview || "")}</small></span>
+        <span class="cm-time">${esc(cmTime(e.occurred_at))}</span></button>`; }).join("")}</div>`
+      : `<div class="empty"><h3>${CM.feed === "unread" ? "All caught up" : "Nothing here yet"}</h3><p>${q.ready || g.can_read ? "New texts, calls, voicemails and emails from students show up here as they arrive." : "Once Quo and the mailbox are connected, new activity from students shows up here."}</p></div>`}</div>`;
+  w.querySelectorAll("[data-cmfeed]").forEach(b => b.onclick = () => { CM.feed = b.dataset.cmfeed; renderComms(); });
+  const qi = $("cmp-q"); qi.oninput = () => { CM.fq = qi.value; const p = qi.selectionStart; renderComms().then(() => { const n = $("cmp-q"); if (n) { n.focus(); n.setSelectionRange(p, p); } }); };
+  if ($("cmp-allread")) $("cmp-allread").onclick = async () => {
+    const ids = S.comm.filter(e => !e.read_at && e.direction === "incoming").map(e => e.id), now = new Date().toISOString();
+    const { error } = await sb.from("comm_events").update({ read_at: now, read_by: S.me.email }).in("id", ids); if (error) { toast(errText(error)); return; }
+    S.comm.forEach(e => { if (ids.includes(e.id)) e.read_at = now; }); renderRail(); renderComms();
+  };
+  w.querySelectorAll("[data-cmev]").forEach(b => b.onclick = async () => {
+    const e = S.comm.find(x => x.id === +b.dataset.cmev); if (!e) return;
+    if (!e.read_at) { e.read_at = new Date().toISOString(); sb.from("comm_events").update({ read_at: e.read_at, read_by: S.me.email }).eq("id", e.id).then(() => {}); renderRail(); }
+    if (e.student_id && S.students.some(x => x.id === e.student_id)) { CM.filter = e.kind === "sms" ? "sms" : e.kind === "email" ? "email" : e.kind === "voicemail" ? "voicemail" : "calls"; CM.sid = null; openDrawer(e.student_id, "comms"); }
+    else { renderComms(); toast(e.phone ? `${e.phone} isn't a student in the tracker. Add them as a student or lead to keep their conversation here.` : "This sender isn't in the tracker."); }
+  });
+  if ($("cm-nums")) {
+    try { const r = await commsCall("quo-numbers", null, "GET"); const el = $("cm-nums"); if (!el) return;
+      el.innerHTML = r.numbers.length ? `<select id="cm-num" aria-label="Quo number">${r.numbers.map(n => `<option value="${esc(n.id)}">${esc((n.formatted || n.number) + (n.name ? " · " + n.name : ""))}</option>`).join("")}</select> <button class="primary" type="button" id="cm-numgo">Use this number</button>` : "No phone numbers in this Quo workspace.";
+      if ($("cm-numgo")) $("cm-numgo").onclick = async () => { const b = $("cm-numgo"); b.disabled = true; b.textContent = "Connecting…";
+        try { await commsCall("quo-setup", { phone_number_id: $("cm-num").value }); await commsStatus(true); toast("Quo connected. New texts and calls will show up here live."); renderComms(); } catch (x) { toast(x.message); b.disabled = false; b.textContent = "Use this number"; } };
+    } catch (x) { const el = $("cm-nums"); if (el) el.textContent = x.message; }
+  }
+}
+
 /* ---------------- Student Portal: the student dashboard link and announcements ---------------- */
 const PORTAL_URL = "https://jpaulcorpuz-gif.github.io/student/";
 const portalEdit = () => isAdmin() || can("cna", 2);
@@ -2992,7 +3239,7 @@ function openEvent(id, defaults) {
   setTimeout(() => $("ev-title").focus(), 50);
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "staff") renderStaff(); else if (S.page === "overview") renderOverview(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "staff") renderStaff(); else if (S.page === "overview") renderOverview(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -3114,15 +3361,15 @@ function blankStudent() {
 function openDrawer(id, focus) {
   const s = id ? S.students.find(x => x.id === id) : blankStudent();
   if (!s) return;
-  draftId = id || null; drawerTab = focus === "history" ? "history" : "profile";
+  draftId = id || null; drawerTab = focus === "history" ? "history" : focus === "comms" && pageAllowed("comms") ? "comms" : "profile";
   const isNew = !id, a = id ? assess(s) : null, c = id ? cohortOf(s) : null;
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
     <div class="dh"><div><h2 id="dh-title">${isNew ? "New student" : esc(s.first_name + " " + s.last_name)}</h2>
       <p>${isNew ? "Fill in what you have now. Everything can be changed later." : `${esc(s.student_code || "No Student ID")} · ${esc(lab(PROGRAMS, s.program))}${c ? ", starts " + fmtDate(c.start_date) : ""} · <span class="pill ${a.tone}">${a.text}</span>`}</p></div>
       <button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
-    ${isNew ? "" : `<div class="dtabs" role="tablist"><button type="button" role="tab" data-dtab="profile" aria-selected="${drawerTab === "profile"}">Profile</button><button type="button" role="tab" data-dtab="history" id="hist-tab" aria-selected="${drawerTab === "history"}">History</button></div>`}
-    <form class="db" id="sf" autocomplete="off"${drawerTab === "history" ? " hidden" : ""}>
+    ${isNew ? "" : `<div class="dtabs" role="tablist"><button type="button" role="tab" data-dtab="profile" aria-selected="${drawerTab === "profile"}">Profile</button><button type="button" role="tab" data-dtab="history" id="hist-tab" aria-selected="${drawerTab === "history"}">History</button>${pageAllowed("comms") ? `<button type="button" role="tab" data-dtab="comms" aria-selected="${drawerTab === "comms"}">Communications</button>` : ""}</div>`}
+    <form class="db" id="sf" autocomplete="off"${drawerTab !== "profile" ? " hidden" : ""}>
       <section><h3>Student</h3><div class="fg">
         ${field("f-first", "First name", s.first_name)}${field("f-last", "Last name", s.last_name)}
         ${field("f-email", "Email (portal login)", s.email, "email", "w")}
@@ -3166,7 +3413,8 @@ function openDrawer(id, focus) {
         <div class="f"><label for="f-notes">Pickups, discounts, schedule requests, anything staff should know</label><textarea id="f-notes">${esc(s.notes || "")}</textarea></div></section>
     </form>
     <div class="db" id="hist"${drawerTab === "history" ? "" : " hidden"}></div>
-    <div class="df" id="df"${drawerTab === "history" ? " hidden" : ""}>
+    <div class="db cm" id="comms"${drawerTab === "comms" ? "" : " hidden"}></div>
+    <div class="df" id="df"${drawerTab !== "profile" ? " hidden" : ""}>
       <button class="primary" type="button" id="save">${isNew ? "Add student" : "Save changes"}</button><button class="ghost" type="button" data-close="1">Cancel</button>
       ${isNew ? "" : `<button class="danger" type="button" id="del">Delete student</button>`}
       <span class="err" id="save-err" hidden></span>
@@ -3189,6 +3437,7 @@ function openDrawer(id, focus) {
   $("save").onclick = saveDraft;
   if ($("del")) $("del").onclick = askDelete;
   refreshLedger(); refreshDocs(); renderHistory(); if (id) refreshProfileMail(s);
+  if (drawerTab === "comms") { CM.sid = null; renderStuComms(); return; }
   if (drawerTab === "history") { setTimeout(() => $("hist-tab").focus(), 50); return; }
   const target = focus === "pay" ? $("sec-pay") : focus === "notes" ? $("sec-notes") : null;
   if (target) { target.scrollIntoView({ block: "start" }); setTimeout(() => (focus === "notes" ? $("f-notes") : target.querySelector("select,input") || target).focus(), 50); }
@@ -3198,7 +3447,9 @@ function setDrawerTab(t) {
   drawerTab = t;
   document.querySelectorAll("[data-dtab]").forEach(b => b.setAttribute("aria-selected", b.dataset.dtab === t));
   $("sf").hidden = t !== "profile"; $("df").hidden = t !== "profile"; $("hist").hidden = t !== "history";
+  if ($("comms")) $("comms").hidden = t !== "comms";
   renderHistory();
+  if (t === "comms") renderStuComms();
 }
 function refreshLedger() {
   const box = $("ledger-box"); if (!box || !draftId) return;
@@ -3711,7 +3962,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
@@ -3929,7 +4180,7 @@ async function start(session) {
   catch (e) { setConn("Couldn't load the roster: " + errText(e), ""); $("wrap").innerHTML = `<div class="empty"><h3>Couldn't load students</h3><p>${esc(errText(e))}</p><button class="ghost" type="button" onclick="location.reload()">Try again</button></div>`; }
 }
 // Local testing only: lets a developer render sample rows without signing in. Writes still need a real session.
-if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, show() { $("gate").hidden = true; $("app").hidden = false; } };
+if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
 let started = false, appStarted = false;
 sb.auth.onAuthStateChange((event, session) => {

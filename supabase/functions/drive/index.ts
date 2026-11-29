@@ -21,8 +21,9 @@ const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
 const RETURN_URLS = ["https://jpaulcorpuz-gif.github.io/calace-tracker/", "http://localhost:5173/"];
 // Two separate Google sign-ins: the account that owns the Drive folders (row 1, drive.file) and the account
-// emails are sent from (row 2, gmail.send). If no sending account is connected, mail falls back to row 1.
-const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send openid email" } as const;
+// emails are sent from (row 2, gmail.send + gmail.readonly so Communications can show students' emails).
+// If no sending account is connected, mail falls back to row 1.
+const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly openid email" } as const;
 const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:5173"];
 
 const KINDS: Record<string, string> = {
@@ -190,6 +191,7 @@ async function status(req: Request) {
     account_email: d?.account_email ?? null, connected_by: d?.connected_by ?? null, connected_at: d?.connected_at ?? null,
     can_send: !!m || driveSends, send_account: m ? m.account_email : driveSends ? d!.account_email : null,
     send_separate: !!m, send_connected_at: m?.connected_at ?? null, send_connected_by: m?.connected_by ?? null,
+    can_read_mail: !!m && String(m.scopes ?? "").includes("gmail.readonly"),
   });
 }
 
