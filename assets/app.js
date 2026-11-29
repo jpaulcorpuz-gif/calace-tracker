@@ -24,7 +24,7 @@ const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_at
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
 const DOCS = [["live_scan", "Live Scan"], ["283b_signed", "Signed 283B"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
-const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"], ["rna_hha", "RNA/HHA documents"]]);   // Drive folders to choose: the documents plus receipts students upload
+const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"], ["rna_hha", "RNA/HHA/BLS documents"]]);   // Drive folders to choose: the documents plus receipts students upload
 const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id" };   // the database ticks these on upload
 const DRIVE_FN = CFG.supabaseUrl + "/functions/v1/drive/";
 const DOC_MAX_BYTES = 10 * 1024 * 1024;
@@ -765,7 +765,7 @@ const OTHER = {
     note: "Comment",
     card: [
       ["Contact", [["Full Name", "First name (or full name)", "text"], ["Last Name", "Last name", "text"], ["Email", "Email", "email"], ["Phone Number", "Phone", "tel"], ["Home Address with City", "Home address with city", "text", "w"]]],
-      ["Class", [["BLS Dates", "BLS class date", "text", "w"], ["Timestamp", "Signed up", "ro"], ["Paid", "Paid", "tick"], ["Complete", "Complete", "tick"]]],
+      ["Class", [["BLS Dates", "BLS class date", "text", "w"], ["Certification", "Initial or renewal", "text"], ["BLS Card File", "Current BLS card (renewals)", "file"], ["Timestamp", "Signed up", "ro"], ["Paid", "Paid", "tick"], ["Complete", "Complete", "tick"]]],
       ["Notes", [["Comment", "Notes", "long"]]]
     ],
     views: [["all", "All", () => true], ["unpaid", "Not paid", r => !isOn(r.data.Paid)], ["paid", "Paid", r => isOn(r.data.Paid)], ["done", "Complete", r => isOn(r.data.Complete)]]
@@ -981,7 +981,7 @@ function openRecord(id, focus) {
     if (type === "tick") return chk(fid, label, def);
     if (type === "long") return `<div class="f w"><label for="${fid}">${esc(label)}</label><textarea id="${fid}">${esc(v || "")}</textarea></div>`;
     if (type === "ro") return `<div class="f ${cls || ""}"><span class="lbl-ro">${esc(label)}</span><span class="ro">${esc(v || "—")}</span></div>`;
-    if (type === "file") { const up = !isNew && cfg.table === "rna_hha_registrations" && can("programs", 2);
+    if (type === "file") { const up = !isNew && (cfg.table === "rna_hha_registrations" || cfg.table === "bls_registrations") && can("programs", 2);
       return `<div class="f"><span class="lbl-ro">${esc(label)}</span><span class="ro rec-file" data-file="${esc(k)}">${/^https?:\/\//i.test(v || "") ? `<a href="${esc(v)}" target="_blank" rel="noopener">Open in Drive</a>` : esc(v || "Not uploaded")}
         ${up ? `<label class="rec-up">${icon("download")}<span>${/^https?:\/\//i.test(v || "") ? "Replace" : "Upload"}</span><input type="file" accept=".pdf,image/*" data-recup="${esc(k)}" hidden></label>` : ""}</span></div>`; }
     if (Array.isArray(type)) return sel(fid, esc(label), v || type[0], type, cls);
@@ -1017,7 +1017,7 @@ function openRecord(id, focus) {
     if (f.size > 10 * 1024 * 1024) { toast("Files can be up to 10 MB."); inp.value = ""; return; }
     lbl.textContent = "Uploading…";
     try {
-      const { data } = await sb.auth.getSession(), fd = new FormData(); fd.append("record_id", r.id); fd.append("field", field); fd.append("file", f);
+      const { data } = await sb.auth.getSession(), fd = new FormData(); fd.append("record_id", r.id); fd.append("table", cfg.table); fd.append("field", field); fd.append("file", f);
       const res = await fetch(CFG.supabaseUrl + "/functions/v1/rna/staff-upload", { method: "POST", headers: { Authorization: "Bearer " + data.session.access_token, apikey: CFG.supabaseKey }, body: fd });
       const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || "Upload failed (" + res.status + ").");
       r.data[field] = j.url; if (j.ticked) { r.data[j.ticked] = "TRUE"; if (ids[j.ticked] && $(ids[j.ticked].fid)) $(ids[j.ticked].fid).checked = true; }
@@ -2008,6 +2008,7 @@ function renderClasses() {
     const cfg = OTHER[t]; if (!OT.rows[cfg.table]) loadOtherTable(cfg.table);
     const list = (S.progClasses || []).filter(c => c.program === t && (S.cc.past || (c.end_day || c.day) >= ISO_TODAY)).sort((a, b) => a.day.localeCompare(b.day) || String(a.start_time || "").localeCompare(String(b.start_time || "")));
     if (t === "ceu") body = ceuBox();
+    if (t === "bls") body = `<div class="cc-reg"><span>${icon("link")}<span><b>BLS Registration page</b><small>${esc(BLS_URL)}</small></span></span><span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(BLS_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(BLS_URL)}" target="_blank" rel="noopener">Open</a></span></div>`;
     if (t === "hha") body = `<div class="cc-reg"><span>${icon("link")}<span><b>HHA Registration page</b><small>${esc(HHA_URL)}</small></span></span><span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(HHA_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(HHA_URL)}" target="_blank" rel="noopener">Open</a></span></div>`;
     if (t === "rna") body = `<div class="cc-reg"><span>${icon("link")}<span><b>RNA Registration page</b><small>${esc(RNA_URL)}</small></span></span><span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(RNA_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(RNA_URL)}" target="_blank" rel="noopener">Open</a></span></div>`;
     body += head(`${cfg.label} classes`, t === "ceu" ? `The dates and topics students can pick on the CEU Registration page (cancelled ones are hidden there). Sign-ups are the people registered for each topic.${edit ? "" : " Only admins can change these."}` : `The official ${cfg.label} class dates. The ${cfg.label} page's date filter lists them, and they show on the Schedule. Sign-ups still come from the forms; the count is sign-ups whose date matches.${edit ? "" : " Only admins can change these."}`, "+ Add class", 'data-ccadd="class"')
@@ -2038,6 +2039,7 @@ function renderClasses() {
   if (t === "ceu") wireCeuBox();
 }
 /* CEU: the public registration page, the instructors' check-in page and its PIN. */
+const BLS_URL = "https://jpaulcorpuz-gif.github.io/bls/";
 const HHA_URL = "https://jpaulcorpuz-gif.github.io/hha/";
 const RNA_URL = "https://jpaulcorpuz-gif.github.io/rna/";
 const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>/* The live page is at jpaulcorpuz-gif.github.io/bls; this copy stays for local testing. */ if (/github.io$/.test(location.hostname)) location.replace("/bls/" + location.search);</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0F766E">
+<title>BLS - CAL ACE Nursing Academy</title>
+<meta name="description" content="In-person CPR / BLS training in Milpitas with American Heart Association certification. Register online.">
+<link rel="icon" href="assets/brand/emblem.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/ceu.css?v=2">
+<link rel="stylesheet" href="assets/rna.css?v=3">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="https://calacenursingacademy.com/"><img src="assets/brand/emblem.png" alt="" width="38" height="38"><span><b>CAL ACE</b><small>Nursing Academy</small></span></a>
+    <span class="help">Text: <a href="sms:+14082560763">408 256 0763</a></span>
+  </div>
+</header>
+
+<section class="rh">
+  <div class="rh-in">
+    <div class="rh-copy">
+      <p class="eyebrow">CPR / BLS Training</p>
+      <h1>Child CPR, Adult CPR &amp; <em>AED Training</em></h1>
+      <p class="lede">Complete your in-person CPR / BLS training at CAL ACE Nursing Academy in Milpitas and receive American Heart Association certification.</p>
+      <ul class="ticks"><li>AHA Certification</li><li>4.5-Hour Class</li><li>In-Person Training</li><li>Digital Card Within 24 Hours</li></ul>
+      <div class="rh-cta"><a class="btn primary" href="#register">Register for BLS</a><a class="btn ghost" href="tel:+14082560763">Call Admissions</a></div>
+    </div>
+    <aside class="rh-card">
+      <p class="rh-tag">Upcoming class</p>
+      <h2 id="next-date">Loading…</h2>
+      <p id="next-time">&nbsp;</p>
+      <ul>
+        <li><b>First <span data-fee="initial">$90</span></b><span>Initial certification</span></li>
+        <li><b>Renewal <span data-fee="renewal">$80</span></b><span>For a current or recently expired card</span></li>
+      </ul>
+      <a class="btn primary big" href="#register">Register now</a>
+    </aside>
+  </div>
+</section>
+
+<main>
+  <section class="rs">
+    <div class="rs-in">
+      <div class="info4">
+        <article class="card"><p class="eyebrow">Location</p><p>1535 Landess Avenue, Unit 103<br>Milpitas, CA</p><p class="note">Please go inside the supermarket.</p></article>
+        <article class="card"><p class="eyebrow">Certification</p><p>American Heart Association (AHA)</p><p class="note">Downloadable card received within 24 hours.</p></article>
+        <article class="card"><p class="eyebrow">Training Length</p><p>4.5 Hours</p><p class="note">In-person CPR / BLS training.</p></article>
+        <article class="card"><p class="eyebrow">What to Wear</p><p>Comfortable casual clothing or scrubs</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="rs alt">
+    <div class="rs-in">
+      <p class="eyebrow c">Upcoming training</p>
+      <h2 class="c">Next BLS Classes</h2>
+      <p class="lede c">Choose the class date that works best for you.</p>
+      <div class="bls-dates" id="sched"><p class="note c">Loading dates…</p></div>
+    </div>
+  </section>
+
+  <section class="rs">
+    <div class="rs-in">
+      <p class="eyebrow c">Simple pricing</p>
+      <h2 class="c">BLS Training Fee</h2>
+      <p class="lede c">Payment can be made by cash or credit/debit card during the class.</p>
+      <div class="bls-price">
+        <div class="card"><small>Renewal</small><b data-fee="renewal">$80</b><span>Per class</span></div>
+        <div class="card hl"><small>First</small><b data-fee="initial">$90</b><span>Per class</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="rs alt" id="register">
+    <div class="rs-in reg">
+      <form class="card" id="form" novalidate autocomplete="on">
+        <p class="eyebrow">Ready to register?</p>
+        <h2>Reserve Your BLS Class</h2>
+        <p class="note" style="margin:0 0 10px">BLS or Basic Life Support, is conducted through the American Heart Association. This course includes a blend of lectures and hands-on activities designed to train students to respond appropriately in emergency situations at the certified BLS level.</p>
+        <p class="note" style="margin:0 0 18px"><b>Initial Certification: <span data-fee="initial">$90</span> | Renewal: <span data-fee="renewal">$80</span></b>, paid by cash or credit/debit card during the class.</p>
+        <div class="banner" id="banner" role="alert" hidden></div>
+        <input type="text" name="company" id="company" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <div class="fg">
+          <div class="f w"><label for="name">Full Name</label><input id="name" autocomplete="name" required maxlength="120"><span class="err" hidden></span></div>
+          <div class="f"><label for="email">Email</label><input id="email" type="email" inputmode="email" autocomplete="email" required maxlength="160"><span class="err" hidden></span></div>
+          <div class="f"><label for="phone">Phone Number</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(408) 555-1234" required><span class="err" hidden></span></div>
+          <div class="f w"><label for="address">Home Address with City</label><input id="address" autocomplete="street-address" placeholder="Street, city, state, ZIP" required maxlength="300"><span class="err" hidden></span></div>
+        </div>
+        <fieldset class="q"><legend>Initial certification or renewal?</legend>
+          <div class="choices two" id="cert">
+            <label class="choice"><input type="radio" name="cert" value="Initial"><span>Initial certification<small>First time, <span data-fee="initial">$90</span></small></span></label>
+            <label class="choice"><input type="radio" name="cert" value="Renewal"><span>Renewal<small>I have a BLS card, <span data-fee="renewal">$80</span></small></span></label>
+          </div>
+        </fieldset>
+        <fieldset class="q"><legend>BLS Dates</legend>
+          <div class="choices dates" id="dates"><p class="note">Loading class dates…</p></div>
+        </fieldset>
+        <button class="btn primary big" type="submit" id="go" style="margin-top:20px">Sign Up for BLS</button>
+      </form>
+
+      <section class="card done" id="done" hidden>
+        <div class="tick">✓</div>
+        <h2>You're registered!</h2>
+        <p id="done-note"></p>
+        <div class="remind" style="text-align:left"><b>Before your class</b>
+          <ul><li>Bring <b id="done-fee">$90</b>: cash or credit/debit card, paid during the class.</li><li>1535 Landess Avenue, Unit 103, Milpitas. Please go inside the supermarket.</li><li>Wear comfortable casual clothing or scrubs.</li><li>Your downloadable AHA card arrives within 24 hours after the class.</li></ul></div>
+        <div class="docs" id="renew-box" hidden>
+          <div class="doc-row"><span><b>Your current BLS card (optional)</b><small>Helps us confirm your renewal.</small></span><label class="up-btn"><input type="file" data-doc="bls_card" accept=".pdf,image/*"><span>Upload</span></label></div>
+        </div>
+        <p class="note" style="margin-top:16px">Questions? Call <a href="tel:+14082560763">(408) 256-0763</a>.</p>
+      </section>
+    </div>
+  </section>
+</main>
+
+<footer class="rf"><div class="rs-in">
+  <p><b>CAL ACE Nursing Academy</b></p>
+  <p>Approved by the California Department of Public Health (CDPH) as a Nurse Assistant Training Program (NATP) and Continuing Education Provider.</p>
+  <p>1535 Landess Ave. #103, Milpitas, CA 95035 · Hours: open daily 9 AM–5 PM · (408) 256-0763 · staff@calace.training</p>
+  <p class="small">© 2026 CAL ACE Nursing Academy. All rights reserved.</p>
+</div></footer>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="assets/config.js?v=1"></script>
+<script src="assets/bls.js?v=1"></script>
+</body>
+</html>
