@@ -232,3 +232,8 @@ input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 
 .ptile[aria-checked="true"] .ptile-pts i{background:var(--sheet)}
 .ptile[aria-checked="true"] .ptile-check{border-color:var(--accent);background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.5 4 4 8-9'/%3E%3C/svg%3E") center/16px no-repeat}
 @media (max-width:560px){.ptiles{grid-template-columns:1fr}.ptile{padding:14px}.ptile-ic{width:42px;height:42px}}
+
+/* Amber icons */
+.ptile-ic{background:#FEF3C7;color:var(--amber-deep)}
+.ptile[aria-checked="true"] .ptile-ic{background:var(--amber);color:var(--on-amber)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .ptile-ic{background:#3A2C12;color:#FBBF24}}

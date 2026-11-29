@@ -498,3 +498,12 @@ html,body{height:100%;overflow:hidden}
 .rail-foot .linkish:hover{color:#fff}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .rail .prog button[aria-current="true"]{background:var(--teal);border-color:var(--teal);color:#06201D}
   :root:not([data-theme="light"]) .rail .prog button[aria-current="true"] .ic{color:#06201D}}
+
+/* Amber icons (Warm Amber accent): bright amber on the teal sidebar, a deeper amber on light backgrounds */
+.rail .prog .ic,.rail .prog button:hover .ic{color:var(--amber)}
+.rail .prog button[aria-current="true"] .ic{color:var(--amber-deep)}
+.pe-btn .ic,.sd-ic,.lb-file .ic,.cc-reg .ic,.cc-cal-h .ic,.lpdf-file .ic{color:var(--amber-deep)}
+.sd-ic{background:#FEF3C7}
+.sd.lead .sd-ic{background:rgba(255,255,255,.2);color:#FCD34D}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .rail .prog button[aria-current="true"] .ic{color:#7A4A00}
+  :root:not([data-theme="light"]) .sd-ic{background:#3A2C12}}

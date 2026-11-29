@@ -170,3 +170,7 @@ main{flex:1}
 .drop.has{border-style:solid;border-color:var(--accent)}
 .drop .ic{width:26px;height:26px;color:var(--accent-deep)}
 .drop span{display:flex;flex-direction:column}.drop small{color:var(--muted);font-weight:600}
+
+/* Amber icons */
+.nav .ic,.nav button[aria-current="true"] .ic,.step .ic,.docrow .ic,.drop .ic,.banner-ann .ic,.classroom>.ic{color:var(--amber-deep)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .nav .ic,:root:not([data-theme="light"]) .step .ic,:root:not([data-theme="light"]) .docrow .ic,:root:not([data-theme="light"]) .drop .ic{color:#FBBF24}}
