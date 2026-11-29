@@ -24,7 +24,7 @@ const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_at
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
 const DOCS = [["live_scan", "Live Scan"], ["283b_signed", "Signed 283B"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
-const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"]]);   // Drive folders to choose: the documents plus receipts students upload
+const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"], ["rna_hha", "RNA/HHA documents"]]);   // Drive folders to choose: the documents plus receipts students upload
 const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id" };   // the database ticks these on upload
 const DRIVE_FN = CFG.supabaseUrl + "/functions/v1/drive/";
 const DOC_MAX_BYTES = 10 * 1024 * 1024;
@@ -742,9 +742,9 @@ const RNA_HHA = (prog, balance, docs, training) => ({
   ticks: [["Registration $50", "Reg $50"], ["Paid in Full", "Balance " + balance], ...docs.map(k => [k, k]), ...training],
   note: "Comment",
   card: [
-    ["Contact", [["Full Name", "Full name", "text", "w"], ["Email", "Email", "email"], ["Phone", "Phone", "tel"]]],
-    ["Enrollment", [["Program", "Program", ["RNA", "HHA"]], ["Start Date", "Start date (M/D/YYYY)", "text"], ["Registered", "Signed up", "ro"], ["Added By", "Added by", "ro"]]],
-    ["Payments", [["Registration $50", "Registration $50 paid", "tick"], ["Registration $50 Comment", "Registration note (e.g. Z 10/20)", "text"], ["Paid in Full", "Balance " + balance + " paid", "tick"], ["Paid in Full Comment", "Balance note", "text"]]],
+    ["Contact", [["Full Name", "Full name", "text", "w"], ["Email", "Email", "email"], ["Phone", "Phone", "tel"], ["Address", "Home address with city", "text", "w"], ["CNA Certification", "Active CNA certification?", "text"]]],
+    ["Enrollment", [["Program", "Program", ["RNA", "HHA"]], ["Start Date", "Start date (M/D/YYYY)", "text"], ["RNA Date", "Date chosen on the form", "ro"], ["Registered", "Signed up", "ro"], ["Added By", "Added by", "ro"]]],
+    ["Payments", [["Registration $50", "Registration $50 paid", "tick"], ["Registration $50 Comment", "Registration note (e.g. Z 10/20)", "text"], ["Paid in Full", "Balance " + balance + " paid", "tick"], ["Paid in Full Comment", "Balance note", "text"], ["Payment Proof File", "Proof of payment (uploaded)", "file"]]],
     ["Documents", [...docs.map(k => [DOC_FILE[k], k + " file", "file"]), ...docs.map(k => [k, k, "tick"])]],
     ["Training", training.map(([k, l]) => [k, l, "tick"])],
     ["Notes", [["Comment", "Notes", "long"]]]
@@ -753,7 +753,7 @@ const RNA_HHA = (prog, balance, docs, training) => ({
     .concat(training.some(t => t[0] === "Waitlist") ? [["wl", "Waitlist", r => isOn(r.data.Waitlist)]] : [])
 });
 const OTHER = {
-  rna: RNA_HHA("RNA", "$550", ["CNA License"], [["Attendance", "Attendance"], ["Complete", "Complete"]]),
+  rna: RNA_HHA("RNA", "$550", ["CNA License"], [["Attendance", "Attendance"], ["Complete", "Complete"], ["Waitlist", "Waitlist"]]),
   hha: RNA_HHA("HHA", "$600", ["CNA License", "Live Scan", "Physical Exam", "TB Test", "283D"],
     [["Theory 1", "Theory 1"], ["Theory 2", "Theory 2"], ["Clinical 1", "Clinical 1"], ["Clinical 2", "Clinical 2"], ["Complete", "Complete"], ["Waitlist", "Waitlist"]]),
   bls: {
@@ -1991,6 +1991,7 @@ function renderClasses() {
     const cfg = OTHER[t]; if (!OT.rows[cfg.table]) loadOtherTable(cfg.table);
     const list = (S.progClasses || []).filter(c => c.program === t && (S.cc.past || (c.end_day || c.day) >= ISO_TODAY)).sort((a, b) => a.day.localeCompare(b.day) || String(a.start_time || "").localeCompare(String(b.start_time || "")));
     if (t === "ceu") body = ceuBox();
+    if (t === "rna") body = `<div class="cc-reg"><span>${icon("link")}<span><b>RNA Registration page</b><small>${esc(RNA_URL)}</small></span></span><span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(RNA_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(RNA_URL)}" target="_blank" rel="noopener">Open</a></span></div>`;
     body += head(`${cfg.label} classes`, t === "ceu" ? `The dates and topics students can pick on the CEU Registration page (cancelled ones are hidden there). Sign-ups are the people registered for each topic.${edit ? "" : " Only admins can change these."}` : `The official ${cfg.label} class dates. The ${cfg.label} page's date filter lists them, and they show on the Schedule. Sign-ups still come from the forms; the count is sign-ups whose date matches.${edit ? "" : " Only admins can change these."}`, "+ Add class", 'data-ccadd="class"')
       + (list.length ? `<div class="cc-list">${list.map(c => { const n = t === "ceu" ? ceuCount(c.id) : ccSignups(t, c.day), site = c.site_id ? S.sites.find(x => x.id === c.site_id) : null;
         return `<button type="button" class="cc-card${c.archived ? " arch" : ""}" data-ccclass="${c.id}">
@@ -2019,6 +2020,7 @@ function renderClasses() {
   if (t === "ceu") wireCeuBox();
 }
 /* CEU: the public registration page, the instructors' check-in page and its PIN. */
+const RNA_URL = "https://jpaulcorpuz-gif.github.io/rna/";
 const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";
 function ceuCount(id) { const rows = OT.rows.ceu_registrations; return rows ? rows.filter(r => (r.class_ids || []).includes(id) && !(r.data || {}).Cancelled).length : null; }
 function ceuBox() {
