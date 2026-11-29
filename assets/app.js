@@ -7,6 +7,12 @@ const CFG = window.CALACE_CONFIG;
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
 });
+// Sign out on this device even when the server has already ended the session (a password change does that).
+async function signOutHere() {
+  try { await sb.auth.signOut({ scope: "local" }); } catch (e) {}
+  try { Object.keys(localStorage).filter(k => /^sb-.*-auth-token/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  location.reload();
+}
 
 /* ---------------- Configuration ---------------- */
 const PROGRAMS = [["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"]];
@@ -3696,7 +3702,7 @@ document.addEventListener("click", async e => {
   if (t.id === "add-student" || t.dataset.add) { openDrawer(null); return; }
   if (t.id === "clear-filters") { S.q = ""; $("q").value = ""; S.status = "paid"; S.cohort = ""; S.sched = ""; S.loc = ""; S.view = "all"; render(); return; }
   if (t.id === "export-csv") { exportCsv(); return; }
-  if (t.id === "sign-out") { await sb.auth.signOut(); location.reload(); return; }
+  if (t.id === "sign-out") { await signOutHere(); return; }
   if (t.id === "log-more") { S.logLimit += 300; renderLog(); return; }
   const tr = t.closest("[data-id]"); if (!tr) return;
   const s = S.students.find(x => x.id === tr.dataset.id); if (!s) return;
@@ -3797,7 +3803,7 @@ async function staffAuth(path, body, method = "POST") {
   const token = (data.session && data.session.access_token) || CFG.supabaseKey;
   const res = await fetch(CFG.supabaseUrl + "/functions/v1/staff-auth/" + path, { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: CFG.supabaseKey }, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
   let j = {}; try { j = await res.json(); } catch (e) {}
-  if (res.status === 401 && path !== "login") { toast("Your session ended. Please sign in again."); await sb.auth.signOut(); throw new Error("Your session ended. Please sign in again."); }
+  if (res.status === 401 && path !== "login") { toast("Your session ended. Please sign in again."); setTimeout(signOutHere, 1500); throw new Error("Your session ended. Please sign in again."); }
   if (!res.ok) { const err = new Error(j.error || "Sign-in helper didn't answer (" + res.status + ")."); err.info = j; throw err; }
   if (j.session && path !== "login") await sb.auth.setSession(j.session);
   return j;
@@ -3835,7 +3841,7 @@ function gateSetPassword(staff, session) {
     <div class="f"><label for="gate-pw2">Type it again</label><input id="gate-pw2" type="password" autocomplete="new-password" minlength="8" required></div>
     <button class="primary" type="submit" id="gate-send">Save password</button> <button class="ghost" type="button" id="gate-out">Sign out</button>
     <span class="err" id="gate-err" hidden></span><p class="small-note" style="margin-top:12px">At least 8 characters.</p></form>`);
-  $("gate-out").onclick = async () => { await sb.auth.signOut(); };
+  $("gate-out").onclick = signOutHere;
   $("gate-form").addEventListener("submit", async e => {
     e.preventDefault();
     const a = $("gate-pw1").value, b = $("gate-pw2").value, btn = $("gate-send"), er = $("gate-err");
@@ -3851,10 +3857,13 @@ function gateSetPassword(staff, session) {
 function gateNotStaff(email) {
   showGate(`<h1>You're not on the staff list yet</h1><p>You're signed in as <b>${esc(email)}</b>, but this address can't open the tracker. Ask an admin to add it, then sign in again.</p>
     <button class="ghost" type="button" id="gate-out">Sign out</button>`);
-  $("gate-out").onclick = async () => { await sb.auth.signOut(); gateSignIn(); };
+  $("gate-out").onclick = signOutHere;
 }
 async function start(session) {
   const email = (session.user.email || "").toLowerCase();
+  // A session the server has already ended (e.g. after a password change) still reads data, so check it first.
+  const chk = await sb.auth.getUser();
+  if (chk.error && /session|jwt|not found|expired/i.test(chk.error.message || "")) { signOutHere(); return; }
   const { data: staff, error } = await sb.from("staff").select("*").eq("email", email).maybeSingle();
   if (error || !staff || !staff.active) { gateNotStaff(email); return; }
   if (staff.must_change_password || mustChange || !staff.password_set_at) { gateSetPassword(staff, session); return; }
