@@ -625,3 +625,10 @@ html,body{height:100%;overflow:hidden}
 .home-ov>.home-h{margin-bottom:12px}
 .home-ov .ov{padding:0;max-width:none}
 .ov-head-r{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+
+/* RNA/HHA requirement file upload on the sign-up card */
+.rec-file{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rec-up{display:inline-flex;align-items:center;gap:6px;border:1px dashed var(--amber);border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;color:var(--amber-deep);cursor:pointer;background:var(--sheet)}
+.rec-up .ic{width:14px;height:14px;transform:rotate(180deg)}
+.rec-up:hover{background:var(--amber-soft,#FEF3C7)}
+.rec-up{width:max-content;flex:none}

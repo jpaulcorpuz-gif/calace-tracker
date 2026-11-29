@@ -981,7 +981,9 @@ function openRecord(id, focus) {
     if (type === "tick") return chk(fid, label, def);
     if (type === "long") return `<div class="f w"><label for="${fid}">${esc(label)}</label><textarea id="${fid}">${esc(v || "")}</textarea></div>`;
     if (type === "ro") return `<div class="f ${cls || ""}"><span class="lbl-ro">${esc(label)}</span><span class="ro">${esc(v || "—")}</span></div>`;
-    if (type === "file") return `<div class="f"><span class="lbl-ro">${esc(label)}</span><span class="ro">${/^https?:\/\//i.test(v || "") ? `<a href="${esc(v)}" target="_blank" rel="noopener">Open in Drive</a>` : esc(v || "Not uploaded")}</span></div>`;
+    if (type === "file") { const up = !isNew && cfg.table === "rna_hha_registrations" && can("programs", 2);
+      return `<div class="f"><span class="lbl-ro">${esc(label)}</span><span class="ro rec-file" data-file="${esc(k)}">${/^https?:\/\//i.test(v || "") ? `<a href="${esc(v)}" target="_blank" rel="noopener">Open in Drive</a>` : esc(v || "Not uploaded")}
+        ${up ? `<label class="rec-up">${icon("download")}<span>${/^https?:\/\//i.test(v || "") ? "Replace" : "Upload"}</span><input type="file" accept=".pdf,image/*" data-recup="${esc(k)}" hidden></label>` : ""}</span></div>`; }
     if (Array.isArray(type)) return sel(fid, esc(label), v || type[0], type, cls);
     return field(fid, esc(label), v || "", type, cls);
   };
@@ -1009,6 +1011,21 @@ function openRecord(id, focus) {
     </div>
   </div>`;
   $("rf").addEventListener("submit", e => e.preventDefault());
+  // RNA/HHA requirement files: upload straight to the RNA/HHA documents Drive folder; the requirement ticks itself.
+  $("rf").querySelectorAll("[data-recup]").forEach(inp => inp.addEventListener("change", async () => {
+    const f = inp.files[0], field = inp.dataset.recup, box = inp.closest(".rec-file"), lbl = inp.closest(".rec-up").querySelector("span"); if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { toast("Files can be up to 10 MB."); inp.value = ""; return; }
+    lbl.textContent = "Uploading…";
+    try {
+      const { data } = await sb.auth.getSession(), fd = new FormData(); fd.append("record_id", r.id); fd.append("field", field); fd.append("file", f);
+      const res = await fetch(CFG.supabaseUrl + "/functions/v1/rna/staff-upload", { method: "POST", headers: { Authorization: "Bearer " + data.session.access_token, apikey: CFG.supabaseKey }, body: fd });
+      const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || "Upload failed (" + res.status + ").");
+      r.data[field] = j.url; if (j.ticked) { r.data[j.ticked] = "TRUE"; if (ids[j.ticked] && $(ids[j.ticked].fid)) $(ids[j.ticked].fid).checked = true; }
+      const a = box.querySelector("a"); if (a) a.href = j.url; else box.firstChild.replaceWith(Object.assign(document.createElement("a"), { href: j.url, target: "_blank", rel: "noopener", textContent: "Open in Drive" }));
+      lbl.textContent = "Replace"; toast(`Uploaded ${j.name}${j.ticked ? " · " + j.ticked + " ticked" : ""}`);
+    } catch (e) { lbl.textContent = r.data[field] ? "Replace" : "Upload"; toast(e.message); }
+    inp.value = "";
+  }));
   $("rsave").onclick = saveRecordForm;
   if ($("rdel")) $("rdel").onclick = askRecDelete;
   renderRecHistory();

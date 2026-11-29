@@ -180,6 +180,47 @@ async function upload(req: Request) {
   return json(req, { ok: true, name: g.name });
 }
 
+// ---------------------------------------------------------------- staff upload from the tracker card
+// multipart: record_id, field (a file column), file. Ticks the matching requirement (e.g. "Live Scan") when it's a document.
+const STAFF_FILES: Record<string, [string | null, string, string]> = {
+  "CNA License File": ["CNA License", "CNA license", "rna_hha"], "Live Scan File": ["Live Scan", "Live Scan", "rna_hha"], "Physical Exam File": ["Physical Exam", "Physical exam", "rna_hha"],
+  "TB Test File": ["TB Test", "TB test", "rna_hha"], "283D File": ["283D", "283D", "rna_hha"], "Payment Proof File": [null, "payment proof", "receipt"],
+};
+async function staffUpload(req: Request) {
+  const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: u } = jwt ? await db.auth.getUser(jwt) : { data: null };
+  const email = u?.user?.email?.toLowerCase(); if (!email) throw new HttpError(401, "Please sign in again.");
+  const { data: st } = await db.from("staff").select("role, active, permissions").eq("email", email).maybeSingle();
+  if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
+  if (st.role !== "admin" && Number((st.permissions as Record<string, unknown>)?.programs ?? 0) < 2) throw new HttpError(403, "You can view RNA/HHA sign-ups but not change them. Ask an admin for edit access.");
+  const form = await req.formData(), field = String(form.get("field") ?? ""), F = STAFF_FILES[field], file = form.get("file");
+  if (!F) throw new HttpError(400, "Unknown document.");
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose a photo or PDF.");
+  if (file.size > 10 * 1024 * 1024) throw new HttpError(413, "Files can be up to 10 MB.");
+  if (file.type && !UP_TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF or a photo (JPG, PNG or HEIC).");
+  const { data: row } = await db.from("rna_hha_registrations").select("id, program, data").eq("id", Number(form.get("record_id"))).maybeSingle();
+  if (!row) throw new HttpError(404, "That sign-up no longer exists.");
+  const { data: fs } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
+  const folder = ((fs?.value ?? {}) as Record<string, { id: string }>)[F[2]];
+  if (!folder?.id) throw new HttpError(409, `Choose the ${F[2] === "receipt" ? "Payment receipts" : "RNA/HHA documents"} folder on the Google Cloud page first.`);
+  const d = row.data as Record<string, string>, label = row.program || "RNA";
+  const ext = (file.name.match(/\.([A-Za-z0-9]{1,5})$/)?.[1] ?? (file.type.split("/")[1] || "pdf")).toLowerCase();
+  const name = `${d["Full Name"] || "Sign-up " + row.id} - ${label} ${F[1]} - ${today()}.${ext}`.replace(/[\\/:*?"<>|]+/g, " ");
+  const token = await driveToken(), bnd = "calace" + crypto.randomUUID().replace(/-/g, ""), type = file.type || "application/octet-stream";
+  const meta = JSON.stringify({ name, parents: [folder.id], mimeType: type, description: `Uploaded from the CAL ACE tracker by ${email}` });
+  const up = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink", { method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${bnd}` },
+    body: new Blob([`--${bnd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${bnd}\r\nContent-Type: ${type}\r\n\r\n`, file, `\r\n--${bnd}--`]) });
+  if (!up.ok) { console.error("drive", up.status, await up.text().catch(() => "")); throw new HttpError(502, "Google Drive couldn't save the file. Try again."); }
+  const g = await up.json(), patch: Record<string, string> = { [field]: g.webViewLink };
+  if (F[0]) patch[F[0]] = "TRUE";
+  // Saved as the staff member so the change log shows who uploaded it.
+  const asUser = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${jwt}` } } });
+  const { error } = await asUser.from("rna_hha_registrations").update({ data: { ...d, ...patch } }).eq("id", row.id);
+  if (error) throw new HttpError(500, "The file is in Drive, but the sign-up couldn't be updated: " + error.message);
+  return json(req, { ok: true, url: g.webViewLink, name: g.name, ticked: F[0] });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   const route = new URL(req.url).pathname.split("/").filter(Boolean).pop();
@@ -187,6 +228,7 @@ Deno.serve(async (req) => {
     if (route === "options" && req.method === "GET") return await options(req);
     if (route === "register" && req.method === "POST") return await register(req);
     if (route === "upload" && req.method === "POST") return await upload(req);
+    if (route === "staff-upload" && req.method === "POST") return await staffUpload(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;
