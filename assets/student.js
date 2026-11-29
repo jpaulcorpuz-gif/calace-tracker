@@ -1,0 +1,282 @@
+/* CAL ACE student dashboard. Signs in with Supabase Auth (its own storage key, so it never mixes with a staff session on
+   the tracker) and gets everything from the "student" Edge Function, which only ever returns the signed-in student's data. */
+(function () {
+  "use strict";
+  const CFG = window.CALACE_CONFIG || {};
+  const BASE = (document.currentScript && document.currentScript.src || "").replace(/[^/]*$/, "");   // .../assets/
+  const API = CFG.supabaseUrl + "/functions/v1/student/";
+  const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { storageKey: "calace-student-auth", persistSession: true, detectSessionInUrl: true } });
+  const $ = id => document.getElementById(id), app = $("app");
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const D = iso => new Date(iso + "T00:00:00");
+  const longDate = iso => iso ? D(iso).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "";
+  const shortDate = iso => iso ? D(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+  const money = n => "$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  const isoOf = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const dayDiff = (a, b) => Math.round((D(a) - D(b)) / 864e5);
+  const icon = n => ({
+    home: '<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/>',
+    cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    pay: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18M7 15h4"/>',
+    req: '<path d="M9 5h6M9 3h6a1 1 0 0 1 1 1v2H8V4a1 1 0 0 1 1-1z"/><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/>',
+    ann: '<path d="M4 10v4a1 1 0 0 0 1 1h2l5 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+    pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>'
+  }[n] || "");
+  const svg = (n, cls) => `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon(n)}</svg>`;
+  function toast(msg) { let t = $("toast"); if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 4200); }
+
+  const KIND = { theory: ["Theory", "k-theory"], makeup: ["Theory make-up", "k-makeup"], clin: ["Clinical", "k-clin"], cmk: ["Clinical make-up", "k-cmk"], hol: ["Holiday, no class", "k-hol"] };
+  let DATA = null, TAB = (location.hash || "").slice(1) || "home", FAQ = null;
+
+  async function api(path, opts = {}) {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(API + path, { ...opts, headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey, ...(data.session ? { Authorization: "Bearer " + data.session.access_token } : {}), ...(opts.headers || {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error || "Something went wrong. Please try again."); e.status = r.status; throw e; }
+    return j;
+  }
+
+  // ---------------------------------------------------------------- sign in
+  function signIn(msg) {
+    $("who").hidden = true; $("signout").hidden = true;
+    app.innerHTML = `<section class="auth"><div class="auth-card card">
+      <img src="${BASE}brand/emblem.png" alt="" width="56" height="56" class="auth-logo">
+      <h1>Welcome to your student dashboard</h1>
+      <p class="muted">Your class calendar, payments, requirements and school announcements in one place.</p>
+      ${msg ? `<p class="note">${esc(msg)}</p>` : ""}
+      <div class="seg2" role="tablist"><button type="button" role="tab" data-mode="pw" aria-selected="true">Password</button><button type="button" role="tab" data-mode="code" aria-selected="false">Email me a code</button></div>
+      <form id="af" novalidate>
+        <label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required>
+        <div id="pw-box"><label for="a-pw">Password</label><input id="a-pw" type="password" autocomplete="current-password"></div>
+        <div id="code-box" hidden><label for="a-code">6-digit code</label><input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456"></div>
+        <p class="err" id="a-err" hidden></p>
+        <button class="btn primary big" type="submit" id="a-go">Sign in</button>
+      </form>
+      <p class="small muted" id="a-help">First time here, or forgot your password? Choose <b>Email me a code</b>. Use the email you registered with.</p>
+    </div></section>`;
+    let mode = "pw", sent = false;
+    const setMode = m => { mode = m; sent = false; document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.mode === m)));
+      $("pw-box").hidden = m !== "pw"; $("code-box").hidden = true; $("a-go").textContent = m === "pw" ? "Sign in" : "Send me a code"; $("a-err").hidden = true; };
+    document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+    const fail = m => { $("a-err").hidden = false; $("a-err").textContent = m; };
+    $("af").onsubmit = async e => {
+      e.preventDefault(); $("a-err").hidden = true;
+      const email = $("a-email").value.trim().toLowerCase(), go = $("a-go");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return fail("Enter the email you registered with.");
+      go.disabled = true;
+      try {
+        if (mode === "pw") {
+          const { error } = await sb.auth.signInWithPassword({ email, password: $("a-pw").value });
+          if (error) throw new Error(/invalid/i.test(error.message) ? "That email and password don't match. If you haven't set a password yet, choose Email me a code." : error.message);
+          await load();
+        } else if (!sent) {
+          go.textContent = "Sending…";
+          const r = await api("start", { method: "POST", body: JSON.stringify({ email }) });
+          if (r.mode === "supabase") { const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.href.split("#")[0] } }); if (error) throw new Error(/rate|too many/i.test(error.message) ? "Too many codes were sent. Wait a few minutes and try again." : error.message); }
+          sent = true; $("code-box").hidden = false; $("a-code").focus(); go.textContent = "Sign in";
+          $("a-help").innerHTML = `If <b>${esc(email)}</b> is registered with us, a sign-in code is on its way. Check your inbox and spam folder${r.mode === "supabase" ? " (the email may have a sign-in link instead; clicking it works too)" : ""}. No email after a few minutes? Text us at (408) 256-1347.`;
+        } else {
+          const token = $("a-code").value.replace(/\D/g, "");
+          if (token.length < 6) throw new Error("Enter the 6-digit code from the email.");
+          const { error } = await sb.auth.verifyOtp({ email, token, type: "email" });
+          if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code didn't work or has expired. Send a new one." : error.message);
+          await load(true);
+        }
+      } catch (err) { fail(err.message); go.textContent = mode === "pw" ? "Sign in" : sent ? "Sign in" : "Send me a code"; }
+      go.disabled = false;
+    };
+  }
+
+  // ---------------------------------------------------------------- load + layout
+  async function load(fromCode) {
+    const { data } = await sb.auth.getSession();
+    if (!data.session) return signIn();
+    app.innerHTML = `<div class="boot">Loading your dashboard…</div>`;
+    try { DATA = await api("me"); }
+    catch (e) { if (e.status === 401) { await sb.auth.signOut(); return signIn("Please sign in again."); } if (e.status === 404) { await sb.auth.signOut(); return signIn(e.message); }
+      app.innerHTML = `<div class="boot">${esc(e.message)} <button class="btn ghost sm" onclick="location.reload()">Try again</button></div>`; return; }
+    $("who").hidden = false; $("who").textContent = DATA.student.first_name + " " + DATA.student.last_name; $("signout").hidden = false;
+    layout();
+    if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
+  }
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["payments", "Payments", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical & FAQ", "info"]];
+  function layout() {
+    if (!TABS.some(t => t[0] === TAB)) TAB = "home";
+    const unread = (DATA.announcements || []).length;
+    app.innerHTML = `<div class="shell"><nav class="nav" aria-label="Dashboard">${TABS.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
+      <section class="pane" id="pane"></section></div>`;
+    document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
+    ({ home, calendar, payments, requirements, announcements, profile, clinical })[TAB]();
+    const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+  function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  const pane = html => { $("pane").innerHTML = html; $("pane").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go)); };
+
+  // ---------------------------------------------------------------- Home
+  function home() {
+    const { student: s, cohort: c, site, classroom, days, payments: p, requirements: reqs, announcements: ann, today } = DATA;
+    const prog = s.program === "in_person" ? "CNA In-Person" : "CNA Hybrid";
+    const sched = s.program === "in_person" ? "Full-time, Mon–Fri" : s.schedule === "weekend" ? "Weekend clinicals" : s.schedule === "weekday" ? "Weekday clinicals" : "Schedule to be confirmed";
+    const classDays = days.filter(d => d.kind !== "hol");
+    const todayDay = days.find(d => d.day === today), nextDay = classDays.find(d => d.day > today);
+    const n = classDays.filter(d => d.day <= today).length, total = classDays.length;
+    let status;
+    if (s.withdrawn) status = `<span class="pill bad">Not active</span>`;
+    else if (s.waitlist) status = `<span class="pill warn">On the waitlist</span>`;
+    else if (!c) status = `<span class="pill warn">Start date to be confirmed</span>`;
+    else if (today < c.start) status = `<span class="pill ok">Starts in ${dayDiff(c.start, today)} ${dayDiff(c.start, today) === 1 ? "day" : "days"}</span>`;
+    else if (c.end && today > c.end) status = `<span class="pill ok">Class completed</span>`;
+    else status = `<span class="pill ok">In class${total ? ` · day ${n} of ${total}` : ""}</span>`;
+    const missing = reqs.filter(r => !r.done);
+    const steps = [
+      p.balance > 0 ? [`${money(p.balance)} tuition balance`, p.options.length ? `Next: ${p.options[0].label}, ${money(p.options[0].amount)}` : "See your payments", "payments", "pay"] : null,
+      missing.length ? [`${missing.length} ${missing.length === 1 ? "requirement" : "requirements"} to finish`, missing.slice(0, 3).map(r => r.label).join(", ") + (missing.length > 3 ? "…" : ""), "requirements", "req"] : null,
+      !s.oasys_status || s.oasys_status === "Not started" ? ["OASYS Application number", "Apply on OASYS and send us your application number", "requirements", "req"] : null,
+    ].filter(Boolean);
+    const pct = total ? Math.round(n / total * 100) : 0;
+    pane(`<div class="hello"><div><p class="eyebrow">${esc(prog)}</p><h1>Hi, ${esc(s.first_name)}!</h1>${status}</div>
+        ${c ? `<div class="ring" style="--p:${today < c.start ? 0 : today > (c.end || today) ? 100 : pct}"><b>${today < c.start ? dayDiff(c.start, today) : today > (c.end || today) ? "✓" : pct + "%"}</b><small>${today < c.start ? "days to go" : today > (c.end || today) ? "done" : "complete"}</small></div>` : ""}</div>
+      ${ann.filter(a => a.pinned).slice(0, 1).map(a => `<button type="button" class="card banner-ann" data-go="announcements">${svg("ann")}<span><b>${esc(a.title)}</b><small>${esc((a.body || "").slice(0, 140))}${(a.body || "").length > 140 ? "…" : ""}</small></span></button>`).join("")}
+      <div class="grid2">
+        <div class="card"><h2>Today</h2>${todayDay ? dayLine(todayDay) : `<p class="muted">No class today.</p>`}
+          ${nextDay ? `<p class="lbl">Next class day</p>${dayLine(nextDay)}` : ""}
+          <button type="button" class="btn ghost sm" data-go="calendar">See the full calendar</button></div>
+        <div class="card"><h2>Your class</h2><dl class="kv">
+          <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>Schedule</dt><dd>${esc(sched)}</dd></div>
+          <div><dt>Dates</dt><dd>${c ? `${esc(shortDate(c.start))} – ${esc(shortDate(c.end))}` : "To be confirmed"}</dd></div>
+          <div><dt>${site && site.kind === "in_person" ? "Location" : "Clinical site"}</dt><dd>${site ? `${esc(site.name)}${site.address ? `<br><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.address)}" target="_blank" rel="noopener">${esc(site.address)}</a>` : ""}` : "To be assigned"}</dd></div>
+          ${s.student_code ? `<div><dt>Student ID</dt><dd>${esc(s.student_code)}</dd></div>` : ""}</dl></div>
+      </div>
+      <div class="card classroom">${svg("link")}<div><h2>Google Classroom</h2>${classroom ? `<p>${classroom.link ? `<a href="${esc(classroom.link)}" target="_blank" rel="noopener">${esc(classroom.link)}</a>` : "Link coming soon"}${classroom.code ? ` · Class code <b class="code">${esc(classroom.code)}</b>` : ""}</p>` : `<p class="muted">Your instructor will share your class's Google Classroom link and code.</p>`}</div></div>
+      <div class="card"><h2>Next steps</h2>${steps.length ? `<div class="steps">${steps.map(([t, d, tab, ic]) => `<button type="button" class="step" data-go="${tab}">${svg(ic)}<span><b>${esc(t)}</b><small>${esc(d)}</small></span><i aria-hidden="true">›</i></button>`).join("")}</div>`
+        : `<p class="allset">${svg("check")} You're all set. Nothing needs your attention right now.</p>`}</div>`);
+  }
+  function dayLine(d) {
+    const [label, cls] = KIND[d.kind] || [d.kind, ""];
+    return `<div class="dayline ${cls}"><span class="dl-date"><b>${D(d.day).getDate()}</b><small>${D(d.day).toLocaleDateString("en-US", { weekday: "short", month: "short" })}</small></span>
+      <span><b>${esc(label)}${d.label ? ` · ${esc(d.label)}` : ""}</b><small>${esc(d.detail || "")}</small></span></div>`;
+  }
+
+  // ---------------------------------------------------------------- Calendar
+  function calendar() {
+    const { days, cohort: c, today, student: s } = DATA;
+    if (!c || !days.length) { pane(`<div class="card"><h2>Calendar</h2><p class="muted">Your class calendar will appear here once your start date and schedule are set.</p></div>`); return; }
+    const byDay = new Map(days.map(d => [d.day, d]));
+    const months = []; for (let d = new Date(D(days[0].day).getFullYear(), D(days[0].day).getMonth(), 1), last = days[days.length - 1].day.slice(0, 7); isoOf(d).slice(0, 7) <= last && months.length < 12; d.setMonth(d.getMonth() + 1)) months.push(isoOf(d).slice(0, 7));
+    const month = ym => { const [y, m] = ym.split("-").map(Number), first = new Date(y, m - 1, 1), n = new Date(y, m, 0).getDate();
+      const cells = [...Array(first.getDay())].map(() => `<span class="cd blank"></span>`).concat([...Array(n)].map((_, i) => { const iso = `${ym}-${String(i + 1).padStart(2, "0")}`, d = byDay.get(iso), k = d ? (KIND[d.kind] || ["", ""]) : null;
+        return `<span class="cd${k ? " " + k[1] : ""}${iso === today ? " today" : ""}" title="${d ? esc(k[0] + (d.label ? " · " + d.label : "") + (d.detail ? " · " + d.detail : "")) : ""}">${i + 1}</span>`; }));
+      return `<div class="cm"><p class="cm-h">${esc(first.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</p><div class="cg">${["S", "M", "T", "W", "T", "F", "S"].map(x => `<span class="cw">${x}</span>`).join("")}${cells.join("")}</div></div>`; };
+    const up = days.filter(d => d.day >= today && d.kind !== "hol").slice(0, 8);
+    const kinds = [...new Set(days.map(d => d.kind))];
+    pane(`<div class="card"><h2>Your class calendar</h2><p class="muted">${esc(s.program === "in_person" ? "CNA In-Person" : (s.schedule === "weekend" ? "Weekend" : "Weekday") + " track")} · ${esc(shortDate(c.start))} – ${esc(shortDate(c.end))}. From the official CAL ACE class calendar.</p>
+        <div class="cms">${months.map(month).join("")}</div>
+        <div class="ckey">${kinds.map(k => KIND[k] ? `<span><i class="${KIND[k][1]}"></i>${esc(KIND[k][0])}</span>` : "").join("")}<span><i class="today-k"></i>Today</span></div>
+        ${c.note ? `<p class="note small" style="white-space:pre-line">${esc(c.note)}</p>` : ""}</div>
+      <div class="card"><h2>Coming up</h2>${up.length ? up.map(dayLine).join("") : `<p class="muted">No more class days. Congratulations on finishing!</p>`}</div>`);
+  }
+
+  // ---------------------------------------------------------------- Payments
+  function payments() {
+    const p = DATA.payments, pct = p.total ? Math.min(100, Math.round(p.paid / p.total * 100)) : 0;
+    const METHOD = { stripe: "Card", zelle: "Zelle", cash: "Cash", terminal: "Card (in office)", check: "Check" };
+    const STAGE = Object.fromEntries(p.stages.map(x => [x.key, x.label]));
+    pane(`<div class="card"><h2>Tuition</h2>
+        <div class="paybar"><div><b>${money(p.paid)}</b> paid of ${money(p.total)}</div><div class="bar"><i style="width:${pct}%"></i></div><div>${p.balance > 0 ? `<b>${money(p.balance)}</b> remaining` : `<b class="okc">Paid in full</b>`}</div></div>
+        <div class="stages">${p.stages.map(x => `<div class="stage${x.open ? "" : " done"}"><span class="st-ic">${x.open ? "" : svg("check")}</span><span><b>${esc(x.label)}</b><small>${x.open ? (x.paid ? `${money(x.paid)} paid, ${money(x.open)} left` : `${money(x.due)} due`) : `${money(x.due)} paid`}</small></span></div>`).join("")}</div></div>
+      ${p.options.length ? `<div class="card"><h2>Pay by card</h2><p class="muted">Secure checkout by Stripe. A card processing fee is added; Zelle and check have no fee.</p>
+        <div class="payopts">${p.options.map((o, i) => `<a class="payopt${i ? "" : " main"}" href="${esc(o.link)}" target="_blank" rel="noopener"><span><b>${esc(o.label)}</b><small>${money(o.amount)} + ${money(o.card_fee)} card fee</small></span><span class="btn ${i ? "ghost" : "primary"}">Pay ${money(o.amount)}</span></a>`).join("")}</div>
+        <p class="small muted">After paying, allow a business day for the office to confirm it. This page updates once it's recorded.</p></div>` : ""}
+      <div class="grid2"><div class="card"><h2>Zelle <small class="muted">no fee</small></h2><p><b>payments@calacenursingacademy.com</b><br>Put your full name in the memo.</p></div>
+        <div class="card"><h2>Check <small class="muted">no fee</small></h2><p>Payable to <b>CALACE NURSING ACADEMY</b><br>1535 Landess Ave, Unit 103, Milpitas, CA 95035</p></div></div>
+      <div class="card"><h2>Payment receipts</h2><p class="muted">Paid by Zelle or check? Email your receipt to <a href="mailto:calace@cna.school?subject=${encodeURIComponent("Payment receipt – " + DATA.student.first_name + " " + DATA.student.last_name)}">calace@cna.school</a> so we can confirm it.</p></div>
+      <div class="card"><h2>Payment history</h2>${p.history.length ? `<table class="tbl"><thead><tr><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${p.history.map(h => `<tr><td>${esc(shortDate(h.date))}</td><td>${esc(STAGE[h.stage] || h.stage || "Payment")}</td><td>${esc(METHOD[h.method] || h.method || "")}</td><td class="r">${money(h.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No payments recorded yet.</p>`}</div>`);
+  }
+
+  // ---------------------------------------------------------------- Requirements
+  function requirements() {
+    const { requirements: reqs, documents, student: s } = DATA, done = reqs.filter(r => r.done).length;
+    const links = { form_283b: ["Fill in the 283B form", "https://pdf.ac/mWRl_3np"], live_scan: ["Live Scan form", "https://calacenursingacademy.com/forms/"], tb_test: ["Forms and instructions", "https://calacenursingacademy.com/forms/"], physical_exam: ["Physical exam form", "https://calacenursingacademy.com/forms/"] };
+    pane(`<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length} done</small></h2>
+        <p class="muted">Complete these before your first clinical day. The office ticks each one when it's received and checked.</p>
+        <div class="reqs">${reqs.map(r => `<div class="req${r.done ? " done" : ""}"><span class="st-ic">${r.done ? svg("check") : ""}</span><span><b>${esc(r.label)}</b><small>${esc(r.done ? "Received" : r.help)}</small>
+          ${!r.done && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span></div>`).join("")}
+          <div class="req${s.oasys_status && s.oasys_status !== "Not started" ? " done" : ""}"><span class="st-ic">${s.oasys_status && s.oasys_status !== "Not started" ? svg("check") : ""}</span><span><b>OASYS Application number</b><small>${esc(s.oasys_status && s.oasys_status !== "Not started" ? s.oasys_status : "Apply on OASYS, then send us your application number.")}</small>${!s.oasys_status || s.oasys_status === "Not started" ? `<a href="https://calacenursingacademy.com/oasys" target="_blank" rel="noopener">How to apply on OASYS ›</a>` : ""}</span></div></div></div>
+      <div class="card"><h2>Send your documents</h2><p>Email clear, readable copies (no blur, glare or cut-off edges) to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}"><b>docs@cna.school</b></a>, with your full name in the subject.</p></div>
+      <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg("check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}</div>`);
+  }
+
+  // ---------------------------------------------------------------- Announcements
+  function announcements() {
+    const a = DATA.announcements;
+    pane(`<div class="card"><h2>Announcements</h2>${a.length ? a.map(x => `<article class="ann${x.pinned ? " pinned" : ""}"><p class="ann-d">${x.pinned ? "Pinned · " : ""}${esc(shortDate(x.date))}</p><h3>${esc(x.title)}</h3>${x.body ? `<p style="white-space:pre-line">${esc(x.body)}</p>` : ""}</article>`).join("") : `<p class="muted">No announcements right now. Check back here for updates from the school.</p>`}</div>`);
+  }
+
+  // ---------------------------------------------------------------- My info
+  function profile() {
+    const s = DATA.student;
+    pane(`<div class="card"><h2>My information</h2><p class="muted">Keep your phone, address and emergency contact current. To change your name, date of birth or email, text us at (408) 256-1347.</p>
+        <dl class="kv"><div><dt>Name</dt><dd>${esc(s.first_name + " " + s.last_name)}</dd></div><div><dt>Email</dt><dd>${esc(s.email)}</dd></div>
+          <div><dt>Date of birth</dt><dd>${esc(s.date_of_birth ? shortDate(s.date_of_birth) : "—")}</dd></div>${s.student_code ? `<div><dt>Student ID</dt><dd>${esc(s.student_code)}</dd></div>` : ""}</dl>
+        <form id="pf" class="fgrid" novalidate>
+          <div class="f"><label for="p-phone">Mobile phone</label><input id="p-phone" type="tel" value="${esc(s.phone || "")}"></div>
+          <div class="f w"><label for="p-address">Home address</label><input id="p-address" value="${esc(s.address || "")}"></div>
+          <div class="f"><label for="p-ecn">Emergency contact name</label><input id="p-ecn" value="${esc(s.emergency_name || "")}"></div>
+          <div class="f"><label for="p-ecp">Emergency contact phone</label><input id="p-ecp" type="tel" value="${esc(s.emergency_phone || "")}"></div>
+          <p class="err w" id="p-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="p-save">Save changes</button></div></form></div>
+      <div class="card"><h2>Password</h2><p class="muted">Set or change the password you use to sign in. At least 8 characters.</p>
+        <form id="pwf" class="fgrid" novalidate><div class="f"><label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password"></div>
+          <div class="f"><label for="pw2">Confirm new password</label><input id="pw2" type="password" autocomplete="new-password"></div>
+          <p class="err w" id="pw-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="pw-save">Save password</button></div></form></div>`);
+    $("pf").onsubmit = async e => {
+      e.preventDefault(); const b = $("p-save"), err = $("p-err"); err.hidden = true; b.disabled = true;
+      try { const r = await api("profile", { method: "POST", body: JSON.stringify({ phone: $("p-phone").value, address: $("p-address").value, emergency_name: $("p-ecn").value, emergency_phone: $("p-ecp").value }) });
+        Object.assign(DATA.student, { phone: $("p-phone").value.trim(), address: $("p-address").value.trim(), emergency_name: $("p-ecn").value.trim(), emergency_phone: $("p-ecp").value.trim() });
+        toast(r.changed ? "Saved. Thank you for keeping your details current." : "Nothing changed."); }
+      catch (x) { err.hidden = false; err.textContent = x.message; }
+      b.disabled = false;
+    };
+    $("pwf").onsubmit = async e => {
+      e.preventDefault(); const err = $("pw-err"), a = $("pw1").value, b2 = $("pw2").value; err.hidden = true;
+      if (a.length < 8) { err.hidden = false; err.textContent = "Use at least 8 characters."; return; }
+      if (a !== b2) { err.hidden = false; err.textContent = "The passwords don't match."; return; }
+      $("pw-save").disabled = true;
+      const { error } = await sb.auth.updateUser({ password: a, data: { has_password: true } });
+      $("pw-save").disabled = false;
+      if (error) { err.hidden = false; err.textContent = error.message; return; }
+      $("pw1").value = $("pw2").value = ""; toast("Password saved. Next time, sign in with your email and this password.");
+    };
+  }
+
+  // ---------------------------------------------------------------- Clinical & FAQ
+  async function clinical() {
+    const inPerson = DATA.student.program === "in_person";
+    pane(`<div class="card"><h2>Before every clinical day</h2><ul class="ticks">${[
+        "Bring a black pen and a small notebook.", "Wear your scrubs and ID badge.", "Travel light and bring only what you need.",
+        "Non-skid or rubber-soled shoes are required. No Crocs or flip-flops.", "Tie your hair back; avoid strong perfume and large jewelry (small studs only, if the facility allows).",
+        "Keep fingernails short. No artificial, acrylic or gel nails or colored polish.", "No leather jackets. Wear a rash guard or long sleeves under your scrubs.",
+        "Bring food that doesn't need a fridge or microwave, and clean up after yourself. Water bottles only: no coffee or boba.",
+        "Arrive on time and stay for the whole schedule. Bring a spare set of clothes in case of an emergency.", "Please don't compare instructors or facilities."].map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
+      <div class="card"><h2>Parking and facility rules</h2><ul class="ticks warn">${[
+        "Don't park in the facility's lot or reserved spaces. Use street parking; cars on facility property may be towed.", "Don't use the facility's break rooms.",
+        "No loitering: wait for your instructor.", "No phones during clinical hours. If you bring one, keep it silent and put away.",
+        "Don't stand in front of the entrance. Wait under the umbrella or gazebo, or in your car."].map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
+      <div class="card"><h2>Student Handbook</h2><p class="muted">Program policies, attendance and make-up rules, dress code and conduct.</p><a class="btn ghost" href="https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwokXKr1Y0m/view" target="_blank" rel="noopener">Open the Student Handbook</a></div>
+      <div class="card"><h2>Frequently asked questions</h2><div id="faq"><p class="muted">Loading…</p></div></div>`);
+    try { if (!FAQ) FAQ = await (await fetch(BASE + "student-faq.json?v=1")).json(); } catch (e) { $("faq").innerHTML = `<p class="muted">Couldn't load the questions. Email calace@cna.school.</p>`; return; }
+    if (!$("faq")) return;
+    $("faq").innerHTML = FAQ.map(g => `<p class="faq-g">${esc(g.group)}</p>${g.items.map(it => `<details class="faq"><summary>${esc(it.q)}</summary><p>${esc(inPerson && it.aIP ? it.aIP : it.a)}</p></details>`).join("")}`).join("");
+  }
+
+  // Local testing only: render the dashboard from sample data without signing in.
+  if (location.hostname === "localhost") window.__studentDebug = { show(p, tab) { DATA = p; TAB = tab || "home"; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
+  // ---------------------------------------------------------------- start
+  $("signout").onclick = async () => { await sb.auth.signOut(); DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
+  sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !DATA && /access_token|code=/.test(location.href)) load(true); });
+  load();
+})();

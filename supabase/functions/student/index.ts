@@ -1,0 +1,194 @@
+// CAL ACE: the student dashboard (jpaulcorpuz-gif.github.io/student).
+// Students never read tables directly. They sign in with Supabase Auth (password, or a 6-digit code by email);
+// this function matches the signed-in email to their student record and returns only their own data.
+//
+//   POST start    { email }   make sure the student can sign in, and send a sign-in code (Gmail if connected)
+//   GET  me                   everything the dashboard shows
+//   POST profile  { phone, address, emergency_name, emergency_phone }   the student's own contact details
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
+const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
+const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:5173"];
+const TZ = "America/Los_Angeles";
+
+const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
+class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+function cors(req: Request): Record<string, string> {
+  const o = req.headers.get("origin") ?? "";
+  return { "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(o) ? o : ALLOWED_ORIGINS[0], "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Vary": "Origin" };
+}
+const json = (req: Request, body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors(req), "Content-Type": "application/json" } });
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const clean = (v: unknown, max = 200) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+
+// Stripe payment links (same as the Apps Script dashboard). Each stage has its own link.
+const LINKS = {
+  reg_200: "https://pay.calacenursingacademy.com/b/aEU01e2HfbUT8WkaEM",
+  reg_50: "https://pay.calacenursingacademy.com/b/fZu8wQ3k54KwfCjdGdfw40F",
+  day2_950: "https://pay.calacenursingacademy.com/b/8x200k4o9gte4XF45Dfw40G",     // $150 registration balance + $800 1st partial
+  partial_800: "https://pay.calacenursingacademy.com/b/9AQcO0gy57ED3C0dQW",
+  final_798: "https://pay.calacenursingacademy.com/b/4gw29m2Hf5wv3C05kr",
+  full_1798: "https://pay.calacenursingacademy.com/b/fZe3dqchP9ML6OcbIN",
+  balance_1598: "https://pay.calacenursingacademy.com/b/3cIfZibQBccYeyf1Xvfw40y",
+};
+const cardFee = (a: number) => Math.round(((a + 0.30) / (1 - 0.029) - a) * 100) / 100;
+const REQS: [string, string, string][] = [
+  ["form_283b", "CDPH 283B form", "Complete the Certified Nurse Assistant Initial Application."],
+  ["live_scan", "Live Scan", "Fingerprint background check."],
+  ["tb_test", "TB test", "Tuberculosis test result."],
+  ["physical_exam", "Physical exam", "Physical examination form signed by your provider."],
+  ["onboarding", "Onboarding letter", "Read and sign every page of the Detailed Student Onboarding document."],
+  ["valid_id", "Valid photo ID", "Driver's license, state ID or passport."],
+];
+const DOCS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID" };
+
+// ---------------------------------------------------------------- who is signed in
+async function me(req: Request) {
+  const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!jwt) throw new HttpError(401, "Please sign in.");
+  const { data } = await db.auth.getUser(jwt);
+  const email = data?.user?.email?.toLowerCase();
+  if (!email) throw new HttpError(401, "Your sign-in has expired. Please sign in again.");
+  const { data: rows } = await db.from("students").select("*").ilike("email", email).order("created_at", { ascending: false });
+  const s = (rows ?? []).find(r => !r.withdrawn && !r.dropped) ?? (rows ?? [])[0];
+  if (!s) throw new HttpError(404, `We couldn't find a student record for ${email}. Text us at (408) 256-1347.`);
+  return s;
+}
+
+// ---------------------------------------------------------------- sign-in codes
+let gtoken: { value: string; exp: number; account: string } | null = null;
+async function gmail(): Promise<{ value: string; account: string } | null> {
+  const { data: rows } = await db.from("drive_connection").select("id, refresh_token, account_email, scopes");
+  const c = (rows ?? []).find(r => r.id === 2) ?? (rows ?? []).find(r => r.id === 1 && String(r.scopes ?? "").includes("gmail.send"));
+  if (!c?.refresh_token) return null;
+  if (gtoken && gtoken.account === c.account_email && gtoken.exp > Date.now() + 60_000) return gtoken;
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: c.refresh_token, grant_type: "refresh_token" }) });
+  const j = await r.json(); if (!r.ok) return null;
+  gtoken = { value: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000, account: c.account_email };
+  return gtoken;
+}
+const b64u = (s: string) => { const b = new TextEncoder().encode(s); let x = ""; for (const c of b) x += String.fromCharCode(c); return btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const b64 = (s: string) => { const b = new TextEncoder().encode(s); let x = ""; for (const c of b) x += String.fromCharCode(c); return btoa(x); };
+async function sendCode(to: string, first: string, code: string, g: { value: string; account: string }) {
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1e252d"><p>Hi ${first || "there"},</p><p>Your CAL ACE student dashboard sign-in code is:</p>
+    <p style="font-size:30px;font-weight:bold;letter-spacing:6px;color:#164E45;margin:12px 0">${code}</p><p>It works for one hour. If you didn't ask for it, you can ignore this email.</p><p>CAL ACE Nursing Academy</p></div>`;
+  const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(`Your CAL ACE sign-in code: ${code}`)}?=`, "MIME-Version: 1.0",
+    "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64u(raw) }) });
+  if (!r.ok) throw new Error("gmail " + r.status);
+}
+async function start(req: Request) {
+  const { email: e } = await req.json().catch(() => ({}));
+  const email = clean(e, 160).toLowerCase();
+  if (!validEmail(email)) throw new HttpError(400, "Enter the email you registered with.");
+  const { data: rows } = await db.from("students").select("id, first_name").ilike("email", email).limit(1);
+  const s = rows?.[0];
+  if (!s) return json(req, { ok: true, mode: "none" });   // same answer as a real one, so emails can't be checked one by one
+  // Students imported from Project1 have no sign-in yet: create one (no password until they set it).
+  const { error: cErr } = await db.auth.admin.createUser({ email, email_confirm: true, user_metadata: { kind: "student" } });
+  if (cErr && !/already|registered|exists/i.test(cErr.message)) console.error("createUser", cErr.message);
+  const g = await gmail().catch(() => null);
+  if (g) {
+    const { data: link, error } = await db.auth.admin.generateLink({ type: "magiclink", email });
+    const code = link?.properties?.email_otp;
+    if (!error && code) { try { await sendCode(email, s.first_name, code, g); return json(req, { ok: true, mode: "code" }); } catch (err) { console.error(err); } }
+  }
+  return json(req, { ok: true, mode: "supabase" });   // no Gmail sending account: the page asks Supabase to email the code
+}
+
+// ---------------------------------------------------------------- the dashboard
+async function dashboard(req: Request) {
+  const s = await me(req), t = today();
+  const [{ data: cohort }, { data: site }, { data: pays }, { data: files }, { data: plans }, { data: ann }] = await Promise.all([
+    s.cohort_id ? db.from("cohorts").select("id, program, start_date, weekday_end, weekend_end, calendar_title, calendar_note").eq("id", s.cohort_id).maybeSingle() : Promise.resolve({ data: null }),
+    s.site_id ? db.from("sites").select("name, short_name, city, address, kind").eq("id", s.site_id).maybeSingle() : Promise.resolve({ data: null }),
+    db.from("payments").select("stage, amount, method, paid_on, created_at").eq("student_id", s.id).order("paid_on"),
+    db.from("student_files").select("kind, file_name, uploaded_at").eq("student_id", s.id).order("uploaded_at", { ascending: false }),
+    db.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
+    db.from("announcements").select("id, title, body, pinned, starts_on, created_at, program, cohort_id").lte("starts_on", t).order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(40),
+  ]);
+  const track = s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
+  const [{ data: days }, { data: room }] = await Promise.all([
+    s.cohort_id ? db.from("class_days").select("day, kind, label, detail").eq("cohort_id", s.cohort_id).eq("track", track).order("day") : Promise.resolve({ data: [] }),
+    s.cohort_id && s.site_id && s.schedule ? db.from("classrooms").select("link, code").eq("cohort_id", s.cohort_id).eq("site_id", s.site_id).eq("schedule", s.schedule).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const { data: annEnds } = await db.from("announcements").select("id, ends_on");
+  const endsOf = new Map((annEnds ?? []).map(a => [a.id, a.ends_on]));
+
+  // Payments: what each stage costs on this student's plan, what's paid, and the next card link.
+  const plan = ((plans?.value ?? {}) as Record<string, Record<string, number>>)[s.pay_plan] ?? {};
+  const STAGES: [string, string][] = [["registration", "Registration"], ["reg_balance", "Registration balance"], ["first_partial", "1st partial payment"], ["final", "Final payment"]];
+  const paidBy = (k: string) => (pays ?? []).filter(p => p.stage === k).reduce((t2, p) => t2 + Number(p.amount || 0), 0);
+  const stages = STAGES.filter(([k]) => Number(plan[k] || 0) > 0).map(([k, label]) => { const due = Number(plan[k]), paid = paidBy(k); return { key: k, label, due, paid, open: Math.max(0, due - paid) }; });
+  const total = stages.reduce((a, x) => a + x.due, 0), paidTotal = (pays ?? []).reduce((a, p) => a + Number(p.amount || 0), 0), balance = Math.max(0, total - paidTotal);
+  const next = stages.find(x => x.open > 0);
+  const opts: { label: string; amount: number; link: string }[] = [];
+  if (next && balance > 0) {
+    const promo = s.pay_plan === "promo_50" || s.pay_plan === "in_person";
+    if (next.key === "registration") opts.push({ label: "Registration fee", amount: next.due, link: next.due <= 50 ? LINKS.reg_50 : LINKS.reg_200 });
+    else if ((next.key === "reg_balance" || next.key === "first_partial") && promo && paidBy("reg_balance") === 0 && paidBy("first_partial") === 0) opts.push({ label: "Registration balance + 1st partial", amount: 950, link: LINKS.day2_950 });
+    else if (next.key === "first_partial") opts.push({ label: "1st partial payment", amount: 800, link: LINKS.partial_800 });
+    else if (next.key === "final") opts.push({ label: "Final payment", amount: 798, link: LINKS.final_798 });
+    if (paidTotal === 0 && total === 1798) opts.push({ label: "Pay in full", amount: 1798, link: LINKS.full_1798 });
+    else if (s.pay_plan === "standard" && paidBy("registration") >= 200 && balance === 1598) opts.push({ label: "Pay the remaining balance", amount: 1598, link: LINKS.balance_1598 });
+  }
+  const withEmail = (u: string) => `${u}?prefilled_email=${encodeURIComponent(s.email ?? "")}`;
+
+  const annList = (ann ?? []).filter(a => (!a.program || a.program === s.program) && (!a.cohort_id || a.cohort_id === s.cohort_id) && (!endsOf.get(a.id) || endsOf.get(a.id)! >= t))
+    .map(a => ({ id: a.id, title: a.title, body: a.body, pinned: a.pinned, date: a.starts_on }));
+  const end = s.end_date || (cohort ? (track === "weekend" ? cohort.weekend_end : cohort.weekday_end) : null);
+  return json(req, {
+    student: { first_name: s.first_name, last_name: s.last_name, email: s.email, phone: s.phone, address: s.address, date_of_birth: s.date_of_birth, gender: s.gender,
+      emergency_name: s.emergency_name, emergency_phone: s.emergency_phone, program: s.program, schedule: s.schedule, waitlist: s.waitlist, withdrawn: s.withdrawn || s.dropped,
+      student_code: s.student_code, oasys_status: s.oasys_status, orientation: s.orientation },
+    cohort: cohort ? { start: cohort.start_date, end, title: cohort.calendar_title, note: cohort.calendar_note } : null,
+    site: site ? { name: String(site.name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address, city: site.city, kind: site.kind } : null,
+    classroom: room && (room.link || room.code) ? room : null,
+    days: days ?? [], track,
+    requirements: REQS.map(([k, label, help]) => ({ key: k, label, help, done: !!s[k] })),
+    progress: { theory: !!s.theory_attendance, clinical: !!s.clinical_attendance, quizzes: !!s.quizzes, final_exam: !!s.final_exam, skills: !!s.skills_checklist },
+    payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
+      options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })) },
+    documents: (files ?? []).map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
+    announcements: annList,
+    today: t,
+  });
+}
+
+async function profile(req: Request) {
+  const s = await me(req);
+  const d = await req.json().catch(() => ({}));
+  const patch = { phone: clean(d.phone, 40), address: clean(d.address, 300), emergency_name: clean(d.emergency_name, 120), emergency_phone: clean(d.emergency_phone, 40) };
+  if (patch.phone.replace(/\D/g, "").length < 10) throw new HttpError(400, "Enter a valid phone number.");
+  if (patch.address.length < 8) throw new HttpError(400, "Enter your street, city, state and ZIP.");
+  if (!patch.emergency_name || patch.emergency_phone.replace(/\D/g, "").length < 10) throw new HttpError(400, "Enter an emergency contact name and phone number.");
+  const changed = Object.entries(patch).filter(([k, v]) => String(s[k] ?? "") !== v).map(([k]) => k);
+  if (!changed.length) return json(req, { ok: true, changed: 0 });
+  const { error } = await db.from("students").update(patch).eq("id", s.id);
+  if (error) throw new HttpError(500, "We couldn't save your changes. Please try again.");
+  const names: Record<string, string> = { phone: "phone", address: "address", emergency_name: "emergency contact", emergency_phone: "emergency phone" };
+  await db.from("activity_log").insert({ user_email: String(s.email), action: "Student updated their details", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: "From the student dashboard: " + changed.map(k => names[k]).join(", ") });
+  return json(req, { ok: true, changed: changed.length });
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
+  const route = new URL(req.url).pathname.split("/").filter(Boolean).pop();
+  try {
+    if (route === "start" && req.method === "POST") return await start(req);
+    if (route === "me" && req.method === "GET") return await dashboard(req);
+    if (route === "profile" && req.method === "POST") return await profile(req);
+    return json(req, { error: "Not found" }, 404);
+  } catch (e) {
+    const st = e instanceof HttpError ? e.status : 500;
+    if (!(e instanceof HttpError)) console.error(e);
+    return json(req, { error: e instanceof HttpError ? e.message : "Something went wrong. Please try again." }, st);
+  }
+});

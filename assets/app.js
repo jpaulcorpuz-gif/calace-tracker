@@ -72,6 +72,7 @@ function pageAllowed(p) {
   if (p === "templates") return can("templates");
   if (p === "export") return canFlag("export");
   if (p === "classes") return can("cna") || can("training") || can("programs");
+  if (p === "portal") return can("cna");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -143,7 +144,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (["home", "schedule", "leads", "overview", "staff", "templates", "export", "classes"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (["home", "schedule", "leads", "overview", "staff", "templates", "export", "classes", "portal"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -391,9 +392,9 @@ function renderRail() {
   $("sched-ct").textContent = (S.events || []).filter(e => e.day === ISO_TODAY).length || "";
   document.querySelectorAll(".rail [data-icon]").forEach(b => { const s = b.querySelector("span"); if (s && !s.querySelector(".ic")) s.insertAdjacentHTML("afterbegin", icon(b.dataset.icon)); });
   $("nav-staff").setAttribute("aria-current", S.page === "staff");
-  $("nav-classes").setAttribute("aria-current", S.page === "classes"); $("nav-classes-li").hidden = !pageAllowed("classes");
+  $("nav-classes").setAttribute("aria-current", S.page === "classes"); $("nav-classes-li").hidden = !pageAllowed("classes"); $("nav-portal").setAttribute("aria-current", S.page === "portal"); $("nav-portal-li").hidden = !pageAllowed("portal");
   $("nav-tpl").setAttribute("aria-current", S.page === "templates"); $("nav-export").setAttribute("aria-current", S.page === "export");
-  $("nav-tpl-li").hidden = !can("templates"); $("nav-export-li").hidden = !canFlag("export"); $("tools-group").hidden = !can("templates") && !canFlag("export") && !pageAllowed("classes");
+  $("nav-tpl-li").hidden = !can("templates"); $("nav-export-li").hidden = !canFlag("export"); $("tools-group").hidden = !can("templates") && !canFlag("export") && !pageAllowed("classes") && !pageAllowed("portal");
   $("export-ct").textContent = S.exportSet && S.exportSet.keys.length ? S.exportSet.keys.length : "";
   $("nav-leads-li").hidden = !can("leads"); $("nav-overview-li").hidden = !can("overview"); $("nav-log-li").hidden = !can("logs"); $("nav-staff-li").hidden = !can("staff");
   const addOk = S.page === "other" ? can("programs", 2) : S.page === "leads" ? (can("cna", 2) || can("leads", 2)) : can("cna", 2);
@@ -446,6 +447,7 @@ function renderHeader() {
   const plain = { staff: ["Staff & permissions", "Who can sign in to the tracker and what each person can see and change."],
     templates: ["Email Templates", "Write emails, keep templates, and choose which emails go out automatically."],
     export: ["Export Student File", "Download the ticked students as a CSV file."],
+    portal: ["Student Portal", "The student dashboard and the announcements students see there."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
@@ -2144,6 +2146,63 @@ function openProgClass(id) {
   };
 }
 
+/* ---------------- Student Portal: the student dashboard link and announcements ---------------- */
+const PORTAL_URL = "https://jpaulcorpuz-gif.github.io/student/";
+const portalEdit = () => isAdmin() || can("cna", 2);
+async function renderPortal() {
+  const w = $("wrap"), edit = portalEdit();
+  if (!S.announcements) { w.innerHTML = `<div class="skel"><i></i><i></i></div>`; const { data, error } = await sb.from("announcements").select("*").order("pinned", { ascending: false }).order("starts_on", { ascending: false }); S.announcements = error ? [] : data; if (S.page !== "portal") return; }
+  const list = S.announcements, t = ISO_TODAY;
+  const status = a => a.starts_on > t ? `<span class="cc-tag">Starts ${esc(fmtDate(a.starts_on, false))}</span>` : a.ends_on && a.ends_on < t ? `<span class="cc-tag mute">Ended</span>` : `<span class="cc-tag ok">Showing</span>`;
+  const who = a => a.cohort_id ? (S.cohorts.find(c => c.id === a.cohort_id) ? `${lab(PROGRAMS, S.cohorts.find(c => c.id === a.cohort_id).program)} ${fmtDate(S.cohorts.find(c => c.id === a.cohort_id).start_date)}` : "One start date") : a.program ? lab(PROGRAMS, a.program) + " students" : "All students";
+  w.innerHTML = `<div class="cc">
+    <div class="cc-reg"><span>${icon("link")}<span><b>Student dashboard</b><small>${esc(PORTAL_URL)}</small></span></span>
+      <span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(PORTAL_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(PORTAL_URL)}" target="_blank" rel="noopener">Open</a></span></div>
+    <p class="small-note">Students sign in with the email they registered with: their password, or a 6-digit code by email. They see their class calendar, Google Classroom, payments, requirements, these announcements, and can update their phone, address and emergency contact (each change shows in Logs).${S.drive && S.drive.can_send ? "" : " <b>Sign-in codes are emailed through Supabase until a Gmail sending account is connected on the Google Cloud page; connect it before inviting students.</b>"}</p>
+    <div class="cc-head"><div><h2>Announcements</h2><p class="small-note">Shown on the student dashboard. Pinned ones also appear at the top of the student's Home page.</p></div>
+      <div class="cc-acts">${edit ? `<button class="primary" type="button" id="an-add">+ New announcement</button>` : ""}</div></div>
+    ${list.length ? `<div class="cc-list">${list.map(a => `<button type="button" class="cc-card" data-ann="${a.id}"><span class="cc-date"><b>${a.pinned ? "📌 " : ""}${esc(a.title)}</b><small>${esc((a.body || "").slice(0, 120))}${(a.body || "").length > 120 ? "…" : ""}</small></span>
+      <span class="cc-tags">${status(a)}<span class="cc-tag">${esc(who(a))}</span><span class="cc-tag">${esc(fmtDate(a.starts_on))}${a.ends_on ? " – " + esc(fmtDate(a.ends_on)) : ""}</span></span></button>`).join("")}</div>`
+      : `<div class="empty"><h3>No announcements yet</h3><p>${edit ? "Click <b>+ New announcement</b> to post one to students." : "Staff with CNA edit access can post announcements."}</p></div>`}
+  </div>`;
+  w.querySelectorAll("[data-ccreg]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.ccreg); toast("Link copied"); } catch (e) { toast("Couldn't copy the link."); } });
+  if ($("an-add")) $("an-add").onclick = () => openAnnouncement(null);
+  w.querySelectorAll("[data-ann]").forEach(b => b.onclick = () => openAnnouncement(+b.dataset.ann));
+}
+function openAnnouncement(id) {
+  const a = id ? S.announcements.find(x => x.id === id) : { title: "", body: "", program: "", cohort_id: null, pinned: false, starts_on: ISO_TODAY, ends_on: "" };
+  if (!a) return;
+  const cohorts = S.cohorts.filter(c => !c.archived && cohortEnd(c, "weekend") >= ISO_TODAY).sort((x, y) => x.start_date.localeCompare(y.start_date));
+  const form = `<section><div class="fg">
+      ${field("an-title", "Title", a.title, "text", "w")}
+      <div class="f w"><label for="an-body">Message</label><textarea id="an-body" rows="6">${esc(a.body || "")}</textarea></div>
+      ${sel("an-who", "Who sees it", a.cohort_id ? "c" + a.cohort_id : a.program || "", [["", "All students"], ["hybrid", "CNA Hybrid students"], ["in_person", "CNA In-Person students"]].concat(cohorts.map(c => ["c" + c.id, `${lab(PROGRAMS, c.program)} · starts ${fmtDate(c.start_date)}`])))}
+      ${sel("an-pin", "Pinned", a.pinned ? "1" : "0", [["0", "No"], ["1", "Yes, show on Home"]])}
+      ${field("an-start", "Show from", a.starts_on || ISO_TODAY, "date")}${field("an-end", "Show until (optional)", a.ends_on || "", "date")}
+    </div></section>`;
+  const ui = ccDrawer(id ? "Announcement" : "New announcement", "Shown on the student dashboard", form,
+    portalEdit() ? `<button class="primary" type="button" id="cc-save">${id ? "Save changes" : "Post it"}</button><button class="ghost" type="button" data-close="1">Cancel</button>${id ? `<button class="danger" type="button" id="cc-del">Delete</button>` : ""}` : `<button class="ghost" type="button" data-close="1">Close</button>`);
+  if (!portalEdit()) $("ccf").querySelectorAll("input,select,textarea").forEach(x => x.disabled = true); else $("ccf").querySelectorAll("input,select,textarea").forEach(x => x.disabled = false);
+  if ($("cc-save")) $("cc-save").onclick = async () => {
+    const b = $("cc-save"), whoV = $("an-who").value;
+    const row = { title: $("an-title").value.trim(), body: $("an-body").value.trim() || null, program: whoV && !whoV.startsWith("c") ? whoV : null, cohort_id: whoV.startsWith("c") ? +whoV.slice(1) : null,
+      pinned: $("an-pin").value === "1", starts_on: $("an-start").value || ISO_TODAY, ends_on: $("an-end").value || null };
+    if (!row.title) return ui.fail("Give it a title.", b);
+    if (row.ends_on && row.ends_on < row.starts_on) return ui.fail("The end date is before the start date.", b);
+    if (!id) row.created_by = S.me.email;
+    b.disabled = true;
+    const q = id ? sb.from("announcements").update(row).eq("id", id) : sb.from("announcements").insert(row);
+    const { data, error } = await q.select().single();
+    if (error) { b.disabled = false; return ui.fail(/row-level|permission/i.test(error.message) ? "You need CNA edit access to post announcements." : errText(error), b); }
+    upsertLocal(S.announcements, data); closeDrawer(); renderPortal(); toast(id ? "Announcement saved." : "Announcement posted. Students see it on their dashboard now.");
+  };
+  if ($("cc-del")) $("cc-del").onclick = async () => {
+    const b = $("cc-del"); if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Delete for good?"; return; }
+    const { error } = await sb.from("announcements").delete().eq("id", id); if (error) return ui.fail(errText(error), b);
+    removeLocal(S.announcements, id); closeDrawer(); renderPortal(); toast("Announcement deleted.");
+  };
+}
+
 function renderExport() {
   const w = $("wrap"), x = S.exportSet;
   if (!x || !x.keys.length) {
@@ -2851,10 +2910,10 @@ function openEvent(id, defaults) {
   setTimeout(() => $("ev-title").focus(), 50);
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "staff") renderStaff(); else if (S.page === "overview") renderOverview(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "staff") renderStaff(); else if (S.page === "overview") renderOverview(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
-    const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "templates", "export"].find(pageAllowed);
+    const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
     if (first) S.page = first; else { $("wrap").innerHTML = `<div class="empty"><h3>No pages to show yet</h3><p>Your account doesn't have access to any part of the tracker. Ask an admin to set your permissions.</p></div>`; renderRail(); return; }
   }
   const ctx = S.page + ":" + (S.page === "students" ? S.program : S.page === "other" ? S.other : "");
@@ -3563,7 +3622,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
