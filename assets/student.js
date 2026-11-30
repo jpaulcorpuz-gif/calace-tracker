@@ -123,7 +123,7 @@
     layout();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["payments", "Payments", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
   function layout() {
     if (!TABS.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
@@ -202,55 +202,121 @@
   }
 
   // ---------------------------------------------------------------- Payments
-  function payments() {
-    const p = DATA.payments, pct = p.total ? Math.min(100, Math.round(p.paid / p.total * 100)) : 0;
-    const METHOD = { stripe: "Card", zelle: "Zelle", cash: "Cash", terminal: "Card (in office)", check: "Check" };
-    const STAGE = Object.fromEntries(p.stages.map(x => [x.key, x.label]));
-    pane(`<div class="card"><h2>Tuition</h2>
-        <div class="paybar"><div><b>${money(p.paid)}</b> paid of ${money(p.total)}</div><div class="bar"><i style="width:${pct}%"></i></div><div>${p.balance > 0 ? `<b>${money(p.balance)}</b> remaining` : `<b class="okc">Paid in full</b>`}</div></div>
-        <div class="stages">${p.stages.map(x => `<div class="stage${x.open ? "" : " done"}"><span class="st-ic">${x.open ? "" : svg("check")}</span><span><b>${esc(x.label)}</b><small>${x.open ? (x.paid ? `${money(x.paid)} paid, ${money(x.open)} left` : `${money(x.due)} due`) : `${money(x.due)} paid`}</small></span></div>`).join("")}</div></div>
-      ${p.options.length ? `<div class="card"><h2>Pay by card</h2><p class="muted">Secure checkout by Stripe. A card processing fee is added; Zelle and check have no fee.</p>
-        <div class="payopts">${p.options.map((o, i) => `<a class="payopt${i ? "" : " main"}" href="${esc(o.link)}" target="_blank" rel="noopener"><span><b>${esc(o.label)}</b><small>${money(o.amount)} + ${money(o.card_fee)} card fee</small></span><span class="btn ${i ? "ghost" : "primary"}">Pay ${money(o.amount)}</span></a>`).join("")}</div>
-        <p class="small muted">After paying, allow a business day for the office to confirm it. This page updates once it's recorded.</p></div>` : ""}
-      <div class="grid2"><div class="card"><h2>Zelle <small class="muted">no fee</small></h2><p><b>payments@calacenursingacademy.com</b><br>Put your full name in the memo.</p></div>
-        <div class="card"><h2>Check <small class="muted">no fee</small></h2><p>Payable to <b>CALACE NURSING ACADEMY</b><br>1535 Landess Ave, Unit 103, Milpitas, CA 95035</p></div></div>
-      <div class="card" id="rc-card"><h2>Upload your receipt</h2><p class="muted">Paid by Zelle, check or cash, or paid by card somewhere else? Send us your proof of payment so the office can confirm it on your account.</p>
-        <form id="rcf" class="fgrid" novalidate>
-          <div class="f"><label for="rc-method">How you paid</label><select id="rc-method"><option value="zelle">Zelle</option><option value="check">Check</option><option value="cash">Cash</option><option value="card">Card</option><option value="other">Other</option></select></div>
-          <div class="f"><label for="rc-amount">Amount paid</label><input id="rc-amount" inputmode="decimal" placeholder="$0.00"></div>
-          <div class="f"><label for="rc-date">Date paid</label><input id="rc-date" type="date" value="${esc(DATA.today)}" max="${esc(DATA.today)}"></div>
-          <div class="f"><label for="rc-note">Note (optional)</label><input id="rc-note" maxlength="200" placeholder="e.g. Zelle confirmation number"></div>
-          <div class="f w"><label>Receipt or screenshot</label><label class="drop" id="rc-drop"><input type="file" id="rc-file" accept="application/pdf,image/*" hidden>${svg("up")}<span id="rc-fname"><b>Choose a photo or PDF</b><small>or drag it here · up to 10 MB</small></span></label></div>
-          <p class="err w" id="rc-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="rc-go">Send receipt to the office</button></div>
-        </form>
-        ${p.receipts && p.receipts.length ? `<p class="lbl">Receipts you've sent</p>${p.receipts.map(r => `<div class="docrow">${svg("check")}<span><b>${esc(r.name)}</b><small>Sent ${esc(shortDate(r.date))} · the office confirms it in your payment history</small></span></div>`).join("")}` : ""}</div>
-      <div class="card"><h2>Payment history</h2>${p.history.length ? `<table class="tbl"><thead><tr><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${p.history.map(h => `<tr><td>${esc(shortDate(h.date))}</td><td>${esc(STAGE[h.stage] || h.stage || "Payment")}</td><td>${esc(METHOD[h.method] || h.method || "")}</td><td class="r">${money(h.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No payments recorded yet.</p>`}</div>`);
-    // Receipt upload
-    let file = null;
-    const setFile = f => { if (!f) return; if (f.size > 10 * 1024 * 1024) { toast("That file is over 10 MB. Try a smaller photo or a PDF."); return; } if (f.type && !/^(application\/pdf|image\/)/.test(f.type)) { toast("Upload a PDF or a photo."); return; }
-      file = f; $("rc-fname").innerHTML = `<b>${esc(f.name || "Receipt")}</b><small>${(f.size / 1048576).toFixed(1)} MB · tap to choose another</small>`; $("rc-drop").classList.add("has"); };
-    $("rc-file").onchange = () => setFile($("rc-file").files[0]);
-    const drop = $("rc-drop");
-    ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
-    ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
-    drop.addEventListener("drop", e => setFile(e.dataTransfer.files[0]));
-    $("rcf").onsubmit = async e => {
-      e.preventDefault(); const err = $("rc-err"), b = $("rc-go"), fail = m => { err.hidden = false; err.textContent = m; };
-      err.hidden = true;
-      const amount = Number(String($("rc-amount").value).replace(/[^0-9.]/g, ""));
-      if (!(amount > 0)) return fail("Enter the amount you paid.");
-      if (!file) return fail("Choose your receipt (a photo or PDF).");
-      b.disabled = true; b.textContent = "Sending…";
+  // ---------------------------------------------------------------- Billing & Payments
+  // My Payments, Invoices and Receipts. Everything comes from the billing Edge Function; students can't change official records.
+  // Card payments use Stripe's own Payment Element: card details go straight to Stripe, never to CAL ACE.
+  const BAPI = CFG.supabaseUrl + "/functions/v1/billing/";
+  const money2 = n => "$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  let BILL = null, BTAB = "pay", PAYOPT = "next", PAYM = "card";
+  async function bapi(path, opts = {}) {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(BAPI + path, { ...opts, headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey, ...(data.session ? { Authorization: "Bearer " + data.session.access_token } : {}) } });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Something went wrong. Please try again."); return j;
+  }
+  function loadScript(src) { return new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("Couldn't load " + src)); document.head.appendChild(s); }); }
+  const ST = { paid: ["okc", "Paid"], pending: ["warnc", "Verifying"], overdue: ["badc", "Overdue"], partial: ["", "Partly paid"], upcoming: ["", "Upcoming"] };
+  async function payments(refresh) {
+    if (!BILL || refresh) { pane(`<div class="card"><p class="muted">Loading your billing…</p></div>`); try { BILL = await bapi("account"); } catch (e) { pane(`<div class="card"><h2>Billing</h2><p class="err">${esc(e.message)}</p></div>`); return; } }
+    if (TAB !== "payments") return;
+    const b = BILL, pct = b.tuition ? Math.min(100, Math.round(b.paid / b.tuition * 100)) : 0;
+    const tabs = [["pay", "My Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"]];
+    const head = `<div class="card"><h2>Billing &amp; Payments</h2>
+      <div class="paybar"><div><b>${money2(b.paid)}</b> paid of ${money2(b.tuition)} tuition</div><div class="bar"><i style="width:${pct}%"></i></div><div>${b.balance > 0 ? `<b>${money2(b.balance)}</b> balance` : `<b class="okc">Paid in full</b>`}${b.pending ? ` · ${money2(b.pending)} being verified` : ""}</div></div>
+      <div class="seg2 btabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-btab="${k}" aria-selected="${BTAB === k}">${l}</button>`).join("")}</div></div>`;
+    let body = "";
+    if (BTAB === "pay") {
+      const sched = `<div class="card"><h2>Installments</h2><table class="tbl"><thead><tr><th>Installment</th><th>Due</th><th class="r">Amount</th><th>Status</th></tr></thead><tbody>
+        ${b.schedule.map(x => `<tr><td>${esc(x.label)}</td><td>${esc(x.due ? shortDate(x.due) : "—")}</td><td class="r">${money2(x.amount)}${x.paid && x.open ? `<small class="muted"> · ${money2(x.open)} left</small>` : ""}</td><td><span class="${ST[x.status][0]}">${ST[x.status][1]}</span></td></tr>`).join("") || `<tr><td colspan="4" class="muted">No installments yet.</td></tr>`}</tbody></table></div>`;
+      const links = b.links.length ? `<div class="card"><h2>Payment requests from CAL ACE</h2>${b.links.map(l => `<div class="docrow"><span><b>${esc(l.description)}</b><small>${money2(l.amount)}${l.due_date ? " · due " + esc(shortDate(l.due_date)) : ""}</small></span><a class="btn primary sm" href="${esc(l.url)}">Pay ${money2(l.amount)}</a></div>`).join("")}</div>` : "";
+      const can = b.balance > 0, h = b.how;
+      const amt = PAYOPT === "full" ? b.balance : PAYOPT === "custom" ? null : (b.next ? b.next.amount : b.balance);
+      const pay = can ? `<div class="card" id="paycard"><h2>Make a payment</h2>
+        <p class="lbl">How much</p><div class="seg2 payamt" role="radiogroup">
+          ${b.next ? `<button type="button" data-po="next" aria-checked="${PAYOPT === "next"}" role="radio">${esc(b.next.label)}<small>${money2(b.next.amount)}</small></button>` : ""}
+          <button type="button" data-po="full" aria-checked="${PAYOPT === "full"}" role="radio">Full balance<small>${money2(b.balance)}</small></button>
+          ${h.custom ? `<button type="button" data-po="custom" aria-checked="${PAYOPT === "custom"}" role="radio">Other amount<small>from ${money2(Math.min(h.min_custom, b.balance))}</small></button>` : ""}</div>
+        ${PAYOPT === "custom" ? `<div class="f"><label for="pay-custom">Amount</label><input id="pay-custom" inputmode="decimal" placeholder="$0.00"></div>` : ""}
+        <p class="lbl">How you'll pay</p><div class="seg2 paym" role="radiogroup">
+          ${h.card ? `<button type="button" data-pm="card" aria-checked="${PAYM === "card"}" role="radio">Card</button>` : ""}
+          ${h.zelle ? `<button type="button" data-pm="zelle" aria-checked="${PAYM === "zelle"}" role="radio">Zelle</button>` : ""}
+          ${h.cash_check ? `<button type="button" data-pm="office" aria-checked="${PAYM === "office"}" role="radio">Cash or check</button>` : ""}</div>
+        <div id="paybox">${payBox(amt)}</div></div>` : `<div class="card"><h2>All paid</h2><p class="muted">Your tuition is paid in full. Thank you!</p></div>`;
+      const hist = `<div class="card"><h2>Payment history</h2>${b.history.length ? `<table class="tbl"><thead><tr><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${b.history.slice().reverse().map(x => `<tr><td>${esc(shortDate(x.date))}</td><td>${esc(x.label)}${x.status === "pending" ? ` <small class="warnc">Verifying</small>` : x.status !== "confirmed" ? ` <small class="badc">${esc(x.status)}</small>` : ""}</td><td>${esc(x.method)}</td><td class="r">${money2(x.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No payments recorded yet.</p>`}</div>`;
+      body = links + pay + sched + hist;
+    } else {
+      const kinds = BTAB === "invoices" ? ["invoice"] : ["receipt", "statement"];
+      const list = b.documents.filter(d => kinds.includes(d.kind));
+      const NAME = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account" };
+      body = `<div class="card"><h2>${BTAB === "invoices" ? "Invoices" : "Receipts & statements"}</h2>${list.length ? list.map(d => `<div class="docrow"><span><b>${esc(NAME[d.kind])} ${esc(d.number)}</b><small>${esc(shortDate(d.issue_date))} · ${money2(d.amount)}${d.due_date ? " · due " + esc(shortDate(d.due_date)) : ""}${d.status === "void" ? " · void" : d.status === "cancelled" ? " · cancelled" : ""}</small></span><button class="btn ghost sm" type="button" data-doc="${d.id}">View PDF</button></div>`).join("")
+        : `<p class="muted">${BTAB === "invoices" ? "No invoices yet." : "Your Official Receipts appear here after each confirmed payment."}</p>`}</div>`;
+    }
+    pane(head + body);
+    document.querySelectorAll("[data-btab]").forEach(x => x.onclick = () => { BTAB = x.dataset.btab; payments(); });
+    document.querySelectorAll("[data-po]").forEach(x => x.onclick = () => { PAYOPT = x.dataset.po; payments(); });
+    document.querySelectorAll("[data-pm]").forEach(x => x.onclick = () => { PAYM = x.dataset.pm; payments(); });
+    document.querySelectorAll("[data-doc]").forEach(x => x.onclick = () => viewDoc(+x.dataset.doc, x));
+    wirePayBox(amt => amt);
+  }
+  function payBox(amt) {
+    const h = BILL.how, shown = amt != null ? money2(amt) : "the amount";
+    if (PAYM === "card" && h.card) return `<p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p><div id="stripe-el" class="stripe-el"></div>
+      <p class="err" id="pay-err" hidden></p><button class="btn primary big" type="button" id="pay-go">Pay ${shown}</button>`;
+    if (PAYM === "zelle" && h.zelle) return `<ol class="steps"><li>Send ${shown} by Zelle to <b>${esc(h.zelle)}</b> <button class="btn ghost sm" type="button" id="copy-zelle">Copy email</button></li><li>In the memo, write <b>${esc(BILL.student.name)}${BILL.student.code ? " – " + esc(BILL.student.code) : ""}</b>.</li><li>Upload your Zelle confirmation below. It shows as <b>Verifying</b> until the office confirms the money arrived.</li></ol>
+      <form id="zf" class="fgrid" novalidate><div class="f"><label for="z-amt">Amount sent</label><input id="z-amt" inputmode="decimal" value="${amt != null ? esc(amt) : ""}"></div><div class="f"><label for="z-date">Date sent</label><input id="z-date" type="date" value="${esc(DATA.today)}" max="${esc(DATA.today)}"></div>
+        <div class="f w"><label for="z-ref">Zelle confirmation or reference number</label><input id="z-ref" maxlength="80"></div>
+        <div class="f w"><label for="z-file">Screenshot of the Zelle payment</label><input id="z-file" type="file" accept="application/pdf,image/*"></div>
+        <p class="err w" id="z-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="z-go">Submit for verification</button></div></form>`;
+    if (PAYM === "office") return `<p>Visit <b>CAL ACE Nursing Academy</b> to pay with cash or check:<br>${esc(h.office)}</p>${h.payee ? `<p>Checks payable to <b>${esc(h.payee)}</b>.</p>` : ""}<p class="small muted">You'll get an Official Receipt once the office records it.</p>`;
+    return `<p class="muted">Choose how you'll pay.</p>`;
+  }
+  async function wirePayBox() {
+    const amount = () => PAYOPT === "custom" ? Number(String(($("pay-custom") || {}).value || "").replace(/[^0-9.]/g, "")) : PAYOPT === "full" ? BILL.balance : (BILL.next ? BILL.next.amount : BILL.balance);
+    if ($("pay-custom")) $("pay-custom").oninput = () => { const g = $("pay-go"); if (g) g.textContent = "Pay " + (amount() > 0 ? money2(amount()) : ""); const z = $("z-amt"); if (z) z.value = amount() || ""; };
+    if ($("copy-zelle")) $("copy-zelle").onclick = async () => { try { await navigator.clipboard.writeText(BILL.how.zelle); toast("Zelle email copied."); } catch (e) { toast(BILL.how.zelle); } };
+    if ($("zf")) $("zf").onsubmit = async e => {
+      e.preventDefault(); const err = $("z-err"), b = $("z-go"), fail = m => { err.hidden = false; err.textContent = m; };
+      const amt = Number(String($("z-amt").value).replace(/[^0-9.]/g, "")), f = $("z-file").files[0];
+      if (!(amt > 0)) return fail("Enter the amount you sent."); if (!$("z-ref").value.trim()) return fail("Enter the Zelle confirmation number."); if (!f) return fail("Choose the screenshot of your Zelle payment.");
+      if (f.size > 10 * 1024 * 1024) return fail("That file is over 10 MB.");
+      b.disabled = true; b.textContent = "Sending…"; err.hidden = true;
       try {
-        const fd = new FormData(); fd.append("file", file, file.name || "receipt"); fd.append("amount", String(amount)); fd.append("method", $("rc-method").value);
-        fd.append("paid_on", $("rc-date").value); fd.append("note", $("rc-note").value);
+        const fd = new FormData(); fd.append("file", f, f.name || "zelle"); fd.append("amount", String(amt)); fd.append("method", "zelle"); fd.append("paid_on", $("z-date").value); fd.append("reference", $("z-ref").value.trim());
         const { data } = await sb.auth.getSession();
         const r = await fetch(API + "receipt", { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token) }, body: fd });
         const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "The upload didn't go through. Please try again.");
-        DATA = await api("me"); payments(); toast("Receipt sent. The office will confirm it in your payment history, usually within a business day.");
-        const c = $("rc-card"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" });
-      } catch (x) { fail(x.message); b.disabled = false; b.textContent = "Send receipt to the office"; }
+        toast("Thanks! Your Zelle payment is now Verifying. You'll get an Official Receipt once the office confirms it."); payments(true);
+      } catch (x) { fail(x.message); b.disabled = false; b.textContent = "Submit for verification"; }
     };
+    if (!$("stripe-el")) return;
+    const pk = BILL.how.publishable_key; if (!pk) { $("stripe-el").innerHTML = `<p class="muted">Card payments aren't available right now. Please use Zelle or pay at the office.</p>`; $("pay-go").hidden = true; return; }
+    try { await loadScript("https://js.stripe.com/v3/"); } catch (e) { $("stripe-el").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    const stripe = window.Stripe(pk);
+    const elements = stripe.elements({ mode: "payment", amount: Math.max(50, Math.round((amount() || 1) * 100)), currency: "usd", appearance: { theme: "stripe", variables: { colorPrimary: "#0D9488", colorText: "#101D30", borderRadius: "10px", fontFamily: "Mulish, system-ui, sans-serif" } } });
+    const pe = elements.create("payment", { layout: "tabs" }); pe.mount("#stripe-el");
+    $("pay-go").onclick = async () => {
+      const err = $("pay-err"), b = $("pay-go"), fail = m => { err.hidden = false; err.textContent = m; b.disabled = false; b.textContent = "Pay " + money2(amount()); };
+      const amt = amount(); if (!(amt > 0)) return fail("Enter the amount to pay.");
+      b.disabled = true; b.textContent = "Processing…"; err.hidden = true;
+      elements.update({ amount: Math.round(amt * 100) });
+      const { error: se } = await elements.submit(); if (se) return fail(se.message);
+      let intent; try { intent = await bapi("intent", { method: "POST", body: JSON.stringify({ option: PAYOPT, amount: amt }) }); } catch (x) { return fail(x.message); }
+      const { error, paymentIntent } = await stripe.confirmPayment({ elements, clientSecret: intent.client_secret, confirmParams: { return_url: location.href.split("#")[0] + "#payments" }, redirect: "if_required" });
+      if (error) return fail(error.message);
+      if (paymentIntent && paymentIntent.status === "succeeded") { $("paycard").innerHTML = `<h2>Payment received</h2><p>Thank you! ${money2(amt)} was paid. Your Official Receipt will appear under Receipts in a moment, and we've emailed you a copy.</p>`; setTimeout(() => payments(true), 4000); }
+      else fail("The payment is still processing. Check back in a few minutes.");
+    };
+  }
+  async function viewDoc(id, btn) {
+    const win = window.open("", "_blank"); if (win) win.document.write("<p style='font:14px system-ui;padding:24px'>Preparing your document…</p>");
+    btn.disabled = true;
+    try {
+      const { doc, docs_cfg } = await bapi("doc?id=" + id);
+      await loadScript(BASE + "billdocs.js");
+      const bytes = await window.CalaceDocs.pdf(doc, { ...docs_cfg, base: BASE.replace(/assets\/$/, "") });
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      if (win) win.location.href = url; else location.href = url;
+    } catch (e) { if (win) win.close(); toast(e.message); }
+    btn.disabled = false;
   }
 
   // ---------------------------------------------------------------- Requirements

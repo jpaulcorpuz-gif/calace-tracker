@@ -112,7 +112,7 @@ async function dashboard(req: Request) {
   const [{ data: cohort }, { data: site }, { data: pays }, { data: files }, { data: plans }, { data: ann }] = await Promise.all([
     s.cohort_id ? db.from("cohorts").select("id, program, start_date, weekday_end, weekend_end, calendar_title, calendar_note").eq("id", s.cohort_id).maybeSingle() : Promise.resolve({ data: null }),
     s.site_id ? db.from("sites").select("name, short_name, city, address, kind").eq("id", s.site_id).maybeSingle() : Promise.resolve({ data: null }),
-    db.from("payments").select("stage, amount, method, paid_on, created_at").eq("student_id", s.id).order("paid_on"),
+    db.from("payments").select("stage, amount, method, paid_on, created_at").eq("student_id", s.id).eq("status", "confirmed").order("paid_on"),
     db.from("student_files").select("kind, file_name, uploaded_at").eq("student_id", s.id).order("uploaded_at", { ascending: false }),
     db.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
     db.from("announcements").select("id, title, body, pinned, starts_on, created_at, program, cohort_id").lte("starts_on", t).order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(40),
@@ -226,7 +226,7 @@ async function receipt(req: Request) {
   const file = form.get("file"), method = METHODS[String(form.get("method") ?? "")] ?? "Other";
   const amount = Math.round(Number(String(form.get("amount") ?? "").replace(/[^0-9.]/g, "")) * 100) / 100;
   const paidOn = /^\d{4}-\d{2}-\d{2}$/.test(String(form.get("paid_on") ?? "")) ? String(form.get("paid_on")) : today();
-  const note = clean(form.get("note"), 200);
+  const note = clean(form.get("note"), 200), reference = clean(form.get("reference"), 80);
   if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose your receipt (a photo or PDF).");
   if (file.size > 10 * 1024 * 1024) throw new HttpError(413, "Files can be up to 10 MB. Try a smaller photo or a PDF.");
   if (file.type && !UP_TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF or a photo (JPG, PNG or HEIC).");
@@ -246,14 +246,27 @@ async function receipt(req: Request) {
   const g = await up.json();
   const { error } = await db.from("student_files").insert({ student_id: s.id, kind: "receipt", url: g.webViewLink, file_name: g.name, size_bytes: Number(g.size ?? file.size), drive_file_id: g.id, uploaded_by: `Student: ${s.email}` });
   if (error) { await trash(token, g.id); console.error(error); throw new HttpError(500, "We couldn't save your receipt just now. Please try again."); }
-  const what = `$${amount.toFixed(2)} by ${method} on ${long(paidOn)}${note ? ` (${note})` : ""}`;
+  const what = `$${amount.toFixed(2)} by ${method} on ${long(paidOn)}${reference ? ` ref ${reference}` : ""}${note ? ` (${note})` : ""}`;
   await db.from("activity_log").insert({ user_email: String(s.email), action: "Student uploaded a payment receipt", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: what });
+  // Zelle, check and cash proof becomes a payment waiting for staff to verify (Billing & Payments → Pending Verification).
+  // It doesn't count toward the balance until someone confirms the money arrived.
+  const ledgerMethod = ({ Zelle: "zelle", Check: "check", Cash: "cash" } as Record<string, string>)[method];
+  if (ledgerMethod) {
+    const { data: plans } = await db.from("settings").select("value").eq("key", "pay_plans").maybeSingle();
+    const plan = ((plans?.value ?? {}) as Record<string, Record<string, number>>)[s.pay_plan] ?? {};
+    const { data: done } = await db.from("payments").select("stage, amount, status").eq("student_id", s.id);
+    const paidFor = (k: string) => (done ?? []).filter(p => p.stage === k && (p.status ?? "confirmed") !== "rejected").reduce((t, p) => t + Number(p.amount), 0);
+    const stage = ["registration", "reg_balance", "first_partial", "final"].find(k => Number(plan[k] ?? 0) > paidFor(k)) ?? "final";
+    const { error: pe } = await db.from("payments").insert({ student_id: s.id, stage, amount, method: ledgerMethod, paid_on: paidOn, source: "manual", status: "pending",
+      reference: reference || null, description: "Submitted in the Student Portal", note: note || null, proof_url: g.webViewLink, proof_file_id: g.id, created_by: `Student: ${s.email}` });
+    if (pe) console.error("pending payment", pe.message);
+  }
   // Let the office know (only when a Gmail sending account is connected).
   try {
     const gm = await gmail();
     if (gm) {
       const html = `<div style="font-family:Arial,sans-serif;font-size:14px"><p><b>${full}</b> (${s.email}) uploaded a payment receipt from the student dashboard:</p><p style="font-size:16px"><b>${what.replace(/</g, "&lt;")}</b></p>
-        <p>File: <a href="${g.webViewLink}">${g.name}</a></p><p>Check it, then record the payment on the student's profile in the tracker.</p></div>`;
+        <p>File: <a href="${g.webViewLink}">${g.name}</a></p><p>${ledgerMethod ? "It's waiting in the tracker under Billing &amp; Payments → Pending Verification. Confirm it once the money has arrived." : "Check it, then record the payment on the student's Billing tab in the tracker."}</p></div>`;
       const raw = [`From: =?UTF-8?B?${b64("CAL ACE Tracker")}?= <${gm.account}>`, "To: calace@cna.school", `Subject: =?UTF-8?B?${b64(`Payment receipt: ${full}, $${amount.toFixed(2)} ${method}`)}?=`, "MIME-Version: 1.0", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
       await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${gm.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64u(raw) }) });
     }

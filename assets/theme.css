@@ -719,3 +719,6 @@ button.sm{height:30px;padding:0 10px;font-size:12.5px}
 .bs-logo b{color:#1B2F55;font-size:14px}.bs-logo small{font-size:11px}
 .bs-head-acts{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .file-btn{display:inline-flex;align-items:center;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-weight:600;font-size:13px}
+.bill-btns{display:inline-flex;gap:8px;flex-wrap:wrap}
+.ok-text{color:var(--ok)}
+.bill-set h3 small.red,.bill-set h3 small.ok-text{font-weight:700}
