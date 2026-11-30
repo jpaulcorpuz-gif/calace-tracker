@@ -3389,7 +3389,7 @@ function billMatch(s, q) { if (!q) return true; const c = cohortOf(s); return [s
 function renderBilling() {
   const w = $("wrap"); if (!w || S.page !== "billing") return;
   const tabs = [["payments", "Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"], ["settings", "Settings"]];
-  const body = BILL.tab === "payments" ? billPayments() : BILL.tab === "settings" ? billSettings() : billLater(BILL.tab);
+  const body = BILL.tab === "payments" ? billPayments() : BILL.tab === "settings" ? billSettings() : billDocsTab(BILL.tab);
   w.innerHTML = `<div class="bill-page"><div class="bill-tabs" role="tablist" aria-label="Billing sections">${tabs.map(([k, l]) => `<button type="button" role="tab" data-btab="${k}" aria-selected="${BILL.tab === k}">${l}</button>`).join("")}</div>${body}</div>`;
   wireBilling();
 }
@@ -3453,6 +3453,7 @@ async function setPayStatus(id, status, note) {
   const { data, error } = await sb.from("payments").update(patch).eq("id", id).select().single();
   if (error) throw error;
   upsertLocal(S.payAll, data); syncPays(); render(); refreshLedger(); refreshBillTab();
+  if (status === "confirmed") issueReceipt(data, true).then(() => { if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); });
   return data;
 }
 function wireBilling() {
@@ -3464,6 +3465,8 @@ function wireBilling() {
   if ($("b-who")) $("b-who").onchange = e => { BILL.who = e.target.value; renderBilling(); };
   const q = $("b-q"); if (q) q.oninput = () => { BILL.q = q.value; const pos = q.selectionStart; renderBilling(); const n = $("b-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
   if ($("b-record")) $("b-record").onclick = () => openRecordPay(null);
+  if ($("b-inv")) $("b-inv").onclick = () => openInvoiceDrawer(null);
+  wireDocActs(w);
   w.querySelectorAll("[data-pok]").forEach(b => b.onclick = async () => { b.disabled = true; try { const p = await setPayStatus(+b.dataset.pok, "confirmed"); const s = payStudent(p); toast(`Confirmed ${money2(p.amount)}${s ? " for " + s.first_name + " " + s.last_name : ""}. It now counts toward their balance.`); } catch (e) { b.disabled = false; toast(errText(e)); } });
   w.querySelectorAll("[data-pno]").forEach(b => b.onclick = async () => { const why = prompt("Why is this payment being rejected? (for example: funds not received)"); if (why === null) return; if (!why.trim()) { toast("Add a reason to reject a payment."); return; } try { await setPayStatus(+b.dataset.pno, "rejected", why.trim()); toast("Payment rejected. It doesn't count toward the balance."); } catch (e) { toast(errText(e)); } });
   w.querySelectorAll("[data-pst]").forEach(sl => sl.onchange = async () => {
@@ -3533,7 +3536,7 @@ function wireRecordPay(s0, done) {
       const row = { student_id: s.id, stage: $("rp-stage").value, amount: amt, method, paid_on: $("rp-date").value, reference: ref || null, description: $("rp-desc").value.trim() || null,
         note: $("rp-note").value.trim() || null, source: "manual", status: confirmed ? "confirmed" : "pending", ...proof };
       const [saved] = await addPayments([row]);
-      if (saved.status === "confirmed") maybePromo(s, saved.stage, amt);
+      if (saved.status === "confirmed") { maybePromo(s, saved.stage, amt); issueReceipt(saved, true).then(r => { if (r) toast(`Recorded ${money2(amt)} for ${s.first_name} ${s.last_name}. Official Receipt ${r.number} issued${docCfg().auto_email && s.email ? " and emailed" : ""}.`); refreshBillTab(); }); }
       toast(saved.status === "confirmed" ? `Recorded and confirmed ${money2(amt)} for ${s.first_name} ${s.last_name}.` : `Saved ${money2(amt)} for ${s.first_name} ${s.last_name}. It's waiting in Pending Verification.`);
       done(saved);
     } catch (e) { b.disabled = false; b.textContent = verify ? "Save payment" : "Save for verification"; fail(errText(e)); }
@@ -3564,10 +3567,11 @@ function refreshBillTab() {
         <td>${BILL.editSched ? `<input type="date" class="bt-due" data-k="${x.k}" value="${esc(x.due || "")}">${x.own ? ` <button class="lnk" type="button" data-btreset="${x.k}">Use plan date</button>` : ""}` : `${esc(x.due ? fmtDate(x.due) : "—")}${x.own ? ' <small class="muted">changed</small>' : ""}`}</td>
         <td class="num">${money2(x.paid)}</td><td><span class="pill ${INST_TONE[x.status][0]}">${INST_TONE[x.status][1]}</span></td></tr>`).join("") || `<tr><td colspan="5">This plan has no installments. Choose a pay plan on the Profile tab.</td></tr>`}</tbody></table>
       ${BILL.editSched ? `<p class="small-note">Changing a date here only affects ${esc(s.first_name)}. The plan's default dates and amounts stay the same.</p>` : ""}</section>
-    ${edit ? `<section id="bt-rec"><button class="primary" type="button" id="bt-record">${icon("plus")} Record Payment</button></section>` : ""}
+    ${edit ? `<section id="bt-rec" class="bt-acts"><button class="primary" type="button" id="bt-record">${icon("plus")} Record Payment</button><button class="ghost" type="button" id="bt-inv">Create Invoice</button><button class="ghost" type="button" id="bt-soa">Statement of Account</button></section>` : ""}
+    <section><h3>Invoices, receipts &amp; statements</h3>${docsTable(S.docs.filter(d => d.student_id === s.id).sort((x, y) => y.id - x.id), { kind: true, student: false, empty: "No documents yet", emptyText: "Receipts are issued when payments are confirmed." })}</section>
     <section><h3>Payment history</h3>${rows.length ? `<table class="ledger-table"><thead><tr><th>Paid on</th><th>Description</th><th class="num">Amount</th><th>Method</th><th>Reference</th><th>Status</th></tr></thead><tbody>
       ${rows.map(p => `<tr><td>${esc(fmtDate(payDay(p)))}</td><td>${esc(payDesc(p))}${p.status_note ? `<small class="red">${esc(p.status_note)}</small>` : ""}</td><td class="num">${money2(p.amount)}</td><td>${esc(methodName(p.method) || "—")}</td>
-        <td>${esc(p.reference || "")}${p.proof_url ? ` <a href="${esc(p.proof_url)}" target="_blank" rel="noopener">Proof</a>` : ""}</td><td><span class="pill ${PAY_TONE[p.status || "confirmed"]}">${esc(lab(PAY_STATUS, p.status || "confirmed"))}</span></td></tr>`).join("")}</tbody></table>` : `<p class="small-note">No payments yet.</p>`}</section>`;
+        <td>${esc(p.reference || "")}${p.proof_url ? ` <a href="${esc(p.proof_url)}" target="_blank" rel="noopener">Proof</a>` : ""}${(() => { const r = S.docs.find(d => d.kind === "receipt" && d.payment_id === p.id && d.status !== "void"); return r ? ` <button class="lnk" type="button" data-dview="${r.id}">${esc(r.number)}</button>` : edit && !S.docsMissing && (p.status || "confirmed") === "confirmed" && num(p.amount) > 0 ? ` <button class="lnk" type="button" data-issue="${p.id}">Issue receipt</button>` : ""; })()}</td><td><span class="pill ${PAY_TONE[p.status || "confirmed"]}">${esc(lab(PAY_STATUS, p.status || "confirmed"))}</span></td></tr>`).join("")}</tbody></table>` : `<p class="small-note">No payments yet.</p>`}</section>`;
   if ($("bt-edit")) $("bt-edit").onclick = () => { BILL.editSched = !BILL.editSched; refreshBillTab(); };
   box.querySelectorAll(".bt-due").forEach(i => i.onchange = async () => {
     const pay_due = { ...(s.pay_due || {}) }; if (i.value) pay_due[i.dataset.k] = i.value; else delete pay_due[i.dataset.k];
@@ -3575,6 +3579,9 @@ function refreshBillTab() {
   });
   box.querySelectorAll("[data-btreset]").forEach(b => b.onclick = async () => { const pay_due = { ...(s.pay_due || {}) }; delete pay_due[b.dataset.btreset]; try { await updateStudent(s.id, { pay_due }); refreshBillTab(); } catch (e) { toast(errText(e)); } });
   if ($("bt-record")) $("bt-record").onclick = () => { $("bt-rec").innerHTML = recordPayForm(s, true); wireRecordPay(s, () => refreshBillTab()); $("rp-amt").focus(); };
+  if ($("bt-inv")) $("bt-inv").onclick = () => { $("bt-rec").innerHTML = openInvoiceForm(s, true); wireInvoiceForm(s, () => refreshBillTab()); };
+  if ($("bt-soa")) $("bt-soa").onclick = () => issueStatement(s);
+  wireDocActs(box);
 }
 
 /* Settings: Programs & Pricing, and Payment Methods. Admins change them; everyone else can read them. */
@@ -3602,6 +3609,7 @@ function billSettings() {
     <div class="fg">${field("bs-zelle", "School Zelle email", cfg.zelle_email || "", "email")}${field("bs-payee", "Check payee (as verified with the bank)", cfg.check_payee || "")}${field("bs-office", "Office address for cash and check payments", cfg.office || "", "text", "w")}</div>
     <p class="small-note">Card surcharges stay off. Online card payments and the office terminal are connected in parts 3 and 6.</p>
   </section>
+  ${billDocSettings()}
   ${admin ? `<div class="bill-save"><button class="primary" type="button" id="bs-save">Save billing settings</button><span class="err" id="bs-err" hidden></span></div>` : ""}`;
 }
 function wireBillSettings() {
@@ -3612,8 +3620,10 @@ function wireBillSettings() {
     tuition: Object.fromEntries(PROGRAMS.map(([k]) => [k, num($("bs-t-" + k).value)])),
     due: Object.fromEntries(STAGES.map(([sk]) => [sk, $("bs-due-" + sk).value])), fees: readFees(),
     methods: Object.fromEntries(["stripe", "zelle", "cash", "check", "terminal"].map(k => [k, $("bs-m-" + k).checked])),
-    zelle_email: $("bs-zelle").value.trim(), check_payee: $("bs-payee").value.trim(), office: $("bs-office").value.trim() } });
+    zelle_email: $("bs-zelle").value.trim(), check_payee: $("bs-payee").value.trim(), office: $("bs-office").value.trim(),
+    ...(() => { const ds = readDocSettings(); return { prefixes: ds.prefixes, docs: { ...docCfg(), school: ds.school, auto_email: ds.auto_email } }; })() } });
   const keep = () => { const d = draft(); S.settings.pay_plans = d.plans; S.settings.billing = d.billing; };
+  wireDocSettings(keep);
   if ($("bs-addplan")) $("bs-addplan").onclick = () => { keep(); let n = 1; while (S.settings.pay_plans["plan_" + n]) n++; S.settings.pay_plans["plan_" + n] = { label: "New plan" }; BILL.dirty = true; renderBilling(); };
   if ($("bs-addfee")) $("bs-addfee").onclick = () => { keep(); S.settings.billing.fees = (S.settings.billing.fees || []).concat([{ name: "", amount: 0, per: "each" }]); BILL.dirty = true; renderBilling(); };
   document.querySelectorAll("[data-rmfee]").forEach(b => b.onclick = () => { keep(); S.settings.billing.fees.splice(+b.dataset.rmfee, 1); BILL.dirty = true; renderBilling(); });
@@ -3632,6 +3642,307 @@ function wireBillSettings() {
     await sb.from("activity_log").insert({ user_email: S.me.email, action: "Billing settings changed", details: "Programs & Pricing / Payment Methods" }).then(() => {}, () => {});
     toast("Billing settings saved. Existing payments and each student's own dates aren't changed."); render();
   };
+}
+
+/* ---------------- Financial documents (Billing part 2) ----------------
+   Invoices, Official Receipts (OR) and Statements of Account, drawn as US Letter PDFs with one shared CAL ACE header.
+   Each issued document keeps a snapshot (billing_documents.data) so it always re-prints exactly as issued. */
+const DOC_KINDS = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account" };
+const DOC_SCHOOL = { name: "CAL ACE Nursing Academy", legal: "California Academy of Leadership & Continuing Education [CALACE], LLC",
+  address: "1535 Landess Avenue, Unit 103, Milpitas, CA 95035", phone: "(408) 256-0763", email: "calace@cna.school", web: "www.calacenursingacademy.com" };
+const INV_STATUS = { draft: ["off", "Draft"], unpaid: ["due", "Unpaid"], partial: ["go", "Partly paid"], paid: ["ok", "Paid"], overdue: ["hold", "Overdue"], cancelled: ["off", "Cancelled"] };
+S.docs = [];
+function docCfg() { return billCfg().docs || {}; }
+function docSchool() { return { ...DOC_SCHOOL, ...(docCfg().school || {}) }; }
+async function loadDocs() { const { data, error } = await sb.from("billing_documents").select("*").order("id"); S.docs = error ? [] : data; S.docsMissing = !!error; if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); }
+function longDay2(d) { return d ? new Date(d + "T00:00:00").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "—"; }
+function progLong(s) { return s.program === "in_person" ? ["Certified Nursing Assistant (CNA)", "In-Person program"] : ["Certified Nursing Assistant (CNA)", "Hybrid program"]; }
+// Everything a document shows about the student's account, as of now.
+function acctSnap(s) {
+  const a = acctOf(s), c = cohortOf(s), [prog, track] = progLong(s);
+  const last = k => { const r = S.payments.filter(p => p.student_id === s.id && p.stage === k).sort((x, y) => String(payDay(y)).localeCompare(String(payDay(x)))); return r[0] ? payDay(r[0]) : null; };
+  return { student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code || "", email: s.email || "", program: prog, track, start: c ? c.start_date : null },
+    tuition: a.tuition, credits: 0, paid: a.paid, balance: a.balance,
+    schedule: a.sch.map(x => ({ label: x.label, due: x.due, paid_on: x.open <= 0 ? last(x.k) : null, amount: x.amount, status: x.status === "paid" ? "Paid" : x.status === "overdue" ? "Overdue" : x.status === "pending" ? "Verifying" : x.status === "partial" ? "Partly paid" : "Due" })),
+    history: S.payments.filter(p => p.student_id === s.id).sort((x, y) => String(payDay(x)).localeCompare(String(payDay(y)))).map(p => ({ date: payDay(p), label: payDesc(p), method: methodName(p.method), ref: p.reference || "", amount: num(p.amount) })),
+    next: a.next ? { label: a.next.label, due: a.next.due, amount: a.next.open } : null,
+    pay: { zelle: billCfg().zelle_email || "payment@calacenursingacademy.com", payee: billCfg().check_payee || "", office: billCfg().office || "", portal: PORTAL_URL },
+    school: docSchool(), by: (S.me && (S.me.full_name || S.me.email)) || "CAL ACE" };
+}
+function invoiceStatus(d) {
+  if (d.status === "cancelled" || d.status === "draft") return d.status;
+  const s = S.students.find(x => x.id === d.student_id); if (!s) return "unpaid";
+  const sch = schedOf(s), ks = (d.data && d.data.stages) || [], open = sch.filter(x => ks.includes(x.k)).reduce((t, x) => t + x.open, 0);
+  if (open <= 0.005) return "paid";
+  if (d.due_date && d.due_date < ISO_TODAY) return "overdue";
+  return open < num(d.amount) - 0.005 ? "partial" : "unpaid";
+}
+async function issueDoc(kind, s, extra) {
+  const { data: number, error: e1 } = await sb.rpc("next_billing_number", { p_kind: kind });
+  if (e1) throw e1;
+  const snap = { ...acctSnap(s), ...(extra.data || {}) };
+  const row = { kind, number, student_id: s.id, payment_id: extra.payment_id || null, due_date: extra.due_date || null, amount: extra.amount, status: "issued", data: snap, note: extra.note || null };
+  const { data, error } = await sb.from("billing_documents").insert(row).select().single();
+  if (error) throw error;
+  upsertLocal(S.docs, data); return data;
+}
+// An Official Receipt for a confirmed payment (never two for the same payment). Emailed if the setting is on.
+async function issueReceipt(p, quiet) {
+  if (!p || (p.status || "confirmed") !== "confirmed" || num(p.amount) <= 0) return null;
+  const have = S.docs.find(d => d.kind === "receipt" && d.payment_id === p.id && d.status !== "void"); if (have) return have;
+  const s = payStudent(p); if (!s) return null;
+  try {
+    const d = await issueDoc("receipt", s, { payment_id: p.id, amount: num(p.amount), data: { payment: { id: p.id, amount: num(p.amount), label: payDesc(p), method: p.method === "stripe" ? "Card via Stripe" : methodName(p.method) || "Payment", date: payDay(p), ref: p.reference || (p.stripe_event_id || ""), by: p.verified_by || p.created_by || "CAL ACE" } } });
+    if (docCfg().auto_email && s.email) { try { await sendDoc(d, true); } catch (e) { toast("Receipt " + d.number + " was issued but couldn't be emailed: " + e.message); } }
+    else if (!quiet) toast(`Official Receipt ${d.number} issued.`, null);
+    return d;
+  } catch (e) { if (!quiet) toast("Couldn't issue the receipt: " + errText(e)); return null; }
+}
+
+/* ---- PDF ---- */
+let docLogo = null;
+async function docImage(pdf, url) {
+  const r = await fetch(url); if (!r.ok) throw new Error("Couldn't load the header image.");
+  const b = new Uint8Array(await r.arrayBuffer());
+  return b[0] === 0x89 ? pdf.embedPng(b) : pdf.embedJpg(b);
+}
+async function docPdf(d) {
+  const { PDFDocument, StandardFonts, rgb, PDFString, PDFName } = await loadPdfLib();
+  const pdf = await PDFDocument.create(), page = pdf.addPage([612, 792]);
+  const R = await pdf.embedFont(StandardFonts.Helvetica), B = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const hex = h => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
+  const NAVY = hex("#1B2F55"), INK = hex("#1F2A3C"), GRAY = hex("#5E718D"), TEAL = hex("#0D7F75"), BOX = hex("#EEF3F8"), LINE = hex("#DCE4EE"), RED = hex("#B23A3A");
+  const safe = t => String(t == null ? "" : t).normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\x20-\x7e -ÿ–—‘’“”]/g, "");
+  const txt = (t, x, y, o = {}) => { const f = o.bold ? B : R, size = o.size || 10; let s = safe(t); while (o.max && f.widthOfTextAtSize(s, size) > o.max && s.length > 3) s = s.slice(0, -2) + "…"; const w = f.widthOfTextAtSize(s, size); page.drawText(s, { x: o.right ? x - w : o.center ? x - w / 2 : x, y, size, font: f, color: o.color || INK }); return w; };
+  const D = d.data || {}, sc = D.school || DOC_SCHOOL, st = D.student || {}, kind = d.kind, L = 50, Rr = 562;
+  const m2 = n => money2(n).replace("−", "-");
+  // Header: an uploaded letterhead replaces the logo and school block (one header, never two logos).
+  let y = 742;
+  const cfg = docCfg();
+  if (cfg.letterhead_url) {
+    const img = await docImage(pdf, cfg.letterhead_url), w = 512, h = Math.min(110, img.height * (w / img.width));
+    page.drawImage(img, { x: L, y: y - h + 10, width: w, height: h }); y -= h + 10;
+  } else {
+    try { const img = await docImage(pdf, cfg.logo_url || "assets/brand/logo.png"), h = 46, w = img.width * (h / img.height); page.drawImage(img, { x: L, y: y - h + 8, width: Math.min(w, 170), height: h }); } catch (e) { txt(sc.name, L, y - 20, { bold: true, size: 13, color: NAVY, max: 200 }); }
+    txt(sc.name, Rr, y, { bold: true, size: 13, color: NAVY, right: true });
+    txt(sc.legal, Rr, y - 14, { size: 8, color: GRAY, right: true });
+    txt([sc.address, sc.phone, sc.email].filter(Boolean).join("  |  "), Rr, y - 25, { size: 8, color: GRAY, right: true });
+    txt(sc.web, Rr, y - 36, { size: 8, color: GRAY, right: true });
+    y -= 70;
+  }
+  page.drawLine({ start: { x: L, y }, end: { x: Rr, y }, thickness: 0.7, color: LINE }); y -= 34;
+  // Title
+  const title = kind === "invoice" ? "INVOICE" : kind === "receipt" ? "OFFICIAL RECEIPT" : "STATEMENT OF ACCOUNT";
+  txt(title, L, y, { bold: true, size: 22, color: NAVY });
+  if (kind === "receipt") txt("AND STATEMENT OF ACCOUNT", L, y - 16, { bold: true, size: 9.5, color: GRAY });
+  txt(d.number + (d.status === "void" ? "  (VOID)" : d.status === "cancelled" ? "  (CANCELLED)" : ""), Rr, y + 6, { bold: true, size: 10, color: d.status === "void" || d.status === "cancelled" ? RED : GRAY, right: true });
+  txt("Issued " + longDay2(d.issue_date), Rr, y - 8, { bold: true, size: 10, color: GRAY, right: true });
+  if (kind === "invoice" && d.due_date) txt("Due " + longDay2(d.due_date), Rr, y - 22, { bold: true, size: 10, color: NAVY, right: true });
+  y -= 46;
+  // Student and program
+  txt(kind === "receipt" ? "RECEIVED FROM" : kind === "invoice" ? "BILL TO" : "STUDENT", L, y, { bold: true, size: 8.5, color: GRAY });
+  txt("PROGRAM", 320, y, { bold: true, size: 8.5, color: GRAY }); y -= 15;
+  txt(st.name, L, y, { bold: true, size: 11, max: 250 }); txt(st.program, 320, y, { bold: true, size: 11, max: 240 }); y -= 14;
+  txt(st.code ? "Student ID: " + st.code : "", L, y, { size: 10 }); txt(st.track, 320, y, { size: 10 }); y -= 13;
+  txt(st.email, L, y, { size: 10, max: 250 }); txt(st.start ? "Class start: " + longDay2(st.start) : "", 320, y, { size: 10 }); y -= 22;
+  // Highlight box
+  const box = (h, draw) => { page.drawRectangle({ x: L, y: y - h, width: Rr - L, height: h, color: BOX }); draw(y); y -= h + 18; };
+  if (kind === "receipt" && D.payment) box(62, top => {
+    txt("PAYMENT RECEIVED", L + 12, top - 22, { bold: true, size: 9.5, color: TEAL });
+    txt(m2(D.payment.amount), Rr - 12, top - 28, { bold: true, size: 24, color: NAVY, right: true });
+    txt(`${D.payment.label} | ${D.payment.method}`, L + 12, top - 40, { size: 10 });
+    txt("Paid " + longDay2(D.payment.date), L + 12, top - 53, { size: 10 });
+    txt(d.status === "void" ? "VOID" : "CONFIRMED", Rr - 12, top - 53, { bold: true, size: 9, color: d.status === "void" ? RED : TEAL, right: true });
+  });
+  if (kind === "invoice") box(62, top => {
+    txt("AMOUNT DUE", L + 12, top - 22, { bold: true, size: 9.5, color: TEAL });
+    txt(m2(d.amount), Rr - 12, top - 28, { bold: true, size: 24, color: NAVY, right: true });
+    txt(D.items_label || "Tuition installment", L + 12, top - 40, { size: 10, max: 330 });
+    txt(d.due_date ? "Due " + longDay2(d.due_date) : "", L + 12, top - 53, { size: 10 });
+  });
+  // Schedule & history
+  txt(kind === "invoice" ? "Installment schedule" : "Payment schedule & history", L + 6, y, { bold: true, size: 13, color: NAVY }); y -= 12;
+  const cols = [[L + 6, "Description"], [250, "Due date"], [340, "Paid date"], [470, "Amount", "r"], [486, "Status"]];
+  page.drawRectangle({ x: L, y: y - 16, width: Rr - L, height: 18, color: BOX });
+  cols.forEach(([x, h, r]) => txt(h, r ? x : x, y - 11, { bold: true, size: 8.5, color: GRAY, right: !!r })); y -= 16;
+  const shortD = v => v ? new Date(v + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "-";
+  (D.schedule || []).slice(0, 8).forEach(r => { y -= 15;
+    txt(r.label, L + 6, y, { size: 9.5, max: 180 }); txt(shortD(r.due), 250, y, { size: 9.5 }); txt(shortD(r.paid_on), 340, y, { size: 9.5 });
+    txt(m2(r.amount), 470, y, { size: 9.5, right: true }); txt(r.status, 486, y, { bold: true, size: 9.5, color: r.status === "Paid" ? TEAL : r.status === "Overdue" ? RED : GRAY });
+    page.drawLine({ start: { x: L, y: y - 5 }, end: { x: Rr, y: y - 5 }, thickness: 0.5, color: LINE }); });
+  y -= 24;
+  // Totals
+  const line = (l, v, bold) => { txt(l, L + 6, y, { size: 10.5, bold }); txt(v, Rr - 6, y, { size: 10.5, bold, right: true }); y -= 17; };
+  line("Program tuition", m2(D.tuition)); line("Discounts / credits", m2(D.credits || 0)); line("Total paid to date", m2(D.paid), true);
+  // Remaining balance
+  y -= 4; page.drawRectangle({ x: L, y: y - 38, width: Rr - L, height: 44, color: NAVY });
+  txt("REMAINING BALANCE", L + 14, y - 20, { bold: true, size: 11, color: rgb(1, 1, 1) });
+  txt(m2(D.balance), Rr - 14, y - 24, { bold: true, size: 22, color: rgb(1, 1, 1), right: true }); y -= 62;
+  // Next payment and how to pay
+  if (D.next && num(D.balance) > 0) box(46, top => {
+    txt("Next payment: " + D.next.label + (D.next.due ? " | Due " + longDay2(D.next.due) : ""), L + 12, top - 18, { bold: true, size: 10.5, max: 380 });
+    txt(m2(D.next.amount), Rr - 12, top - 18, { bold: true, size: 11, color: TEAL, right: true });
+    txt("Pay the installment or the full balance through your Student Portal.", L + 12, top - 34, { size: 9, color: GRAY });
+  });
+  if (num(D.balance) > 0 || kind === "invoice") {
+    const pay = D.pay || {};
+    txt("How to pay", L + 6, y, { bold: true, size: 10.5, color: NAVY }); y -= 14;
+    [["Online card:", "Pay securely through your Student Portal" + (pay.portal ? " (" + pay.portal.replace(/^https?:\/\//, "").replace(/\/$/, "") + ")" : "") + " or your payment link."],
+     ["Zelle:", (pay.zelle || "payment@calacenursingacademy.com") + ". Put your name and Student ID in the memo."],
+     ["Cash or check:", "Visit CAL ACE Nursing Academy" + (pay.payee ? ". Checks payable to " + pay.payee : "") + "."]].forEach(([k, v]) => { const w = txt(k, L + 6, y, { bold: true, size: 9 }); txt(v, L + 10 + w, y, { size: 9, max: 500 - w }); y -= 12; });
+    if (pay.portal) { const a = pdf.context.register(pdf.context.obj({ Type: "Annot", Subtype: "Link", Rect: [L, y + 18, Rr, y + 34], Border: [0, 0, 0], A: { Type: "Action", S: "URI", URI: PDFString.of(pay.portal) } })); page.node.set(PDFName.of("Annots"), pdf.context.obj([a])); }
+    y -= 6;
+  }
+  // Footer
+  const fy = Math.max(46, Math.min(y - 6, 70));
+  txt(kind === "receipt" && D.payment ? `Processed by: ${D.payment.by || D.by}${D.payment.ref ? " | Transaction: " + D.payment.ref : ""}` : `Prepared by: ${D.by}`, L + 6, fy, { size: 8.5, color: GRAY, max: 500 });
+  txt(kind === "receipt" ? "This receipt confirms the payment above. Keep it for your records." : kind === "invoice" ? "Questions about this invoice? Email " + (sc.email || "calace@cna.school") + " or call " + (sc.phone || "") + "." : "Figures as of the issue date. Payments still being verified are not included.", L + 6, fy - 13, { bold: true, size: 8, color: GRAY, max: 510 });
+  pdf.setTitle(`${DOC_KINDS[kind]} ${d.number} - ${st.name || ""}`); pdf.setAuthor(sc.name);
+  return pdf.save();
+}
+async function openDocPdf(d, mode) {
+  const win = mode === "download" ? null : window.open("", "_blank");
+  if (win) win.document.write("<p style='font:14px system-ui;padding:24px'>Preparing " + esc(d.number) + "…</p>");
+  try {
+    const bytes = await docPdf(d), url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    if (mode === "download") { const a = document.createElement("a"); a.href = url; a.download = `${d.number} ${(d.data && d.data.student && d.data.student.name) || ""}.pdf`.trim(); document.body.appendChild(a); a.click(); a.remove(); }
+    else { win.location.href = url; if (mode === "print") setTimeout(() => { try { win.print(); } catch (e) {} }, 800); }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { if (win) win.close(); toast("Couldn't make the PDF: " + e.message); }
+}
+async function sendDoc(d, quiet) {
+  const s = S.students.find(x => x.id === d.student_id); if (!s || !s.email) throw new Error("This student has no email address.");
+  const bytes = await docPdf(d), what = DOC_KINDS[d.kind], first = esc(s.first_name);
+  const body = d.kind === "receipt" ? `<p>Hi ${first},</p><p>Thank you for your payment of <b>${money2(d.amount)}</b>. Your Official Receipt ${esc(d.number)} is attached.</p><p>Remaining balance: <b>${money2(d.data.balance)}</b>.</p><p>CAL ACE Nursing Academy</p>`
+    : d.kind === "invoice" ? `<p>Hi ${first},</p><p>Your invoice ${esc(d.number)} for <b>${money2(d.amount)}</b>${d.due_date ? ", due " + esc(longDay2(d.due_date)) : ""}, is attached.</p><p>You can pay online through your <a href="${PORTAL_URL}">Student Portal</a>, by Zelle to ${esc(d.data.pay.zelle)}, or with cash or check at the office.</p><p>CAL ACE Nursing Academy</p>`
+    : `<p>Hi ${first},</p><p>Your Statement of Account ${esc(d.number)} is attached. Remaining balance: <b>${money2(d.data.balance)}</b>.</p><p>CAL ACE Nursing Academy</p>`;
+  await mailCall("send", { messages: [{ to: s.email, subject: `${what} ${d.number} - CAL ACE Nursing Academy`, html: body, student_id: s.id, kind: "manual", files: [{ name: `${d.number}.pdf`, data: bytesToB64(bytes) }] }] });
+  const { data, error } = await sb.from("billing_documents").update({ sent_at: new Date().toISOString(), sent_to: s.email }).eq("id", d.id).select().single();
+  if (!error) upsertLocal(S.docs, data);
+  if (!quiet || true) toast(`${what} ${d.number} emailed to ${s.email}.`);
+  if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
+}
+async function setDocStatus(d, status, note) {
+  const { data, error } = await sb.from("billing_documents").update({ status, note: note || d.note }).eq("id", d.id).select().single();
+  if (error) throw error; upsertLocal(S.docs, data); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); return data;
+}
+function docActs(d) {
+  const edit = can("payments", 2), dead = d.status === "void" || d.status === "cancelled";
+  return `<span class="doc-acts"><button class="lnk" type="button" data-dview="${d.id}">View</button><button class="lnk" type="button" data-dprint="${d.id}">Print</button><button class="lnk" type="button" data-ddl="${d.id}">Download</button>
+    ${edit && !dead ? `<button class="lnk" type="button" data-dsend="${d.id}">${d.sent_at ? "Resend" : "Send"}</button>` : ""}${edit && !dead && d.kind !== "statement" ? `<button class="lnk red" type="button" data-dvoid="${d.id}">${d.kind === "invoice" ? "Cancel" : "Void"}</button>` : ""}</span>`;
+}
+function wireDocActs(root) {
+  const find = id => S.docs.find(x => x.id === +id);
+  root.querySelectorAll("[data-dview]").forEach(b => b.onclick = e => { e.stopPropagation(); openDocPdf(find(b.dataset.dview), "view"); });
+  root.querySelectorAll("[data-dprint]").forEach(b => b.onclick = e => { e.stopPropagation(); openDocPdf(find(b.dataset.dprint), "print"); });
+  root.querySelectorAll("[data-ddl]").forEach(b => b.onclick = e => { e.stopPropagation(); openDocPdf(find(b.dataset.ddl), "download"); });
+  root.querySelectorAll("[data-dsend]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dsend); if (d.sent_at && !confirm(`${d.number} was already sent to ${d.sent_to}. Send it again?`)) return; b.disabled = true; try { await sendDoc(d); } catch (x) { toast(x.message); } b.disabled = false; });
+  root.querySelectorAll("[data-dvoid]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dvoid), inv = d.kind === "invoice";
+    const why = prompt(`${inv ? "Cancel" : "Void"} ${d.number}? It stays on file marked ${inv ? "cancelled" : "void"}. Reason:`); if (why === null) return; if (!why.trim()) { toast("Add a reason."); return; }
+    try { await setDocStatus(d, inv ? "cancelled" : "void", why.trim()); toast(`${d.number} ${inv ? "cancelled" : "voided"}.${inv ? "" : " You can issue a new receipt for the payment."}`); } catch (x) { toast(errText(x)); } });
+  root.querySelectorAll("[data-issue]").forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; const d = await issueReceipt(S.payAll.find(p => p.id === +b.dataset.issue)); if (d) openDocPdf(d, "view"); b.disabled = false; render(); refreshBillTab(); });
+}
+// Create Invoice: for one or more open installments. It never adds charges, and warns when an open invoice already covers them.
+function openInvoiceForm(s0, inline) {
+  const html = `<div class="rp-form${inline ? " inline" : ""}" id="inv">
+    ${s0 ? `<p class="rp-who"><b>${esc(s0.first_name + " " + s0.last_name)}</b> · Balance ${money2(acctOf(s0).balance)}</p>` : `<div class="f w"><label for="inv-stu">Student</label><input id="inv-stu" list="inv-list" placeholder="Start typing a name or Student ID" autocomplete="off"><datalist id="inv-list">${S.students.filter(x => !x.withdrawn && !x.dropped).slice().sort((a, b) => a.last_name.localeCompare(b.last_name)).map(x => `<option value="${esc(x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : ""))}">`).join("")}</datalist></div>`}
+    <div id="inv-stages" class="checks"></div>
+    <div class="fg">${field("inv-amt", "Amount due on this invoice", "", "number")}${field("inv-due", "Due date", "", "date")}${field("inv-note", "Note on the invoice (optional)", "", "text", "w")}</div>
+    <div class="actions"><button class="primary" type="button" id="inv-go">Create invoice</button>${inline ? `<button class="ghost" type="button" id="inv-cancel">Cancel</button>` : ""}<span class="err" id="inv-err" hidden></span></div></div>`;
+  return html;
+}
+function wireInvoiceForm(s0, done) {
+  const who = () => s0 || (() => { const v = ($("inv-stu").value || "").trim().toLowerCase(); return S.students.find(x => (x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : "")).toLowerCase() === v) || null; })();
+  const draw = () => { const s = who(), box = $("inv-stages"); if (!s) { box.innerHTML = `<p class="small-note">Choose a student to see their open installments.</p>`; return; }
+    const open = schedOf(s).filter(x => x.open > 0);
+    box.innerHTML = open.length ? open.map((x, i) => `<label class="chk"><input type="checkbox" class="inv-k" value="${x.k}" data-open="${x.open}" data-due="${x.due || ""}"${i === 0 ? " checked" : ""}>${esc(x.label)} ${money2(x.open)}${x.due ? " · due " + fmtDate(x.due, false) : ""}</label>`).join("") : `<p class="small-note">${esc(s.first_name)} has nothing left to pay.</p>`;
+    box.querySelectorAll(".inv-k").forEach(c => c.onchange = sync); sync(); };
+  const sync = () => { const ks = [...document.querySelectorAll(".inv-k:checked")]; $("inv-amt").value = ks.reduce((t, c) => t + num(c.dataset.open), 0) || ""; $("inv-due").value = ks.map(c => c.dataset.due).filter(Boolean).sort()[0] || ""; };
+  if ($("inv-stu")) $("inv-stu").onchange = draw; draw();
+  if ($("inv-cancel")) $("inv-cancel").onclick = () => done(null);
+  $("inv-go").onclick = async () => {
+    const err = $("inv-err"), fail = m => { err.hidden = false; err.textContent = m; shake($("inv-go")); };
+    const s = who(); if (!s) return fail("Choose the student from the list.");
+    const ks = [...document.querySelectorAll(".inv-k:checked")].map(c => c.value); if (!ks.length) return fail("Tick at least one installment.");
+    const max = schedOf(s).filter(x => ks.includes(x.k)).reduce((t, x) => t + x.open, 0), amt = Math.round(num($("inv-amt").value) * 100) / 100;
+    if (!(amt > 0)) return fail("Enter the amount due."); if (amt > max + 0.005) return fail(`The ticked installments only have ${money2(max)} left. An invoice can't add charges.`);
+    const dup = S.docs.find(d => d.kind === "invoice" && d.student_id === s.id && ["unpaid", "partial", "overdue"].includes(invoiceStatus(d)) && ((d.data && d.data.stages) || []).some(k => ks.includes(k)));
+    if (dup && !confirm(`${dup.number} is still open for the same installment. Create another invoice anyway?`)) return;
+    const b = $("inv-go"); b.disabled = true; b.textContent = "Creating…";
+    try {
+      const labels = schedOf(s).filter(x => ks.includes(x.k)).map(x => x.label);
+      const d = await issueDoc("invoice", s, { amount: amt, due_date: $("inv-due").value || null, note: $("inv-note").value.trim() || null, data: { stages: ks, items_label: labels.join(" + ") + ($("inv-note").value.trim() ? " · " + $("inv-note").value.trim() : "") } });
+      toast(`Invoice ${d.number} created for ${s.first_name} ${s.last_name}.`); done(d); openDocPdf(d, "view");
+    } catch (e) { b.disabled = false; b.textContent = "Create invoice"; fail(errText(e)); }
+  };
+}
+function openInvoiceDrawer(s) {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Create Invoice</h2><p>Bills open installments. It doesn't add charges or change the student's plan.</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db">${openInvoiceForm(s, false)}</div></div>`;
+  wireInvoiceForm(s, d => { if (d) closeDrawer(); });
+}
+async function issueStatement(s) {
+  try { const d = await issueDoc("statement", s, { amount: acctOf(s).balance }); toast(`Statement of Account ${d.number} issued.`); openDocPdf(d, "view"); refreshBillTab(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); }
+  catch (e) { toast("Couldn't issue the statement: " + errText(e)); }
+}
+function docsTable(list, opts = {}) {
+  if (!list.length) return `<div class="empty bill-empty"><h3>${opts.empty || "No documents yet"}</h3><p>${opts.emptyText || ""}</p></div>`;
+  return `<table class="ledger-table bill-table"><thead><tr><th>Number</th>${opts.kind ? "<th>Type</th>" : ""}${opts.student === false ? "" : "<th>Student</th>"}<th>Issued</th>${opts.due ? "<th>Due</th>" : ""}<th class="num">Amount</th><th>Status</th><th>Sent</th><th></th></tr></thead><tbody>
+    ${list.map(d => { const s = S.students.find(x => x.id === d.student_id), stt = d.kind === "invoice" ? invoiceStatus(d) : d.status === "void" ? "void" : "issued";
+      const pill = d.kind === "invoice" ? INV_STATUS[stt] : stt === "void" ? ["hold", "Void"] : ["ok", "Issued"];
+      return `<tr><td><b>${esc(d.number)}</b></td>${opts.kind ? `<td>${esc(DOC_KINDS[d.kind])}</td>` : ""}${opts.student === false ? "" : `<td>${s ? `<button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>` : esc((d.data && d.data.student && d.data.student.name) || "—")}</td>`}
+        <td>${esc(fmtDate(d.issue_date))}</td>${opts.due ? `<td>${esc(d.due_date ? fmtDate(d.due_date) : "—")}</td>` : ""}<td class="num">${money2(d.amount)}</td><td><span class="pill ${pill[0]}">${pill[1]}</span>${d.note && (d.status === "void" || d.status === "cancelled") ? `<small>${esc(d.note)}</small>` : ""}</td>
+        <td>${d.sent_at ? `<small>${esc(fmtDate(d.sent_at.slice(0, 10), false))}</small>` : `<small class="muted">Not sent</small>`}</td><td>${docActs(d)}</td></tr>`; }).join("")}</tbody></table>`;
+}
+function billDocsTab(tab) {
+  if (S.docsMissing) return `<div class="empty bill-empty"><h3>One more step</h3><p>Run the billing SQL in the Supabase SQL Editor to turn on invoices and receipts.</p></div>`;
+  const q = BILL.q.trim().toLowerCase(), edit = can("payments", 2);
+  const match = d => { if (!q) return true; const s = S.students.find(x => x.id === d.student_id); return d.number.toLowerCase().includes(q) || (s && billMatch(s, q)); };
+  if (tab === "invoices") {
+    const list = S.docs.filter(d => d.kind === "invoice" && match(d)).sort((a, b) => b.id - a.id);
+    return `<div class="bill-bar"><div class="cm-search bill-q">${icon("search")}<input id="b-q" type="search" placeholder="Search invoice number or student" value="${esc(BILL.q)}" aria-label="Search invoices"></div>${edit ? `<button class="primary" type="button" id="b-inv">${icon("plus")} Create Invoice</button>` : ""}</div>
+      <div class="ov-tablewrap bill-wrap">${docsTable(list, { due: true, empty: "No invoices yet", emptyText: "Create an invoice for a student's next installment or several open ones. Invoice status updates by itself as payments are confirmed." })}</div>`;
+  }
+  const list = S.docs.filter(d => d.kind !== "invoice" && match(d)).sort((a, b) => b.id - a.id);
+  const missing = S.payments.filter(p => num(p.amount) > 0 && !S.docs.some(d => d.kind === "receipt" && d.payment_id === p.id && d.status !== "void")).sort((a, b) => String(payDay(b)).localeCompare(String(payDay(a)))).slice(0, 8);
+  return `<div class="bill-bar"><div class="cm-search bill-q">${icon("search")}<input id="b-q" type="search" placeholder="Search receipt number or student" value="${esc(BILL.q)}" aria-label="Search receipts"></div></div>
+    <div class="ov-tablewrap bill-wrap">${docsTable(list, { kind: true, empty: "No receipts yet", emptyText: "An Official Receipt is issued automatically when a payment is confirmed. Statements of Account are issued from a student's Billing tab." })}</div>
+    ${edit && missing.length ? `<section class="ov-sec"><h2>Recent payments without a receipt</h2><p class="small-note">Payments confirmed before receipts existed, or by Stripe. Issue one when the student asks.</p>
+      <table class="ledger-table bill-table"><tbody>${missing.map(p => { const s = payStudent(p); return `<tr><td>${esc(fmtDate(payDay(p)))}</td><td>${s ? esc(s.last_name + ", " + s.first_name) : "—"}</td><td>${esc(payDesc(p))}</td><td class="num">${money2(p.amount)}</td><td>${esc(methodName(p.method))}</td><td><button class="lnk" type="button" data-issue="${p.id}">Issue receipt</button></td></tr>`; }).join("")}</tbody></table></section>` : ""}`;
+}
+// Settings → Invoices & Receipts
+function billDocSettings() {
+  const c = docCfg(), sc = docSchool(), admin = isAdmin(), pre = billCfg().prefixes || {};
+  return `<section class="ov-sec bill-set"><h2>Invoices &amp; Receipts</h2>
+    <p class="small-note">One header is used on every invoice, receipt and statement: either the logo with the school details below, or an uploaded letterhead image instead of both.</p>
+    <div class="bs-head"><div class="bs-logo">${c.letterhead_url ? `<img src="${esc(c.letterhead_url)}" alt="Letterhead">` : `<img src="${esc(c.logo_url || "assets/brand/logo.png")}" alt="Logo"><div><b>${esc(sc.name)}</b><small>${esc(sc.legal)}</small><small>${esc([sc.address, sc.phone, sc.email].join(" | "))}</small><small>${esc(sc.web)}</small></div>`}</div>
+      ${admin ? `<div class="bs-head-acts"><label class="ghost file-btn">Upload logo<input type="file" id="bs-logo" accept="image/png,image/jpeg" hidden></label><label class="ghost file-btn">Upload full letterhead<input type="file" id="bs-lh" accept="image/png,image/jpeg" hidden></label>
+        ${c.letterhead_url ? `<button class="lnk" type="button" id="bs-lh-rm">Use logo + details instead</button>` : c.logo_url ? `<button class="lnk" type="button" id="bs-logo-rm">Use the standard logo</button>` : ""}<button class="lnk" type="button" id="bs-sample">Preview a sample receipt</button></div>` : ""}</div>
+    <div class="fg">${field("bs-s-name", "School name", sc.name)}${field("bs-s-legal", "Legal name", sc.legal, "text", "w")}${field("bs-s-address", "Address", sc.address, "text", "w")}${field("bs-s-phone", "Phone", sc.phone)}${field("bs-s-email", "Email", sc.email, "email")}${field("bs-s-web", "Website", sc.web)}</div>
+    <h3>Numbering <small>Each type counts up per year, e.g. INV-2026-00001. Issued numbers never change.</small></h3>
+    <div class="fg">${field("bs-p-invoice", "Invoice prefix", pre.invoice || "INV")}${field("bs-p-receipt", "Official Receipt prefix", pre.receipt || "CA")}${field("bs-p-statement", "Statement prefix", pre.statement || "SOA")}</div>
+    <h3>Delivery</h3>
+    <div class="checks"><label class="chk"><input type="checkbox" id="bs-auto"${c.auto_email ? " checked" : ""}>Email the Official Receipt to the student automatically when a payment is confirmed</label></div>
+    <p class="small-note">Paper size: US Letter. Documents are also downloadable and printable from the Invoices and Receipts tabs and each student's Billing tab.</p></section>`;
+}
+function readDocSettings() {
+  const v = id => ($(id) ? $(id).value.trim() : "");
+  return { school: { name: v("bs-s-name"), legal: v("bs-s-legal"), address: v("bs-s-address"), phone: v("bs-s-phone"), email: v("bs-s-email"), web: v("bs-s-web") },
+    prefixes: { invoice: v("bs-p-invoice").toUpperCase().replace(/[^A-Z0-9]/g, "") || "INV", receipt: v("bs-p-receipt").toUpperCase().replace(/[^A-Z0-9]/g, "") || "CA", statement: v("bs-p-statement").toUpperCase().replace(/[^A-Z0-9]/g, "") || "SOA" },
+    auto_email: !!($("bs-auto") && $("bs-auto").checked) };
+}
+function wireDocSettings(keep) {
+  const up = async (input, key) => { const f = input.files[0]; if (!f) return; if (!/^image\/(png|jpeg)$/.test(f.type)) { toast("Upload a PNG or JPG image."); return; }
+    try { keep(); const a = await uploadAsset(f, "billing"); S.settings.billing.docs = { ...(S.settings.billing.docs || {}), [key]: a.url }; BILL.dirty = true; renderBilling(); toast("Header updated. Click Save billing settings to keep it."); } catch (e) { toast("Couldn't upload: " + errText(e)); } };
+  if ($("bs-logo")) $("bs-logo").onchange = e => up(e.target, "logo_url");
+  if ($("bs-lh")) $("bs-lh").onchange = e => up(e.target, "letterhead_url");
+  if ($("bs-lh-rm")) $("bs-lh-rm").onclick = () => { keep(); delete S.settings.billing.docs.letterhead_url; BILL.dirty = true; renderBilling(); };
+  if ($("bs-logo-rm")) $("bs-logo-rm").onclick = () => { keep(); delete S.settings.billing.docs.logo_url; BILL.dirty = true; renderBilling(); };
+  if ($("bs-sample")) $("bs-sample").onclick = () => { keep(); const sc = docSchool();
+    openDocPdf({ kind: "receipt", number: "SAMPLE-0001", issue_date: ISO_TODAY, status: "issued", amount: 800, data: { school: sc, by: "Sample", student: { name: "Jordan Sample", code: "DEMO-001", email: "jordan@example.com", program: "Certified Nursing Assistant (CNA)", track: "Hybrid program", start: "2026-11-16" },
+      tuition: 1798, credits: 0, paid: 1000, balance: 798, schedule: [{ label: "Registration", due: "2026-11-16", paid_on: "2026-11-16", amount: 200, status: "Paid" }, { label: "First installment", due: "2026-11-30", paid_on: "2026-11-29", amount: 800, status: "Paid" }, { label: "Final installment", due: "2026-12-20", paid_on: null, amount: 798, status: "Due" }],
+      next: { label: "Final installment", due: "2026-12-20", amount: 798 }, pay: { zelle: billCfg().zelle_email, payee: billCfg().check_payee, portal: PORTAL_URL }, payment: { amount: 800, label: "First installment", method: "Card via Stripe", date: "2026-11-29", ref: "SAMPLE-TXN", by: "Sample staff" } } }, "view"); };
 }
 
 function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
@@ -4568,7 +4879,7 @@ async function start(session) {
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
   if (google) { S.page = "drive"; history.replaceState(null, "", location.pathname); }
   try {
-    await loadAll(); render(); subscribe(); loadOtherCounts();
+    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
