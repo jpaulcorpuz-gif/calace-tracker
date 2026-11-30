@@ -30,6 +30,7 @@ const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:
 
 const KINDS: Record<string, string> = {
   live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID",
+  receipt: "Payment receipt",   // proof of payment: every one is kept (never replaced)
 };
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
@@ -226,10 +227,11 @@ async function disconnectMail(req: Request) {
 }
 
 async function upload(req: Request) {
-  const c = await requireStaff(req); need(c, "cna", 2);
+  const c = await requireStaff(req);
   const form = await req.formData();
   const studentId = String(form.get("student_id") ?? "");
   const kind = String(form.get("kind") ?? "");
+  need(c, kind === "receipt" ? "payments" : "cna", 2);
   const file = form.get("file");
   if (!(kind in KINDS)) throw new HttpError(400, "Unknown document type.");
   if (!(file instanceof File)) throw new HttpError(400, "No file was attached.");
@@ -244,7 +246,7 @@ async function upload(req: Request) {
   // "{Student full name} - {Start Date}.ext", e.g. "Ava Testa - December 7, 2026.pdf"
   const start = (s.cohort as { start_date: string } | null)?.start_date ?? null;
   const fullName = `${s.first_name} ${s.last_name}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
-  const name = `${fullName} - ${longDate(start)}${extensionOf(file.name, file.type)}`;
+  const name = kind === "receipt" ? `${fullName} - Payment proof ${new Date().toISOString().slice(0, 10)}${extensionOf(file.name, file.type)}` : `${fullName} - ${longDate(start)}${extensionOf(file.name, file.type)}`;
   const type = file.type || "application/octet-stream";
 
   const token = await driveToken();
@@ -268,8 +270,8 @@ async function upload(req: Request) {
   const g = await up.json();
 
   const db = asUser(c);
-  const { data: old } = await admin.from("student_files").select("id, drive_file_id").eq("student_id", s.id).eq("kind", kind);
-  const { data: row, error } = await db.from("student_files").insert({
+  const { data: old } = kind === "receipt" ? { data: [] } : await admin.from("student_files").select("id, drive_file_id").eq("student_id", s.id).eq("kind", kind);
+  const { data: row, error } = await (kind === "receipt" ? admin : db).from("student_files").insert({
     student_id: s.id, kind, url: g.webViewLink, file_name: g.name, size_bytes: Number(g.size ?? file.size), drive_file_id: g.id,
   }).select().single();
   if (error) { await trashDriveFile(token, g.id).catch(() => {}); throw new HttpError(500, error.message); }
