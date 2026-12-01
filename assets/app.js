@@ -3370,10 +3370,18 @@ async function loadAttRecs() {
 }
 async function renderAttendance() {
   const w = $("wrap"); if (!w || S.page !== "attendance") return;
-  const cohorts = S.cohorts.slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
-  if (!ATTN.cohort) { const cur = cohorts.filter(c => c.start_date <= ISO_TODAY)[0] || cohorts[0]; ATTN.cohort = cur ? cur.id : null; }
+  // Same start dates as Class Configuration and the student list: one program at a time, running and upcoming first
+  // (soonest first), then finished ones (newest first); archived dates only if students are still on them.
+  if (!ATTN.program) ATTN.program = S.program === "in_person" ? "in_person" : "hybrid";
+  const ends = c => [c.weekday_end, c.weekend_end].filter(Boolean).sort().pop() || c.start_date;
+  const mine = S.cohorts.filter(c => c.program === ATTN.program && (!c.archived || S.students.some(s => s.cohort_id === c.id && !s.dropped)));
+  const upcoming = mine.filter(c => ends(c) >= ISO_TODAY).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const done = mine.filter(c => ends(c) < ISO_TODAY).sort((a, b) => b.start_date.localeCompare(a.start_date));
+  if (!mine.some(c => c.id === ATTN.cohort)) { const running = upcoming.filter(c => c.start_date <= ISO_TODAY); ATTN.cohort = ((running[running.length - 1]) || upcoming[0] || done[0] || {}).id || null; ATTN.day = null; }
   const coh = S.cohorts.find(c => c.id === ATTN.cohort);
-  if (coh && coh.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
+  if (ATTN.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
+  const nOn = c => S.students.filter(s => s.cohort_id === c.id && !s.withdrawn && !s.dropped && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track)).length;
+  const copt = c => `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.start_date <= ISO_TODAY && ends(c) >= ISO_TODAY ? " (in progress)" : ""} · ${nOn(c)} ${nOn(c) === 1 ? "student" : "students"}</option>`;
   w.innerHTML = `<div class="att-page"><p class="small-note">Loading…</p></div>`;
   await loadAttDays(); await loadAttRecs();
   if (S.page !== "attendance") return;
@@ -3389,8 +3397,9 @@ async function renderAttendance() {
   w.innerHTML = `<div class="att-page">
     ${ATTN.missing ? `<p class="warn-note">Run the attendance SQL in Supabase to turn attendance on.</p>` : ""}
     <div class="att-bar">
-      <div class="f"><label for="at-coh">Start date</label><select id="at-coh">${cohorts.map(c => `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.program === "in_person" ? " · In-Person" : ""}</option>`).join("")}</select></div>
-      <div class="f"><label for="at-trk">Schedule</label><select id="at-trk"${coh && coh.program === "in_person" ? " disabled" : ""}>${(coh && coh.program === "in_person" ? [["in_person", "In-Person"]] : [["weekday", "Weekday"], ["weekend", "Weekend"]]).map(([k, l]) => `<option value="${k}"${ATTN.track === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="f"><label for="at-prog">Program</label><select id="at-prog">${[["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"]].map(([k, l]) => `<option value="${k}"${ATTN.program === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="f"><label for="at-coh">Start date</label><select id="at-coh">${upcoming.length ? `<optgroup label="Running and upcoming">${upcoming.map(copt).join("")}</optgroup>` : ""}${done.length ? `<optgroup label="Finished">${done.map(copt).join("")}</optgroup>` : ""}${mine.length ? "" : `<option value="">No start dates</option>`}</select></div>
+      ${ATTN.program === "hybrid" ? `<div class="f"><label for="at-trk">Schedule</label><select id="at-trk">${[["weekday", "Weekday"], ["weekend", "Weekend"]].map(([k, l]) => `<option value="${k}"${ATTN.track === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
       <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${edit ? "" : " disabled"}>${edit ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
     </div>
     ${ATTN.days.length ? `<div class="att-days" role="tablist" aria-label="Class days">${ATTN.days.map(d => `<button type="button" role="tab" data-atday="${d.day}" aria-selected="${d.day === ATTN.day}" class="k-${d.kind}${d.day === ISO_TODAY ? " is-today" : ""}"><b>${esc(new Date(d.day + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</b><small>${esc(ATT_KINDS[d.kind])}</small></button>`).join("")}</div>`
@@ -3419,7 +3428,8 @@ async function saveAtt(s, kind, patch) {
 }
 function wireAttendance(roster, kind) {
   const w = $("wrap");
-  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value; ATTN.day = null; renderAttendance(); };
+  if ($("at-prog")) $("at-prog").onchange = e => { ATTN.program = e.target.value; ATTN.cohort = null; ATTN.day = null; renderAttendance(); };
+  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value || null; ATTN.day = null; renderAttendance(); };
   if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; ATTN.day = null; renderAttendance(); };
   w.querySelectorAll("[data-atday]").forEach(b => b.onclick = () => { ATTN.day = b.dataset.atday; renderAttendance(); });
   const sel = w.querySelector('[data-atday][aria-selected="true"]'); if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: "nearest", inline: "center" });
