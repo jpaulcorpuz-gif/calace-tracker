@@ -16,6 +16,7 @@
   const dayDiff = (a, b) => Math.round((D(a) - D(b)) / 864e5);
   const icon = n => ({
     home: '<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/>',
+    lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
     cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
     pay: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18M7 15h4"/>',
     req: '<path d="M9 5h6M9 3h6a1 1 0 0 1 1 1v2H8V4a1 1 0 0 1 1-1z"/><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/>',
@@ -448,6 +449,12 @@
     };
   }
 
+  // The Student Handbook unlocks once the registration payment is confirmed. The server only sends the link then.
+  function handbookCard() {
+    const hb = (DATA && DATA.handbook) || {};
+    if (hb.url) return `<div class="card"><h2>Student Handbook</h2><p class="muted">Program policies, attendance and make-up rules, dress code and conduct.</p><a class="btn ghost" href="${esc(hb.url)}" target="_blank" rel="noopener">Open the Student Handbook</a></div>`;
+    return `<div class="card hb-locked"><h2>${svg("lock")}Student Handbook</h2><p class="muted">The handbook unlocks once your registration payment${hb.registration_due ? ` (${money(hb.registration_due)})` : ""} is received and confirmed. Zelle and cash payments unlock it after CAL ACE confirms them.</p><button class="btn primary" type="button" data-go="payments">Pay registration</button></div>`;
+  }
   // ---------------------------------------------------------------- Clinical info
   function clinical() {
     pane(`<div class="card"><h2>Before every clinical day</h2><ul class="ticks">${[
@@ -460,7 +467,7 @@
         "Don't park in the facility's lot or reserved spaces. Use street parking; cars on facility property may be towed.", "Don't use the facility's break rooms.",
         "No loitering: wait for your instructor.", "No phones during clinical hours. If you bring one, keep it silent and put away.",
         "Don't stand in front of the entrance. Wait under the umbrella or gazebo, or in your car."].map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
-      <div class="card"><h2>Student Handbook</h2><p class="muted">Program policies, attendance and make-up rules, dress code and conduct.</p><a class="btn ghost" href="https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwokXKr1Y0m/view" target="_blank" rel="noopener">Open the Student Handbook</a></div>
+      ${handbookCard()}
       <div class="card"><h2>Questions?</h2><p class="muted">Text us at <a href="sms:+14082561347">(408) 256-1347</a> or email <a href="mailto:calace@cna.school">calace@cna.school</a>.</p></div>`);
   }
 

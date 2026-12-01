@@ -40,6 +40,7 @@ const LINKS = {
   full_1798: "https://pay.calacenursingacademy.com/b/fZe3dqchP9ML6OcbIN",
   balance_1598: "https://pay.calacenursingacademy.com/b/3cIfZibQBccYeyf1Xvfw40y",
 };
+const HANDBOOK_URL = "https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwokXKr1Y0m/view";   // shown only after the registration is paid
 const cardFee = (a: number) => Math.round(((a + 0.30) / (1 - 0.029) - a) * 100) / 100;
 const REQS: [string, string, string][] = [
   ["form_283b", "CDPH 283B form", "Complete the Certified Nurse Assistant Initial Application."],
@@ -146,6 +147,10 @@ async function dashboard(req: Request) {
     else if (s.pay_plan === "standard" && paidBy("registration") >= 200 && balance === 1598) opts.push({ label: "Pay the remaining balance", amount: 1598, link: LINKS.balance_1598 });
   }
   const withEmail = (u: string) => `${u}?prefilled_email=${encodeURIComponent(s.email ?? "")}`;
+  // The Student Handbook opens once the registration payment is confirmed (the whole registration installment on the
+  // student's plan; on a plan without one, any confirmed payment). The link is only sent to students who qualify.
+  const reg = stages.find(x => x.key === "registration");
+  const regPaid = reg ? reg.open <= 0.005 : paidTotal > 0;
 
   const annList = (ann ?? []).filter(a => (!a.program || a.program === s.program) && (!a.cohort_id || a.cohort_id === s.cohort_id) && (!endsOf.get(a.id) || endsOf.get(a.id)! >= t))
     .map(a => ({ id: a.id, title: a.title, body: a.body, pinned: a.pinned, date: a.starts_on }));
@@ -165,6 +170,7 @@ async function dashboard(req: Request) {
       receipts: (files ?? []).filter(f => f.kind === "receipt").map(f => ({ name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })) },
     documents: (files ?? []).filter(f => f.kind !== "receipt").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
     announcements: annList,
+    handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     today: t,
   });
 }
