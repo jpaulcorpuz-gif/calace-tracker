@@ -3442,7 +3442,11 @@ const WS_STATUS = { draft: ["Draft", "due"], approved: ["Approved", "ok"], archi
 const wsKind = k => k === "clin" ? "Clinical" : "Theory";
 const wsHrs = n => (Math.round(num(n) * 100) / 100).toLocaleString("en-US");
 const wsDaysOf = kind => ATTN.days.filter(d => d.kind === kind).map(d => d.day);
-const wsCap = kind => { const n = wsDaysOf(kind).length; return n ? WS_HRS[kind] / n : 0; };
+// The most hours one class day can hold: the session length (CDPH 276B: theory 4 hours, 9am-1pm or 5pm-9pm;
+// weekday clinicals 8 hours, 7am-3:30pm; weekend clinicals 12 hours, 7am-7:30pm). In-person: the program hours
+// spread over its days, rounded up to a whole hour.
+const WS_DAY_MAX = { theory: { weekday: 4, weekend: 4 }, clin: { weekday: 8, weekend: 12 } };
+const wsCap = kind => { const n = wsDaysOf(kind).length; if (!n) return 0; return (WS_DAY_MAX[kind] || {})[ATTN.track] || Math.ceil(WS_HRS[kind] / n); };
 const wsSort = (a, b) => a.kind.localeCompare(b.kind) || String(a.day || a.day_no).localeCompare(String(b.day || b.day_no), undefined, { numeric: true }) || a.seq - b.seq || a.id - b.id;
 const wsDirty = r => !!r && (!r.published_at || new Date(r.updated_at) - new Date(r.published_at) > 1500);
 async function wsLoadTemplates() {
