@@ -887,3 +887,19 @@ tr.bn-void td small{text-decoration:none}
 .pill.due,.cr-badge.part{background:var(--due-soft);color:var(--due)}
 .pill.go{background:var(--part-soft);color:var(--part)}
 .pill.off,.cc-tag.mute{background:var(--paper);color:var(--muted)}
+
+/* ---- Fix 5: in-app confirm / reason boxes (replace browser pop-ups) ---- */
+.ask-layer{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px}
+.ask-scrim{position:absolute;inset:0;background:rgba(15,40,34,.32)}
+.ask-box{position:relative;width:min(440px,100%);background:var(--sheet);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 48px rgba(16,29,48,.22);padding:20px 20px 16px;display:grid;gap:12px;font-family:var(--f-ui);animation:pmodal-panel .3s var(--ease-spring,ease) both}
+.ask-box h3{margin:0;font-size:17px;font-weight:800;color:var(--navy)}
+.ask-text p{margin:0 0 6px;font-size:14px;line-height:1.5;color:var(--ink)}
+.ask-text p:last-child{margin-bottom:0}
+.ask-field{display:grid;gap:6px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.ask-field textarea{font:inherit;font-size:14px;font-weight:400;color:var(--ink);background:var(--sheet);border:1px solid var(--line);border-radius:10px;padding:9px 11px;resize:vertical;min-height:44px}
+.ask-field textarea:focus{outline:2px solid var(--teal);outline-offset:1px;border-color:var(--teal)}
+.ask-err{margin:-4px 0 0;font-size:12.5px}
+.ask-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.ask-actions button{padding:9px 16px;font-size:14px}
+.ask-actions .primary.ask-danger{background:var(--hold);color:#fff}
+.ask-actions .primary.ask-danger:hover{filter:brightness(.92)}

@@ -1492,7 +1492,7 @@ function wireLetterPdfBox() {
     try {
       const { blanks } = await findBlanks(new Uint8Array(await f.arrayBuffer()));
       const keys = [...new Set(blanks.flatMap(x => x.keys))], fields = keys.filter(k => LETTER_FIELDS.has(k)), unknown = keys.filter(k => !LETTER_FIELDS.has(k));
-      if (!keys.length && !confirm("No blanks like {{FIRST_NAME}} were found in this PDF, so it would be sent the same for every student. Upload it anyway?")) { b.disabled = false; b.textContent = "Upload a new PDF"; return; }
+      if (!keys.length && !(await askConfirm({ title: "No blanks found", text: "No blanks like {{FIRST_NAME}} were found in this PDF, so it would be sent the same for every student. Upload it anyway?", ok: "Upload anyway" }))) { b.disabled = false; b.textContent = "Upload a new PDF"; return; }
       b.textContent = "Uploading…";
       const up = await uploadAsset(f, "letters");
       const value = { url: up.url, path: up.path, name: f.name, fields, unknown, by: S.me.email, at: new Date().toISOString() };
@@ -1657,7 +1657,7 @@ function wireEditor(id, atts) {
     const cmd = b.dataset.cmd;
     if (cmd === "image") { keep(); root.querySelector(".rte-img").click(); return; }
     if (cmd === "attach") { root.querySelector(".rte-file").click(); return; }
-    if (cmd === "link") { keep(); const u = prompt("Link address (https://…)"); if (u && /^(https?:|mailto:)/i.test(u.trim())) { back(); document.execCommand("createLink", false, u.trim()); } return; }
+    if (cmd === "link") { keep(); askText({ title: "Add a link", label: "Link address", placeholder: "https://…", rows: 1, ok: "Add link", need: "Enter the link address." }).then(u => { if (u && /^(https?:|mailto:)/i.test(u)) { back(); document.execCommand("createLink", false, u); } else if (u) toast("Links must start with https:// or mailto:"); }); return; }
     back(); document.execCommand(cmd, false, null); keep();
   });
   root.querySelector(".rte-bar").addEventListener("change", e => {
@@ -1741,7 +1741,7 @@ function openComposer(o) {
   const sendOpts = () => canSend ? { from: fromVal(), cc: $("m-cc").value, bcc: $("m-bcc").value } : {};
   drawCc();
   if ($("m-from")) $("m-from").onchange = () => { drawCc(); try { localStorage.setItem("calace.mailFrom", fromVal()); } catch (e) {} };
-  if ($("m-connect")) $("m-connect").onclick = () => { if (confirm("You'll sign in with Google as " + (S.me && S.me.email) + " and come back to the tracker. This email draft will close. Continue?")) connectDrive("mine"); };
+  if ($("m-connect")) $("m-connect").onclick = async () => { if (await askConfirm({ title: "Connect Google Drive", text: "You'll sign in with Google as " + (S.me && S.me.email) + " and come back to the tracker. This email draft will close. Continue?", ok: "Continue" })) connectDrive("mine"); };
   if ($("m-tpl")) $("m-tpl").onchange = e => {
     const t = tpls.find(x => String(x.id) === e.target.value);
     if (!t) { $("m-subject").value = ""; ed.set("", []); return; }
@@ -2855,7 +2855,7 @@ async function wireMasterPassword() {
     $("mp-new").value = ""; stat(true); toast("Master password saved.");
   };
   $("mp-off").onclick = async () => {
-    if (!confirm("Turn off the master password? Staff won't be able to open student dashboards until an admin sets a new one.")) return;
+    if (!(await askConfirm({ title: "Turn off the master password?", text: "Staff won't be able to open student dashboards until an admin sets a new one.", ok: "Turn off", danger: true }))) return;
     const { error } = await sb.rpc("clear_student_master_password");
     if (error) { toast(errText(error)); return; }
     stat(false); toast("Master password turned off.");
@@ -3490,7 +3490,7 @@ function wireAttendance(roster) {
     const [day, kind] = th.dataset.atcol.split("|"), d = { day, kind };
     const list = roster.filter(s => !s.withdrawn && !ATTN.recs.some(r => r.student_id === s.id && r.day === day && r.kind === kind));
     if (!list.length) { toast("Everyone on " + fmtDate(day) + " is already marked."); return; }
-    if (!confirm(`Mark ${list.length} ${list.length === 1 ? "student" : "students"} with nothing recorded on ${fmtDate(day)} as present?`)) return;
+    if (!(await askConfirm({ title: "Mark present", text: `Mark ${list.length} ${list.length === 1 ? "student" : "students"} with nothing recorded on ${fmtDate(day)} as present?`, ok: "Mark present" }))) return;
     try { for (const s of list) await saveAtt(s, d, { status: "present" }); toast(`${list.length} marked present on ${fmtDate(day)}.`); } catch (e) { toast(errText(e)); }
     renderAttendance();
   }; th.onclick = go; th.onkeydown = e => { if (e.key === "Enter") go(); }; });
@@ -3647,11 +3647,11 @@ function wireBilling() {
   if ($("b-request")) $("b-request").onclick = () => openRequestDrawer(null);
   wireDocActs(w);
   w.querySelectorAll("[data-pok]").forEach(b => b.onclick = async () => { b.disabled = true; try { const p = await setPayStatus(+b.dataset.pok, "confirmed"); const s = payStudent(p); toast(`Confirmed ${money2(p.amount)}${s ? " for " + s.first_name + " " + s.last_name : ""}. It now counts toward their balance.`); } catch (e) { b.disabled = false; toast(errText(e)); } });
-  w.querySelectorAll("[data-pno]").forEach(b => b.onclick = async () => { const why = prompt("Why is this payment being rejected? (for example: funds not received)"); if (why === null) return; if (!why.trim()) { toast("Add a reason to reject a payment."); return; } try { await setPayStatus(+b.dataset.pno, "rejected", why.trim()); toast("Payment rejected. It doesn't count toward the balance."); } catch (e) { toast(errText(e)); } });
+  w.querySelectorAll("[data-pno]").forEach(b => b.onclick = async () => { const why = await askText({ title: "Reject this payment?", text: "It won't count toward the balance.", placeholder: "For example: funds not received", ok: "Reject payment", danger: true, need: "Add a reason to reject a payment." }); if (why === null) return; try { await setPayStatus(+b.dataset.pno, "rejected", why); toast("Payment rejected. It doesn't count toward the balance."); } catch (e) { toast(errText(e)); } });
   w.querySelectorAll("[data-pst]").forEach(sl => sl.onchange = async () => {
     const id = +sl.dataset.pst, p = S.payAll.find(x => x.id === id), to = sl.value;
     let note = null;
-    if (to !== "confirmed") { note = prompt(`Mark this ${money2(p.amount)} payment as ${lab(PAY_STATUS, to).toLowerCase()}? Add a reason (for example: check returned by the bank).`); if (note === null || !note.trim()) { sl.value = p.status; if (note !== null) toast("Add a reason to change a payment's status."); return; } }
+    if (to !== "confirmed") { note = await askText({ title: `Mark as ${lab(PAY_STATUS, to).toLowerCase()}?`, text: `This ${money2(p.amount)} payment will be marked ${lab(PAY_STATUS, to).toLowerCase()}.`, placeholder: "For example: check returned by the bank", ok: "Change status", need: "Add a reason to change a payment's status." }); if (note === null) { sl.value = p.status; return; } }
     try { await setPayStatus(id, to, note && note.trim()); toast(`Payment marked ${lab(PAY_STATUS, to).toLowerCase()}.`); } catch (e) { sl.value = p.status; toast(errText(e)); }
   });
   if (BILL.tab === "settings") wireBillSettings();
@@ -3702,7 +3702,7 @@ function wireRecordPay(s0, done) {
     if (!(amt > 0)) return fail("Enter the amount received.");
     if (!$("rp-date").value || $("rp-date").value > ISO_TODAY) return fail("Enter the date the payment was actually made (not in the future).");
     if ((method === "check" || method === "zelle") && !ref) return fail(method === "check" ? "Enter the check number." : "Enter the Zelle confirmation or reference number.");
-    const a = acctOf(s); if (amt > a.balance + 0.005 && !confirm(`${money2(amt)} is more than ${s.first_name}'s balance of ${money2(a.balance)}. Record it anyway?`)) return;
+    const a = acctOf(s); if (amt > a.balance + 0.005 && !(await askConfirm({ title: "More than the balance", text: `${money2(amt)} is more than ${s.first_name}'s balance of ${money2(a.balance)}. Record it anyway?`, ok: "Record anyway" }))) return;
     const dupe = S.payAll.find(p => p.student_id === s.id && ref && p.reference === ref && p.status !== "rejected");
     if (dupe) return fail(`A payment with reference ${ref} is already recorded for ${s.first_name} (${money2(dupe.amount)} on ${fmtDate(payDay(dupe))}).`);
     const b = $("rp-save"); b.disabled = true; b.textContent = "Saving…"; err.hidden = true;
@@ -3837,8 +3837,8 @@ async function applyPromo(s, code) {
   let note = null;
   if (issues.length) {
     if (!canPromo()) throw new Error(issues.map(i => i.t).join(" ") + " Ask someone who can manage promotions to override it.");
-    note = prompt(`${issues.map(i => i.t).join(" ")}\n\nApply ${p.code} anyway? Add the reason (it goes in the log).`);
-    if (note === null) return null; if (!note.trim()) throw new Error("Add a reason to apply the code anyway.");
+    note = await askText({ title: `Apply ${p.code} anyway?`, text: issues.map(i => i.t).join("\n") + "\nThe reason goes in the log.", ok: "Apply anyway", need: "Add a reason to apply the code anyway." });
+    if (note === null) return null;
   }
   const items = (p.benefits || []).filter(b => b.type === "inclusion" || b.type === "addon").map(b => ({ id: b.id, type: b.type, label: b.label, amount: num(b.amount), regular: num(b.regular), status: b.type === "addon" ? "not_selected" : "pending", date: null, by: null }));
   const snap = { name: p.name, code: p.code, stackable: p.stackable, starts_on: p.starts_on, ends_on: p.ends_on, benefits: p.benefits || [] };
@@ -3854,8 +3854,8 @@ async function applyPromo(s, code) {
   return { sp, done };
 }
 async function removePromo(sp) {
-  const why = prompt(`Remove ${sp.code} from ${stuName(sp.student_id)}? Its discounts and add-on charges are removed too. Add the reason.`);
-  if (why === null) return; if (!why.trim()) { toast("Add a reason to remove a promo code."); return; }
+  const why = await askText({ title: `Remove ${sp.code}?`, text: `Remove ${sp.code} from ${stuName(sp.student_id)}? Its discounts and add-on charges are removed too.`, ok: "Remove code", danger: true, need: "Add a reason to remove a promo code." });
+  if (why === null) return;
   const { data, error } = await sb.from("student_promotions").update({ status: "removed", removed_by: S.me.email, removed_at: new Date().toISOString(), note: why.trim() }).eq("id", sp.id).select().single();
   if (error) throw error; upsertLocal(S.stuPromos, data);
   for (const a of S.adjust.filter(x => x.status === "active" && String(x.ref || "").startsWith(`promo:${sp.id}:`))) await voidAdjust(a, `${sp.code} removed: ${why.trim()}`);
@@ -3892,11 +3892,11 @@ async function redeemReferral(r) {
 async function referralAct(id, act) {
   const r = S.referrals.find(x => x.id === id); if (!r) return;
   if (act === "qualify") {
-    if (!canQualify(r)) { const why = prompt("Both students haven't completed the program yet (attendance, quizzes, final exam and skills checklist). Qualify anyway? Add the reason."); if (!why || !why.trim()) return; await setReferral(r, { status: "qualified", qualified_by: S.me.email, qualified_at: new Date().toISOString(), note: why.trim() }); }
+    if (!canQualify(r)) { const why = await askText({ title: "Qualify anyway?", text: "Both students haven't completed the program yet (attendance, quizzes, final exam and skills checklist).", ok: "Qualify anyway" }); if (!why) return; await setReferral(r, { status: "qualified", qualified_by: S.me.email, qualified_at: new Date().toISOString(), note: why.trim() }); }
     else await setReferral(r, { status: "qualified", qualified_by: S.me.email, qualified_at: new Date().toISOString() });
     toast("Referral qualified. Apply the credits when you're ready.");
-  } else if (act === "redeem") { if (confirm(`Apply a ${money2(r.amount)} credit to ${stuName(r.referrer_id)} and to ${stuName(r.referred_id)}?`)) await redeemReferral(r); }
-  else if (act === "void") { const why = prompt("Cancel this referral? Add the reason (for example: linked by mistake)."); if (!why || !why.trim()) return; await setReferral(r, { status: "void", note: why.trim() }); toast("Referral cancelled."); }
+  } else if (act === "redeem") { if (await askConfirm({ title: "Apply referral credits", text: `Apply a ${money2(r.amount)} credit to ${stuName(r.referrer_id)} and to ${stuName(r.referred_id)}?`, ok: "Apply credits" })) await redeemReferral(r); }
+  else if (act === "void") { const why = await askText({ title: "Cancel this referral?", placeholder: "For example: linked by mistake", ok: "Cancel referral", cancel: "Keep it", danger: true }); if (!why) return; await setReferral(r, { status: "void", note: why.trim() }); toast("Referral cancelled."); }
   render(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
 }
 function refTable(list, opts = {}) {
@@ -4021,7 +4021,7 @@ function wireBenefits(s, box) {
   if ($("bn-apply")) $("bn-apply").onclick = () => run($("bn-apply"), async () => { const out = await applyPromo(s, $("bn-code").value); if (out) toast(`${out.sp.code} applied to ${s.first_name}${out.done.length ? ": " + out.done.join(", ") : ""}. Track the inclusions below.`); });
   sec.querySelectorAll("[data-sprm]").forEach(b => b.onclick = () => run(b, () => removePromo(S.stuPromos.find(x => x.id === +b.dataset.sprm))));
   sec.querySelectorAll(".bn-item").forEach(sl => sl.onchange = () => run(null, async () => { await setPromoItem(S.stuPromos.find(x => x.id === +sl.dataset.sp), sl.dataset.item, sl.value); toast("Benefit updated."); }));
-  sec.querySelectorAll("[data-adjrm]").forEach(b => b.onclick = () => { const x = S.adjust.find(y => y.id === +b.dataset.adjrm), why = prompt(`Remove "${x.label}" (${money2(x.amount)})? Add the reason.`); if (!why || !why.trim()) return; run(b, async () => { await voidAdjust(x, why.trim()); toast("Removed. It stays in the history."); }); });
+  sec.querySelectorAll("[data-adjrm]").forEach(b => b.onclick = async () => { const x = S.adjust.find(y => y.id === +b.dataset.adjrm), why = await askText({ title: "Remove this line?", text: `Remove "${x.label}" (${money2(x.amount)})? It stays in the history.`, ok: "Remove", danger: true }); if (!why) return; run(b, async () => { await voidAdjust(x, why.trim()); toast("Removed. It stays in the history."); }); });
   if ($("bn-link")) $("bn-link").onclick = () => run($("bn-link"), async () => {
     const v = $("bn-ref").value.trim().toLowerCase(), who = S.students.find(x => (x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : "")).toLowerCase() === v);
     if (!who) throw new Error("Choose the student who referred them from the list.");
@@ -4215,12 +4215,12 @@ function openRefund(id, s0) {
     if ($("rf-draft")) $("rf-draft").onclick = () => save(r && r.status === "pending_review" ? "pending_review" : "draft");
     const setSt = async (patch, msg) => { const { data, error } = await sb.from("refunds").update(patch).eq("id", r.id).select().single(); if (error) throw error; upsertLocal(S.refunds, data); if (msg) toast(msg); return data; };
     const act = (btn, fn) => { if (!$(btn)) return; $(btn).onclick = async () => { $(btn).disabled = true; try { await fn(); } catch (e) { toast(errText(e)); } closeDrawer(); openRefund(r.id); refreshBillTab(); render(); }; };
-    act("rf-cancel", async () => { const why = prompt("Cancel this refund? Add the reason."); if (!why || !why.trim()) return; await setSt({ status: "cancelled", rejected_reason: why.trim() }, "Refund cancelled."); });
-    act("rf-reject", async () => { const why = prompt("Reject this refund? Add the reason (the student isn't told automatically)."); if (!why || !why.trim()) return; await setSt({ status: "rejected", rejected_reason: why.trim() }, "Refund rejected."); });
+    act("rf-cancel", async () => { const why = await askText({ title: "Cancel this refund?", ok: "Cancel refund", cancel: "Keep it", danger: true }); if (!why) return; await setSt({ status: "cancelled", rejected_reason: why.trim() }, "Refund cancelled."); });
+    act("rf-reject", async () => { const why = await askText({ title: "Reject this refund?", text: "The student isn't told automatically.", ok: "Reject refund", danger: true }); if (!why) return; await setSt({ status: "rejected", rejected_reason: why.trim() }, "Refund rejected."); });
     act("rf-approve", async () => {
       const amt = rfAmount(r);
       if (amt > 0) { await setSt({ status: "approved" }, `Approved ${money2(amt)}. Send it below.`); return; }
-      if (!confirm(amt < 0 ? `Approve a settlement balance of ${money2(-amt)} owed by ${s.first_name}? It's added to their account for review and invoicing; nothing is charged automatically.` : `Approve this withdrawal with no refund and no balance due?`)) return;
+      if (!(await askConfirm({ title: amt < 0 ? "Approve settlement balance" : "Approve withdrawal", text: amt < 0 ? `Approve a settlement balance of ${money2(-amt)} owed by ${s.first_name}? It's added to their account for review and invoicing; nothing is charged automatically.` : `Approve this withdrawal with no refund and no balance due?`, ok: "Approve" }))) return;
       const d = await setSt({ status: amt < 0 ? "balance_due" : "settled" });
       await finalizeRefund(d, s, null);
     });
@@ -4229,7 +4229,7 @@ function openRefund(id, s0) {
       const method = $("rf-method").value, ref = $("rf-ref").value.trim(), date = $("rf-date").value || ISO_TODAY, amt = rfAmount(r), before = moneyOf(s);
       const orig = S.payments.find(p => p.id === r.payment_id) || S.payments.find(p => String(p.id) === ($("rf-orig") && $("rf-orig").value));
       if (method !== "stripe" && !ref) throw new Error(method === "check" ? "Enter the check number." : "Enter the transaction reference or receipt number.");
-      if (!confirm(`Send ${money2(amt)} to ${s.first_name} ${s.last_name} by ${method === "stripe" ? "card refund through Stripe" : methodName(method)}? This can't be undone here.`)) return;
+      if (!(await askConfirm({ title: `Send ${money2(amt)}?`, text: `Send ${money2(amt)} to ${s.first_name} ${s.last_name} by ${method === "stripe" ? "card refund through Stripe" : methodName(method)}? This can't be undone here.`, ok: "Send refund", danger: true }))) return;
       let d;
       if (method === "stripe") {
         const out = await billCall("refund-stripe", { refund_id: r.id, payment_id: orig && orig.id });
@@ -4367,7 +4367,7 @@ function wireUnmatched(w) {
       upsertLocal(S.unmatched, data); renderBilling(); toast("Transaction added. Assign it to a student when you know who paid.");
     };
   };
-  w.querySelectorAll("[data-umignore]").forEach(b => b.onclick = async () => { const u = S.unmatched.find(x => x.id === +b.dataset.umignore), why = prompt("Ignore this transaction? Add the reason (for example: not a student payment)."); if (!why || !why.trim()) return;
+  w.querySelectorAll("[data-umignore]").forEach(b => b.onclick = async () => { const u = S.unmatched.find(x => x.id === +b.dataset.umignore), why = await askText({ title: "Ignore this transaction?", placeholder: "For example: not a student payment", ok: "Ignore" }); if (!why) return;
     const { data, error } = await sb.from("unmatched_transactions").update({ status: "ignored", note: why.trim(), assigned_by: S.me.email, assigned_at: new Date().toISOString() }).eq("id", u.id).select().single(); if (error) { toast(errText(error)); return; } upsertLocal(S.unmatched, data); renderBilling(); });
   w.querySelectorAll("[data-umassign]").forEach(b => b.onclick = () => assignUnmatched(S.unmatched.find(x => x.id === +b.dataset.umassign)));
 }
@@ -4434,7 +4434,7 @@ function wirePart6Settings() {
     } catch (e) { out.innerHTML = `<p class="red">${esc(errText(e))}</p>`; }
   };
   if ($("rm-preview")) $("rm-preview").onclick = () => preview(false);
-  if ($("rm-send")) $("rm-send").onclick = () => { if (confirm("Send today's payment reminders now? Students who already got this reminder won't get it again.")) preview(true); };
+  if ($("rm-send")) $("rm-send").onclick = async () => { if (await askConfirm({ title: "Send reminders now?", text: "Send today's payment reminders now? Students who already got this reminder won't get it again.", ok: "Send reminders" })) preview(true); };
   loadReminderLog();
   sb.from("staff").select("email, full_name, role, active, permissions").eq("active", true).order("full_name").then(({ data }) => {
     const el = $("rm-perms"); if (!el) return; if (!data) { el.innerHTML = ""; return; }
@@ -4630,10 +4630,10 @@ function wireDocActs(root) {
   root.querySelectorAll("[data-dview]").forEach(b => b.onclick = e => { e.stopPropagation(); openDocPdf(find(b.dataset.dview), "view"); });
   root.querySelectorAll("[data-dprint]").forEach(b => b.onclick = e => { e.stopPropagation(); openDocPdf(find(b.dataset.dprint), "print"); });
   root.querySelectorAll("[data-ddl]").forEach(b => b.onclick = e => { e.stopPropagation(); openDocPdf(find(b.dataset.ddl), "download"); });
-  root.querySelectorAll("[data-dsend]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dsend); if (d.sent_at && !confirm(`${d.number} was already sent to ${d.sent_to}. Send it again?`)) return; b.disabled = true; try { await sendDoc(d); } catch (x) { toast(x.message); } b.disabled = false; });
+  root.querySelectorAll("[data-dsend]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dsend); if (d.sent_at && !(await askConfirm({ title: "Send again?", text: `${d.number} was already sent to ${d.sent_to}. Send it again?`, ok: "Send again" }))) return; b.disabled = true; try { await sendDoc(d); } catch (x) { toast(x.message); } b.disabled = false; });
   root.querySelectorAll("[data-dvoid]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dvoid), inv = d.kind === "invoice";
-    const why = prompt(`${inv ? "Cancel" : "Void"} ${d.number}? It stays on file marked ${inv ? "cancelled" : "void"}. Reason:`); if (why === null) return; if (!why.trim()) { toast("Add a reason."); return; }
-    try { await setDocStatus(d, inv ? "cancelled" : "void", why.trim()); toast(`${d.number} ${inv ? "cancelled" : "voided"}.${inv ? "" : " You can issue a new receipt for the payment."}`); } catch (x) { toast(errText(x)); } });
+    const why = await askText({ title: `${inv ? "Cancel" : "Void"} ${d.number}?`, text: `It stays on file marked ${inv ? "cancelled" : "void"}.`, ok: inv ? "Cancel invoice" : "Void receipt", cancel: "Keep it", danger: true }); if (why === null) return;
+    try { await setDocStatus(d, inv ? "cancelled" : "void", why); toast(`${d.number} ${inv ? "cancelled" : "voided"}.${inv ? "" : " You can issue a new receipt for the payment."}`); } catch (x) { toast(errText(x)); } });
   root.querySelectorAll("[data-issue]").forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; const d = await issueReceipt(S.payAll.find(p => p.id === +b.dataset.issue)); if (d) openDocPdf(d, "view"); b.disabled = false; render(); refreshBillTab(); });
 }
 // Create Invoice: for one or more open installments. It never adds charges, and warns when an open invoice already covers them.
@@ -4661,7 +4661,7 @@ function wireInvoiceForm(s0, done) {
     const max = schedOf(s).filter(x => ks.includes(x.k)).reduce((t, x) => t + x.open, 0), amt = Math.round(num($("inv-amt").value) * 100) / 100;
     if (!(amt > 0)) return fail("Enter the amount due."); if (amt > max + 0.005) return fail(`The ticked installments only have ${money2(max)} left. An invoice can't add charges.`);
     const dup = S.docs.find(d => d.kind === "invoice" && d.student_id === s.id && ["unpaid", "partial", "overdue"].includes(invoiceStatus(d)) && ((d.data && d.data.stages) || []).some(k => ks.includes(k)));
-    if (dup && !confirm(`${dup.number} is still open for the same installment. Create another invoice anyway?`)) return;
+    if (dup && !(await askConfirm({ title: "Invoice already open", text: `${dup.number} is still open for the same installment. Create another invoice anyway?`, ok: "Create anyway" }))) return;
     const b = $("inv-go"); b.disabled = true; b.textContent = "Creating…";
     try {
       const labels = schedOf(s).filter(x => ks.includes(x.k)).map(x => x.label);
@@ -4783,7 +4783,7 @@ function wireRequestForm(s0, done) {
     const r = await billCall("request", { student_id: s.id, amount: amt, description: $("rq-desc").value.trim(), stages: [...document.querySelectorAll(".rq-k:checked")].map(c => c.value), due_date: $("rq-due").value || null });
     upsertLocal(S.requests, r.request); return { s, r, url: r.url, amt };
   };
-  $("rq-copy").onclick = async () => { const b = $("rq-copy"); b.disabled = true; try { const x = await make(); if (x) { try { await navigator.clipboard.writeText(x.url); toast("Payment link copied. It works for 30 days."); } catch (e) { prompt("Copy this payment link:", x.url); } done(x.r.request); } } catch (e) { $("rq-err").hidden = false; $("rq-err").textContent = e.message; } b.disabled = false; };
+  $("rq-copy").onclick = async () => { const b = $("rq-copy"); b.disabled = true; try { const x = await make(); if (x) { try { await navigator.clipboard.writeText(x.url); toast("Payment link copied. It works for 30 days."); } catch (e) { await askText({ title: "Copy this payment link", label: "Payment link", value: x.url, rows: 2, required: false, ok: "Done", cancel: "Close" }); } done(x.r.request); } } catch (e) { $("rq-err").hidden = false; $("rq-err").textContent = e.message; } b.disabled = false; };
   $("rq-send").onclick = async () => {
     const email = $("rq-email").checked, sms = $("rq-sms").checked, b = $("rq-send");
     if (!email && !sms) { $("rq-err").hidden = false; $("rq-err").textContent = "Tick Email or Quo SMS, or use Copy Payment Link."; return; }
@@ -4815,8 +4815,8 @@ function requestsTable(list) {
       <td>${st === "open" ? `<span class="doc-acts"><button class="lnk" type="button" data-rqcopy="${r.id}">Copy link</button>${can("payments", 2) ? `<button class="lnk red" type="button" data-rqx="${r.id}">Cancel</button>` : ""}</span>` : ""}</td></tr>`; }).join("")}</tbody></table>`;
 }
 function wireRequests(root) {
-  root.querySelectorAll("[data-rqcopy]").forEach(b => b.onclick = async () => { const r = S.requests.find(x => x.id === +b.dataset.rqcopy); try { await navigator.clipboard.writeText(reqUrl(r)); toast("Payment link copied."); } catch (e) { prompt("Copy this payment link:", reqUrl(r)); } });
-  root.querySelectorAll("[data-rqx]").forEach(b => b.onclick = async () => { if (!confirm("Cancel this payment link? The student won't be able to pay with it.")) return;
+  root.querySelectorAll("[data-rqcopy]").forEach(b => b.onclick = async () => { const r = S.requests.find(x => x.id === +b.dataset.rqcopy); try { await navigator.clipboard.writeText(reqUrl(r)); toast("Payment link copied."); } catch (e) { await askText({ title: "Copy this payment link", label: "Payment link", value: reqUrl(r), rows: 2, required: false, ok: "Done", cancel: "Close" }); } });
+  root.querySelectorAll("[data-rqx]").forEach(b => b.onclick = async () => { if (!(await askConfirm({ title: "Cancel this payment link?", text: "The student won't be able to pay with it.", ok: "Cancel link", cancel: "Keep it", danger: true }))) return;
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
@@ -4841,6 +4841,40 @@ function toast(msg, undo) {
   if (undo) $("undo").onclick = () => { L.innerHTML = ""; undo(); };
   toastTimer = setTimeout(() => { L.innerHTML = ""; }, 6000);
 }
+/* In-app confirm / reason boxes (replace the browser's confirm() and prompt()) */
+function askBox(o) {
+  return new Promise(resolve => {
+    const prev = document.activeElement, wrap = document.createElement("div");
+    wrap.className = "ask-layer";
+    const lines = String(o.text || "").split("\n").filter(Boolean).map(t => `<p>${esc(t)}</p>`).join("");
+    wrap.innerHTML = `<div class="ask-scrim"></div><div class="ask-box" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" aria-describedby="ask-d">
+      <h3 id="ask-t">${esc(o.title || "Are you sure?")}</h3><div id="ask-d" class="ask-text">${lines}</div>
+      ${o.input ? `<label class="ask-field"><span>${esc(o.label || "Reason")}</span><textarea rows="${o.rows || 3}" placeholder="${esc(o.placeholder || "")}">${esc(o.value || "")}</textarea></label><p class="err ask-err" hidden></p>` : ""}
+      <div class="ask-actions"><button type="button" class="ghost" data-a="no">${esc(o.cancel || "Cancel")}</button><button type="button" class="primary${o.danger ? " ask-danger" : ""}" data-a="ok">${esc(o.ok || "OK")}</button></div></div>`;
+    document.body.appendChild(wrap);
+    const box = wrap.querySelector(".ask-box"), ta = wrap.querySelector("textarea"), err = wrap.querySelector(".ask-err");
+    const done = v => { document.removeEventListener("keydown", key, true); wrap.remove(); if (prev && prev.focus) try { prev.focus(); } catch (e) {} resolve(v); };
+    const ok = () => {
+      if (!o.input) return done(true);
+      const v = ta.value.trim();
+      if (o.required !== false && !v) { err.textContent = o.need || "Add a reason to continue."; err.hidden = false; ta.focus(); return; }
+      done(v);
+    };
+    const key = e => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(o.input ? null : false); }
+      else if (e.key === "Enter" && (!ta || o.rows === 1 || e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); ok(); }
+      else if (e.key === "Tab") { const f = [...box.querySelectorAll("textarea,button")]; const i = f.indexOf(document.activeElement); if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); } }
+    };
+    document.addEventListener("keydown", key, true);
+    wrap.querySelector('[data-a="no"]').onclick = () => done(o.input ? null : false);
+    wrap.querySelector(".ask-scrim").onclick = () => done(o.input ? null : false);
+    wrap.querySelector('[data-a="ok"]').onclick = ok;
+    if (ta) ta.oninput = () => { err.hidden = true; };
+    (ta || wrap.querySelector('[data-a="ok"]')).focus();
+  });
+}
+const askConfirm = o => askBox(typeof o === "string" ? { text: o } : o);
+const askText = o => askBox({ ...(typeof o === "string" ? { text: o } : o), input: true });
 async function updateStudent(id, patch) {
   S.localTouch[id] = Date.now();
   const s = S.students.find(x => x.id === id); const before = { ...s };
