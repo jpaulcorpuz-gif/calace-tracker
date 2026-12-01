@@ -457,7 +457,12 @@
   function attendance() {
     const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
     const past = days.filter(d => d.status === "present" || d.status === "absent");
-    const count = k => { const req = days.filter(d => d.kind === k), p = req.filter(d => d.status === "present").length; return `<div><b>${p}</b> of ${req.length}<small>${ATT_KIND[k]} days present</small></div>`; };
+    // Hours: the program's theory / clinical hours spread evenly over the class days on the student's calendar
+    // (e.g. 60 theory hours over 15 theory days = 4 hours a day). The server can send other totals in attendance.hours.
+    const HRS = { theory: 60, clin: 100, ...((A.hours) || {}) };
+    const hrs = n => (Math.round(n * 10) / 10).toLocaleString("en-US");
+    const count = k => { const req = days.filter(d => d.kind === k), p = req.filter(d => d.status === "present").length, per = req.length ? HRS[k] / req.length : 0;
+      return `<div><b>${hrs(p * per)}</b> of ${hrs(HRS[k])} hours<small>${k === "clin" ? "Clinical" : "Theory"} hours attended${req.length ? ` · ${p} of ${req.length} days` : ""}</small></div>`; };
     const absentN = past.filter(d => d.status === "absent").length;
     const today = !A.enabled ? "" : T ? `<div class="card att-today">
         <h2>Today's class</h2><p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
