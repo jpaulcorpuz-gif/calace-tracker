@@ -126,10 +126,12 @@
   }
   const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
   function layout() {
-    if (!TABS.some(t => t[0] === TAB)) TAB = "home";
+    // Withdrawn or dropped students don't get the Attendance tab.
+    const tabs = TABS.filter(([k]) => k !== "attendance" || !(DATA && DATA.student && DATA.student.withdrawn));
+    if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
-    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${TABS.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
+    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
     ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical })[TAB]();
