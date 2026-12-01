@@ -345,7 +345,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "referrals" }, p => benefitChange("referrals", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "refunds" }, p => benefitChange("refunds", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "unmatched_transactions" }, p => benefitChange("unmatched", p))
-    .on("postgres_changes", { event: "*", schema: "public", table: "attendance" }, p => { const r = p.new && p.new.id ? p.new : null; if (S.page === "attendance" && r && r.cohort_id === ATTN.cohort && r.day === ATTN.day && !$("layer").innerHTML && !(document.activeElement && document.activeElement.matches && document.activeElement.matches(".att-note"))) { upsertLocal(ATTN.recs, r); renderAttendance(); } })
+    .on("postgres_changes", { event: "*", schema: "public", table: "attendance" }, p => { const r = p.new && p.new.id ? p.new : null; if (S.page === "attendance" && r && r.cohort_id === ATTN.cohort && r.track === ATTN.track && !$("layer").innerHTML && !document.querySelector(".att-pop")) { upsertLocal(ATTN.recs, r); renderAttendance(); } })
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_documents" }, p => { if (p.eventType === "DELETE") removeLocal(S.docs, p.old.id); else upsertLocal(S.docs, p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
@@ -3364,10 +3364,12 @@ async function loadAttDays() {
   if (!ATTN.days.some(d => d.day === ATTN.day)) { const past = ATTN.days.filter(d => d.day <= ISO_TODAY); ATTN.day = (ATTN.days.find(d => d.day === ISO_TODAY) || past[past.length - 1] || ATTN.days[0] || {}).day || null; }
 }
 async function loadAttRecs() {
-  if (!ATTN.cohort || !ATTN.day) { ATTN.recs = []; return; }
-  const { data, error } = await sb.from("attendance").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).eq("day", ATTN.day);
+  if (!ATTN.cohort) { ATTN.recs = []; return; }
+  const { data, error } = await sb.from("attendance").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track);
   ATTN.recs = data || []; ATTN.missing = !!error;
 }
+// The attendance sheet: one block per clinical facility, students down the side, class days across the top
+// (like the Google Sheets the office used). Click a cell to mark Present / Absent and add a note.
 async function renderAttendance() {
   const w = $("wrap"); if (!w || S.page !== "attendance") return;
   // Same start dates as Class Configuration and the student list: one program at a time, running and upcoming first
@@ -3377,7 +3379,7 @@ async function renderAttendance() {
   const mine = S.cohorts.filter(c => c.program === ATTN.program && (!c.archived || S.students.some(s => s.cohort_id === c.id && !s.dropped)));
   const upcoming = mine.filter(c => ends(c) >= ISO_TODAY).sort((a, b) => a.start_date.localeCompare(b.start_date));
   const done = mine.filter(c => ends(c) < ISO_TODAY).sort((a, b) => b.start_date.localeCompare(a.start_date));
-  if (!mine.some(c => c.id === ATTN.cohort)) { const running = upcoming.filter(c => c.start_date <= ISO_TODAY); ATTN.cohort = ((running[running.length - 1]) || upcoming[0] || done[0] || {}).id || null; ATTN.day = null; }
+  if (!mine.some(c => c.id === ATTN.cohort)) { const running = upcoming.filter(c => c.start_date <= ISO_TODAY); ATTN.cohort = ((running[running.length - 1]) || upcoming[0] || done[0] || {}).id || null; }
   const coh = S.cohorts.find(c => c.id === ATTN.cohort);
   if (ATTN.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
   // Only paid students (any confirmed payment, like the student list's "Paid" filter), grouped by clinical facility.
@@ -3385,27 +3387,30 @@ async function renderAttendance() {
   const nOn = c => S.students.filter(s => s.cohort_id === c.id && paid.has(s.id) && !s.withdrawn && !s.dropped && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track)).length;
   const siteName = s => { const x = siteOf(s); return x ? (x.short_name || x.name) : ""; };
   const copt = c => `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.start_date <= ISO_TODAY && ends(c) >= ISO_TODAY ? " (in progress)" : ""} · ${nOn(c)} ${nOn(c) === 1 ? "student" : "students"}</option>`;
-  w.innerHTML = `<div class="att-page"><p class="small-note">Loading…</p></div>`;
+  if (!w.querySelector(".att-sheet")) w.innerHTML = `<div class="att-page"><p class="small-note">Loading…</p></div>`;
   await loadAttDays(); await loadAttRecs();
   if (S.page !== "attendance") return;
   const edit = can("training", 2), cfg = attCfg();
-  // Theory | Clinicals (| Make-up when the calendar has make-up days), then a date within that kind.
+  // Theory | Clinicals (| Make-up when the calendar has make-up days).
   const grpOf = k => k === "theory" ? "theory" : k === "clin" ? "clin" : "makeup";
   const kindTabs = [["theory", "Theory"], ["clin", "Clinicals"], ["makeup", "Make-up"]].filter(([g]) => g !== "makeup" || ATTN.days.some(d => grpOf(d.kind) === "makeup"));
   if (!ATTN.kind) { const td = ATTN.days.find(d => d.day === ISO_TODAY); ATTN.kind = td ? grpOf(td.kind) : "theory"; }
   if (!kindTabs.some(([g]) => g === ATTN.kind)) ATTN.kind = "theory";
-  const kDays = ATTN.days.filter(d => grpOf(d.kind) === ATTN.kind);
-  if (!kDays.some(d => d.day === ATTN.day)) { const pastK = kDays.filter(d => d.day <= ISO_TODAY); ATTN.day = (kDays.find(d => d.day === ISO_TODAY) || pastK[pastK.length - 1] || kDays[0] || {}).day || null; await loadAttRecs(); }
-  const day = kDays.filter(d => d.day === ATTN.day), kinds = day.map(d => d.kind);
+  const cols = ATTN.days.filter(d => grpOf(d.kind) === ATTN.kind);
   const roster = S.students.filter(s => s.cohort_id === ATTN.cohort && attTrackOf(s) === ATTN.track && !s.dropped && paid.has(s.id))
     .sort((a, b) => (!siteName(a)) - (!siteName(b)) || siteName(a).localeCompare(siteName(b)) || a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
-  const groups = []; roster.forEach(s => { const k = siteName(s) || "No clinical facility yet", g = groups[groups.length - 1]; if (g && g.name === k) g.list.push(s); else groups.push({ name: k, list: [s] }); });
-  const rec = (s, k) => ATTN.recs.find(r => r.student_id === s.id && r.kind === k);
-  const past = ATTN.day && ATTN.day < ISO_TODAY, isToday = ATTN.day === ISO_TODAY;
-  const kindNow = kinds.includes("theory") ? "theory" : kinds.includes("clin") ? "clin" : kinds[0] || "theory";
-  const required = kindNow === "theory" || kindNow === "clin";
-  const statusOf = s => { const r = rec(s, kindNow); return r ? r.status : past && required ? "absent" : "none"; };
-  const counts = { present: 0, absent: 0, none: 0 }; roster.forEach(s => counts[statusOf(s)]++);
+  const groups = []; roster.forEach(s => { const k = siteName(s) || "No clinical facility yet", g = groups[groups.length - 1]; if (g && g.name === k) g.list.push(s); else groups.push({ name: k, site: siteOf(s), list: [s] }); });
+  const rec = (s, d) => ATTN.recs.find(r => r.student_id === s.id && r.day === d.day && r.kind === d.kind);
+  const statusOf = (s, d) => { const r = rec(s, d); return r ? r.status : d.day < ISO_TODAY && (d.kind === "theory" || d.kind === "clin") ? "absent" : d.day === ISO_TODAY ? "open" : "none"; };
+  const sched = ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday";
+  const month = coh ? new Date(coh.start_date + "T00:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
+  const banner = ATTN.kind === "clin" ? "Clinical Attendance" : ATTN.kind === "makeup" ? "Make-up Attendance" : "Theory Attendance";
+  const md = d => { const x = new Date(d + "T00:00:00"); return `${x.getMonth() + 1}/${x.getDate()}`; };
+  const cell = (s, d) => {
+    const r = rec(s, d), st = statusOf(s, d), tip = [fmtDate(d.day), ATT_KINDS[d.kind], st === "present" ? "Present" : st === "absent" ? (r ? "Absent" : "Absent (no check-in)") : st === "open" ? "Today: not checked in yet" : "", r && r.source === "student" && r.checked_in_at ? "Checked in " + new Date(r.checked_in_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "", r && r.note ? "Note: " + r.note : "", r ? "By " + (r.source === "student" ? "student check-in" : r.marked_by) : ""].filter(Boolean).join(" · ");
+    return `<td class="att-c ${st}${r ? "" : " auto"}${d.day === ISO_TODAY ? " today" : ""}${r && r.note ? " noted" : ""}" title="${esc(tip)}"${edit ? ` data-atc="${esc(s.id)}|${d.day}|${d.kind}" tabindex="0" role="button" aria-label="${esc(s.first_name + " " + s.last_name + ": " + tip)}"` : ""}>${st === "present" ? "✓" : st === "absent" ? "A" : ""}</td>`;
+  };
+  const total = s => { const due = cols.filter(d => d.day <= ISO_TODAY && (d.kind === "theory" || d.kind === "clin")); return `${due.filter(d => statusOf(s, d) === "present").length}/${due.length}`; };
   w.innerHTML = `<div class="att-page">
     ${ATTN.missing ? `<p class="warn-note">Run the attendance SQL in Supabase to turn attendance on.</p>` : ""}
     <div class="att-bar">
@@ -3415,40 +3420,61 @@ async function renderAttendance() {
       <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${edit ? "" : " disabled"}>${edit ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
     </div>
     ${ATTN.days.length ? `<div class="att-pick"><div class="tabs" role="group" aria-label="Class type">${kindTabs.map(([g, l]) => `<button type="button" data-atkind="${g}" aria-pressed="${ATTN.kind === g}">${l}</button>`).join("")}</div>
-        ${kDays.length ? `<div class="f att-date"><label for="at-day" class="sr-only">Class day</label><select id="at-day">${kDays.map((d, i) => `<option value="${d.day}"${d.day === ATTN.day ? " selected" : ""}>${esc(fmtDate(d.day))}${d.day === ISO_TODAY ? " · Today" : ""} · Day ${i + 1} of ${kDays.length}${ATTN.kind === "makeup" ? " · " + esc(ATT_KINDS[d.kind]) : d.label ? " · " + esc(d.label) : ""}</option>`).join("")}</select></div>
-          <span class="att-steps"><button class="ghost sm" type="button" data-atstep="-1"${kDays[0].day === ATTN.day ? " disabled" : ""} aria-label="Previous class day">‹</button><button class="ghost sm" type="button" data-atstep="1"${kDays[kDays.length - 1].day === ATTN.day ? " disabled" : ""} aria-label="Next class day">›</button></span>` : `<span class="small-note">No ${esc(kindTabs.find(([g]) => g === ATTN.kind)[1].toLowerCase())} days on this schedule.</span>`}</div>`
+        <span class="att-legend"><i class="att-c present">✓</i> Present <i class="att-c absent">A</i> Absent <i class="att-c absent auto">A</i> No check-in <i class="att-c today"></i> Today${edit ? " · Click a cell to change it" : ""}</span></div>`
       : `<div class="empty bill-empty"><h3>No class days</h3><p>This start date has no theory or clinical days for this schedule in the class calendar.</p></div>`}
-    ${ATTN.day ? `<div class="att-head"><h2>${esc(longDay2(ATTN.day))} · ${esc(kinds.map(k => ATT_KINDS[k]).join(" + "))}${isToday ? ' <span class="pill go">Today</span>' : ""}</h2>
-        <div class="att-counts"><span class="pill ok">${counts.present} present</span><span class="pill hold">${counts.absent} absent</span>${counts.none ? `<span class="pill off">${counts.none} ${kindNow === "theory" && !past ? "not checked in yet" : "not marked"}</span>` : ""}</div>
-        ${edit && roster.length ? `<span class="bill-btns"><button class="ghost" type="button" id="at-allp">Mark everyone present</button>${past || isToday ? `<button class="ghost" type="button" id="at-resta">Mark the rest absent</button>` : ""}</span>` : ""}</div>
-      ${kindNow === "theory" ? `<p class="small-note">Theory: students check in from the Student Portal${isToday ? " today" : ""}. ${past ? "Anyone without a check-in counts as absent." : ""} You can change anyone below.</p>` : kindNow === "clin" ? `<p class="small-note">Clinical day: mark attendance here. ${past ? "Anyone not marked counts as absent." : ""}</p>` : `<p class="small-note">Make-up day: only students who attend need to be marked.</p>`}
-      <div class="ov-tablewrap"><table class="ledger-table att-table"><thead><tr><th>Student</th><th>Attendance</th><th>Checked in</th><th>Note</th><th>Marked by</th></tr></thead><tbody>
-      ${groups.map(g => { const pres = g.list.filter(s => statusOf(s) === "present").length;
-        return `<tr class="att-grp"><th colspan="5">${esc(g.name)}<small>${g.list.length} ${g.list.length === 1 ? "student" : "students"} · ${pres} present</small></th></tr>` + g.list.map(s => { const r = rec(s, kindNow), st = statusOf(s);
-        return `<tr data-ats="${esc(s.id)}"><td><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>${s.withdrawn ? "<small>Withdrawn</small>" : ""}</td>
-          <td>${edit ? `<div class="att-seg" role="radiogroup" aria-label="Attendance for ${esc(s.first_name)}"><button type="button" role="radio" data-atset="present" aria-checked="${st === "present"}">Present</button><button type="button" role="radio" data-atset="absent" aria-checked="${st === "absent"}">Absent</button></div>${!r && st === "absent" ? "<small>No check-in</small>" : ""}`
-            : `<span class="pill ${st === "present" ? "ok" : st === "absent" ? "hold" : "off"}">${st === "present" ? "Present" : st === "absent" ? "Absent" : "Not marked"}</span>`}</td>
-          <td>${r && r.source === "student" && r.checked_in_at ? esc(new Date(r.checked_in_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })) : "—"}</td>
-          <td>${edit ? `<input class="att-note" data-atnote="1" value="${esc((r && r.note) || "")}" placeholder="Add a note" aria-label="Note for ${esc(s.first_name)}">` : esc((r && r.note) || "")}</td>
-          <td><small>${r ? esc(r.source === "student" ? "Student check-in" : r.marked_by) : ""}</small></td></tr>`; }).join(""); }).join("") || `<tr><td colspan="5">No paid students on this start date and schedule.</td></tr>`}</tbody></table></div>` : ""}
+    ${cols.length && groups.length ? groups.map(g => `<div class="att-sheet">
+      <div class="ov-tablewrap att-scroll"><table class="att-grid">
+        <thead>
+          <tr><th class="att-title" colspan="3">${esc(month)} - ${esc(g.name === "No clinical facility yet" ? "" : g.name + " ")}${esc(sched)}</th><th class="att-banner" colspan="${cols.length + 1}">${banner}</th></tr>
+          <tr><th class="att-site" colspan="3">Clinical Site: ${esc(g.site ? (g.site.name || g.site.short_name) : "Not assigned yet")}</th><th class="att-banner-sub" colspan="${cols.length + 1}">${g.list.length} ${g.list.length === 1 ? "student" : "students"}</th></tr>
+          <tr class="att-cols"><th class="c-id">Student ID</th><th class="c-ln">Last Name</th><th class="c-fn">First Name</th>${cols.map(d => `<th class="att-d${d.day === ISO_TODAY ? " today" : ""}" title="${esc(fmtDate(d.day) + " · " + ATT_KINDS[d.kind] + (d.label ? " · " + d.label : ""))}"${edit && d.day <= ISO_TODAY ? ` data-atcol="${d.day}|${d.kind}" role="button" tabindex="0"` : ""}>${md(d.day)}</th>`).join("")}<th class="att-tot">Present</th></tr>
+        </thead>
+        <tbody>${g.list.map(s => `<tr><td class="c-id">${esc(s.student_code || "")}</td><td class="c-ln"><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name)}</button></td><td class="c-fn">${esc(s.first_name)}${s.withdrawn ? " <small>(withdrawn)</small>" : ""}</td>${cols.map(d => cell(s, d)).join("")}<td class="att-tot">${total(s)}</td></tr>`).join("")}</tbody>
+      </table></div></div>`).join("")
+      : cols.length ? `<div class="empty bill-empty"><h3>No paid students</h3><p>No paid students on this start date and schedule yet.</p></div>` : ATTN.days.length ? `<p class="small-note">No ${esc(kindTabs.find(([g]) => g === ATTN.kind)[1].toLowerCase())} days on this schedule.</p>` : ""}
+    ${edit && cols.length && groups.length ? `<p class="small-note">Theory: students check in from the Student Portal; a past class with no check-in shows A. Clinicals: click a cell, or click a date to mark everyone on it. Hover a cell for who marked it and any note.</p>` : ""}
   </div>`;
-  wireAttendance(roster, kindNow);
+  wireAttendance(roster);
+  const t = w.querySelector(".att-d.today"); if (t) w.querySelectorAll(".att-scroll").forEach(sc => { const x = sc.querySelector(".att-d.today"); if (x) sc.scrollLeft = Math.max(0, x.offsetLeft - sc.clientWidth / 2); });
 }
-async function saveAtt(s, kind, patch) {
-  const prev = ATTN.recs.find(r => r.student_id === s.id && r.kind === kind);
-  const row = { student_id: s.id, cohort_id: ATTN.cohort, track: ATTN.track, day: ATTN.day, kind, status: patch.status || (prev && prev.status) || "present", note: patch.note !== undefined ? (patch.note || null) : (prev && prev.note) || null,
-    source: patch.status && (!prev || prev.status !== patch.status) ? "staff" : (prev && prev.source) || "staff", marked_by: patch.status ? S.me.email : (prev && prev.marked_by) || S.me.email };
+async function saveAtt(s, d, patch) {
+  const prev = ATTN.recs.find(r => r.student_id === s.id && r.day === d.day && r.kind === d.kind);
+  const row = { student_id: s.id, cohort_id: ATTN.cohort, track: ATTN.track, day: d.day, kind: d.kind, status: patch.status || (prev && prev.status) || "present", note: patch.note !== undefined ? (patch.note || null) : (prev && prev.note) || null,
+    source: patch.status && (!prev || prev.status !== patch.status) ? "staff" : (prev && prev.source) || "staff", marked_by: patch.status && (!prev || prev.status !== patch.status) ? S.me.email : (prev && prev.marked_by) || S.me.email };
   const { data, error } = await sb.from("attendance").upsert(row, { onConflict: "student_id,day,kind" }).select().single();
   if (error) throw error; upsertLocal(ATTN.recs, data); return data;
 }
-function wireAttendance(roster, kind) {
+// Small editor for one cell: Present / Absent and a note.
+function attCellEditor(td) {
+  document.querySelectorAll(".att-pop").forEach(p => p.remove());
+  const [sid, day, kind] = td.dataset.atc.split("|"), s = S.students.find(x => x.id === sid), d = { day, kind };
+  const r = ATTN.recs.find(x => x.student_id === sid && x.day === day && x.kind === kind);
+  const pop = document.createElement("div"); pop.className = "att-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Attendance for " + s.first_name);
+  pop.innerHTML = `<b>${esc(s.first_name + " " + s.last_name)}</b><small>${esc(fmtDate(day) + " · " + ATT_KINDS[kind])}</small>
+    <div class="att-seg"><button type="button" data-p="present" aria-checked="${r && r.status === "present"}">Present</button><button type="button" data-p="absent" aria-checked="${r && r.status === "absent"}">Absent</button></div>
+    <input class="att-note" placeholder="Note (optional)" value="${esc((r && r.note) || "")}" aria-label="Note">
+    <div class="att-pop-acts"><button class="primary sm" type="button" data-p="save">Save</button><button class="ghost sm" type="button" data-p="x">Cancel</button></div>`;
+  document.body.appendChild(pop);
+  const rc = td.getBoundingClientRect(); pop.style.top = (window.scrollY + rc.bottom + 6) + "px"; pop.style.left = Math.max(8, Math.min(window.scrollX + rc.left - 80, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8)) + "px";
+  let status = r ? r.status : null;
+  pop.querySelectorAll('[data-p="present"],[data-p="absent"]').forEach(b => b.onclick = () => { status = b.dataset.p; pop.querySelectorAll(".att-seg button").forEach(x => x.setAttribute("aria-checked", x === b)); });
+  const close = () => { pop.remove(); document.removeEventListener("mousedown", out, true); td.focus(); };
+  const out = e => { if (!pop.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener("mousedown", out, true), 0);
+  pop.querySelector('[data-p="x"]').onclick = close;
+  pop.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  pop.querySelector('[data-p="save"]').onclick = async () => {
+    if (!status) { toast("Choose Present or Absent."); return; }
+    try { await saveAtt(s, d, { status, note: pop.querySelector(".att-note").value.trim() }); close(); renderAttendance(); } catch (e) { toast(errText(e)); }
+  };
+  (pop.querySelector('[aria-checked="true"]') || pop.querySelector('[data-p="present"]')).focus();
+}
+function wireAttendance(roster) {
   const w = $("wrap");
-  if ($("at-prog")) $("at-prog").onchange = e => { ATTN.program = e.target.value; ATTN.cohort = null; ATTN.day = null; renderAttendance(); };
-  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value || null; ATTN.day = null; renderAttendance(); };
-  if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; ATTN.day = null; renderAttendance(); };
-  w.querySelectorAll("[data-atkind]").forEach(b => b.onclick = () => { if (ATTN.kind === b.dataset.atkind) return; ATTN.kind = b.dataset.atkind; ATTN.day = null; renderAttendance(); });
-  if ($("at-day")) $("at-day").onchange = e => { ATTN.day = e.target.value; renderAttendance(); };
-  w.querySelectorAll("[data-atstep]").forEach(b => b.onclick = () => { const o = [...$("at-day").options], i = o.findIndex(x => x.selected) + +b.dataset.atstep; if (o[i]) { ATTN.day = o[i].value; renderAttendance(); } });
+  if ($("at-prog")) $("at-prog").onchange = e => { ATTN.program = e.target.value; ATTN.cohort = null; renderAttendance(); };
+  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value || null; renderAttendance(); };
+  if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; renderAttendance(); };
+  w.querySelectorAll("[data-atkind]").forEach(b => b.onclick = () => { if (ATTN.kind === b.dataset.atkind) return; ATTN.kind = b.dataset.atkind; renderAttendance(); });
   w.querySelectorAll("[data-bstu]").forEach(b => b.onclick = () => openDrawer(b.dataset.bstu, "profile"));
   if ($("at-zsave")) $("at-zsave").onclick = async () => {
     const url = $("at-zoom").value.trim();
@@ -3458,24 +3484,16 @@ function wireAttendance(roster, kind) {
     if (error) { toast(errText(error)); return; }
     S.settings.attendance = value; toast(url ? "Zoom link saved. Students see it after they check in." : "Zoom link removed.");
   };
-  w.querySelectorAll("[data-atset]").forEach(b => b.onclick = async () => {
-    const s = S.students.find(x => x.id === b.closest("[data-ats]").dataset.ats), status = b.dataset.atset;
-    try { await saveAtt(s, kind, { status }); renderAttendance(); } catch (e) { toast(errText(e)); }
-  });
-  w.querySelectorAll("[data-atnote]").forEach(i => i.onchange = async () => {
-    const s = S.students.find(x => x.id === i.closest("[data-ats]").dataset.ats);
-    if (!ATTN.recs.some(r => r.student_id === s.id && r.kind === kind)) { toast(`Mark ${s.first_name} Present or Absent first, then add the note.`); i.value = ""; return; }
-    try { await saveAtt(s, kind, { note: i.value.trim() }); toast("Note saved."); } catch (e) { toast(errText(e)); }
-  });
-  const bulk = async (status, onlyUnmarked) => {
-    const list = roster.filter(s => !s.withdrawn && (!onlyUnmarked || !ATTN.recs.some(r => r.student_id === s.id && r.kind === kind)));
-    if (!list.length) { toast("Nothing to change."); return; }
-    if (!confirm(`Mark ${list.length} ${list.length === 1 ? "student" : "students"} ${status}?`)) return;
-    try { for (const s of list) await saveAtt(s, kind, { status }); toast(`${list.length} marked ${status}.`); } catch (e) { toast(errText(e)); }
+  w.querySelectorAll("[data-atc]").forEach(td => { td.onclick = () => attCellEditor(td); td.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); attCellEditor(td); } }; });
+  // Click a date: mark everyone in that column who has nothing recorded yet as present (handy for clinical days).
+  w.querySelectorAll("[data-atcol]").forEach(th => { const go = async () => {
+    const [day, kind] = th.dataset.atcol.split("|"), d = { day, kind };
+    const list = roster.filter(s => !s.withdrawn && !ATTN.recs.some(r => r.student_id === s.id && r.day === day && r.kind === kind));
+    if (!list.length) { toast("Everyone on " + fmtDate(day) + " is already marked."); return; }
+    if (!confirm(`Mark ${list.length} ${list.length === 1 ? "student" : "students"} with nothing recorded on ${fmtDate(day)} as present?`)) return;
+    try { for (const s of list) await saveAtt(s, d, { status: "present" }); toast(`${list.length} marked present on ${fmtDate(day)}.`); } catch (e) { toast(errText(e)); }
     renderAttendance();
-  };
-  if ($("at-allp")) $("at-allp").onclick = () => bulk("present", false);
-  if ($("at-resta")) $("at-resta").onclick = () => bulk("absent", true);
+  }; th.onclick = go; th.onkeydown = e => { if (e.key === "Enter") go(); }; });
 }
 
 /* ---------------- Billing & Payments ----------------
