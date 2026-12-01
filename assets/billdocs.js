@@ -90,7 +90,9 @@ async function docPdf(d, cfgIn) {
   y -= 24;
   // Totals
   const line = (l, v, bold) => { txt(l, L + 6, y, { size: 10.5, bold }); txt(v, Rr - 6, y, { size: 10.5, bold, right: true }); y -= 17; };
-  line("Program tuition", m2(D.tuition)); line("Discounts / credits", m2(D.credits || 0)); line("Total paid to date", m2(D.paid), true);
+  line("Program tuition", m2(D.tuition)); if (num(D.charges) > 0) line("Additional charges", m2(D.charges));
+  line("Discounts / credits", num(D.credits) > 0 ? "-" + m2(D.credits) : m2(0)); line("Total paid to date", m2(D.paid), true);
+  if (num(D.credit) > 0) line("Credit on account", m2(D.credit));
   // Remaining balance
   y -= 4; page.drawRectangle({ x: L, y: y - 38, width: Rr - L, height: 44, color: NAVY });
   txt("REMAINING BALANCE", L + 14, y - 20, { bold: true, size: 11, color: rgb(1, 1, 1) });

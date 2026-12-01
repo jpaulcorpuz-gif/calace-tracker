@@ -130,7 +130,10 @@ async function dashboard(req: Request) {
   const STAGES: [string, string][] = [["registration", "Registration"], ["reg_balance", "Registration balance"], ["first_partial", "1st partial payment"], ["final", "Final payment"]];
   const paidBy = (k: string) => (pays ?? []).filter(p => p.stage === k).reduce((t2, p) => t2 + Number(p.amount || 0), 0);
   const stages = STAGES.filter(([k]) => Number(plan[k] || 0) > 0).map(([k, label]) => { const due = Number(plan[k]), paid = paidBy(k); return { key: k, label, due, paid, open: Math.max(0, due - paid) }; });
-  const total = stages.reduce((a, x) => a + x.due, 0), paidTotal = (pays ?? []).reduce((a, p) => a + Number(p.amount || 0), 0), balance = Math.max(0, total - paidTotal);
+  // Fees, add-ons, discounts and credits (Billing part 4) change what is owed; tuition and the plan stay the same.
+  const { data: adj } = await db.from("billing_adjustments").select("kind, amount").eq("student_id", s.id).eq("status", "active");
+  const adjNet = (adj ?? []).reduce((a, x) => a + (x.kind === "charge" ? 1 : -1) * Number(x.amount || 0), 0);
+  const total = Math.round((stages.reduce((a, x) => a + x.due, 0) + adjNet) * 100) / 100, paidTotal = (pays ?? []).reduce((a, p) => a + Number(p.amount || 0), 0), balance = Math.max(0, Math.round((total - paidTotal) * 100) / 100);
   const next = stages.find(x => x.open > 0);
   const opts: { label: string; amount: number; link: string }[] = [];
   if (next && balance > 0) {

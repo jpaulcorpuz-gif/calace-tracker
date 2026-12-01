@@ -722,3 +722,21 @@ button.sm{height:30px;padding:0 10px;font-size:12.5px}
 .bill-btns{display:inline-flex;gap:8px;flex-wrap:wrap}
 .ok-text{color:var(--ok)}
 .bill-set h3 small.red,.bill-set h3 small.ok-text{font-weight:700}
+
+/* Billing part 4: Promotions & Benefits, Bring a Friend */
+.bn-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.bn-head h2{margin:0}
+.bn-list span{display:block;font-size:12.5px;line-height:1.45}
+.bn-card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px;background:var(--sheet)}
+.bn-card .bn-head{margin-bottom:6px}.bn-card .bn-head .muted{flex:1;font-size:12.5px}
+.bn-card .ledger-table td{padding:6px 8px}
+.bn-apply{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px}
+.bn-apply input{flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit}
+.bn-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--paper)}
+.bn-row select,.bn-row input{padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink);font:inherit}
+.bn-row .bn-label{flex:1;min-width:180px}
+.bn-num{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--muted)}
+.bn-num input{width:84px}
+tr.bn-void td{color:var(--muted);text-decoration:line-through}
+tr.bn-void td small{text-decoration:none}
+@media (max-width:600px){.bn-row .bn-label{min-width:100%}}

@@ -44,7 +44,7 @@ const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "nume
 const cents = (n: number) => Math.round(n * 100);
 const money = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const STAGES = ["registration", "reg_balance", "first_partial", "final"];
-const NAMES: Record<string, string> = { registration: "Registration", reg_balance: "Registration balance", first_partial: "First installment", final: "Final installment" };
+const NAMES: Record<string, string> = { registration: "Registration", reg_balance: "Registration balance", first_partial: "First installment", final: "Final installment", charges: "Additional charges" };
 const METHOD: Record<string, string> = { stripe: "Card via Stripe", zelle: "Zelle", cash: "Cash", check: "Check", terminal: "Terminal" };
 
 // ---------------------------------------------------------------- who is calling
@@ -79,9 +79,13 @@ async function settings() {
 const addDays = (d: string, n: number) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 async function account(s: Record<string, any>) {
   const { plans, billing } = await settings();
-  const [{ data: c }, { data: pays }] = await Promise.all([
+  const [{ data: c }, { data: pays }, { data: adj }] = await Promise.all([
     s.cohort_id ? db.from("cohorts").select("start_date, weekday_end, weekend_end").eq("id", s.cohort_id).maybeSingle() : Promise.resolve({ data: null }),
-    db.from("payments").select("id, stage, amount, method, paid_on, created_at, status, reference, description, stripe_event_id, verified_by, created_by").eq("student_id", s.id).order("paid_on")]);
+    db.from("payments").select("id, stage, amount, method, paid_on, created_at, status, reference, description, stripe_event_id, verified_by, created_by").eq("student_id", s.id).order("paid_on"),
+    db.from("billing_adjustments").select("kind, label, amount, due_date, created_at").eq("student_id", s.id).eq("status", "active")]);   // empty until the part 4 SQL is run
+  const adjs = (adj ?? []) as { kind: string; label: string; amount: number; due_date: string | null; created_at: string }[];
+  const sumK = (k: string) => adjs.filter(x => x.kind === k).reduce((t, x) => t + Number(x.amount), 0);
+  const charges = sumK("charge"), reductions = sumK("discount") + sumK("credit");
   const plan = plans[s.pay_plan] ?? {}, rules = (billing.due ?? {}) as Record<string, string>, own = (s.pay_due ?? {}) as Record<string, string>;
   const end = s.end_date || (c ? ((s.schedule === "weekend" && c.weekend_end) || c.weekday_end || c.weekend_end) : null);
   const dueOf = (k: string) => {
@@ -95,22 +99,30 @@ async function account(s: Record<string, any>) {
   const ok = (pays ?? []).filter(p => (p.status ?? "confirmed") === "confirmed");
   const paidFor = (k: string) => ok.filter(p => p.stage === k).reduce((t, p) => t + Number(p.amount), 0);
   const t = today();
-  const sch = STAGES.filter(k => Number(plan[k] ?? 0) > 0).map(k => {
-    const amount = Number(plan[k]), paid = paidFor(k), open = Math.max(0, Math.round((amount - paid) * 100) / 100), due = dueOf(k);
+  // Same rule as the tracker (schedOf): discounts and credits come off the remaining installments, last one first,
+  // then off additional charges; whatever is left over is a credit on the account. Tuition itself never changes.
+  const base = STAGES.filter(k => Number(plan[k] ?? 0) > 0).map(k => ({ k, label: NAMES[k], amount: Number(plan[k]), due: dueOf(k) as string | null }));
+  if (charges > 0) base.push({ k: "charges", label: "Additional charges", amount: charges, due: adjs.filter(x => x.kind === "charge").map(x => x.due_date || String(x.created_at).slice(0, 10)).sort()[0] ?? null });
+  let cut = cents(reductions);
+  const order = [...base.filter(r => r.k !== "charges").reverse(), ...base.filter(r => r.k === "charges")];
+  for (const r of order) { if (cut <= 0) break; const room = Math.max(0, cents(r.amount) - cents(paidFor(r.k))), take = Math.min(cut, room); r.amount = (cents(r.amount) - take) / 100; cut -= take; }
+  const sch = base.map(({ k, label, amount, due }) => {
+    const paid = paidFor(k), open = Math.max(0, Math.round((amount - paid) * 100) / 100);
     const pending = (pays ?? []).filter(p => p.stage === k && p.status === "pending").reduce((x, p) => x + Number(p.amount), 0);
     const last = ok.filter(p => p.stage === k).map(p => p.paid_on || String(p.created_at).slice(0, 10)).sort().pop() ?? null;
-    return { k, label: NAMES[k], amount, paid, open, due, paid_on: open <= 0 ? last : null, pending,
+    return { k, label, amount, paid, open, due, paid_on: open <= 0 ? last : null, pending,
       status: open <= 0 ? "paid" : pending >= open ? "pending" : due && due < t ? "overdue" : paid > 0 ? "partial" : "upcoming" };
   });
-  const tuition = sch.reduce((x, r) => x + r.amount, 0), paid = ok.reduce((x, p) => x + Number(p.amount), 0);
-  const balance = Math.max(0, Math.round((tuition - paid) * 100) / 100), next = sch.find(r => r.open > 0) ?? null;
-  return { s, c, sch, tuition, paid, balance, next, pays: pays ?? [], billing };
+  const tuition = STAGES.reduce((x, k) => x + Number(plan[k] ?? 0), 0), paid = ok.reduce((x, p) => x + Number(p.amount), 0);
+  const total = Math.round((tuition + charges - reductions) * 100) / 100;
+  const balance = Math.max(0, Math.round((total - paid) * 100) / 100), credit = Math.max(0, Math.round((paid - total) * 100) / 100), next = sch.find(r => r.open > 0) ?? null;
+  return { s, c, sch, tuition, charges, reductions, adjs, paid, balance, credit, next, pays: pays ?? [], billing };
 }
 function snapshot(a: Awaited<ReturnType<typeof account>>, by: string) {
   const s = a.s, b = a.billing, docs = b.docs ?? {};
   return {
     student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code ?? "", email: s.email ?? "", program: "Certified Nursing Assistant (CNA)", track: s.program === "in_person" ? "In-Person program" : "Hybrid program", start: a.c?.start_date ?? null },
-    tuition: a.tuition, credits: 0, paid: a.paid, balance: a.balance,
+    tuition: a.tuition, charges: a.charges, credits: a.reductions, paid: a.paid, balance: a.balance, credit: a.credit,
     schedule: a.sch.map(r => ({ label: r.label, due: r.due, paid_on: r.paid_on, amount: r.amount, status: r.status === "paid" ? "Paid" : r.status === "overdue" ? "Overdue" : r.status === "pending" ? "Verifying" : r.status === "partial" ? "Partly paid" : "Due" })),
     history: a.pays.filter(p => (p.status ?? "confirmed") === "confirmed").map(p => ({ date: p.paid_on || String(p.created_at).slice(0, 10), label: p.description || NAMES[p.stage], method: METHOD[p.method] ?? "", ref: p.reference ?? "", amount: Number(p.amount) })),
     next: a.next ? { label: a.next.label, due: a.next.due, amount: a.next.open } : null,
@@ -195,7 +207,7 @@ async function request(req: Request) {
   if (!s) throw new HttpError(404, "Student not found.");
   const a = await account(s), amount = Math.round(Number(d.amount) * 100) / 100; checkAmount(a, amount);
   const desc = String(d.description ?? "").trim().slice(0, 120) || "Payment toward balance";
-  const { data: r, error } = await db.from("payment_requests").insert({ student_id: s.id, amount, description: desc, stages: Array.isArray(d.stages) ? d.stages.filter((k: string) => STAGES.includes(k)) : [],
+  const { data: r, error } = await db.from("payment_requests").insert({ student_id: s.id, amount, description: desc, stages: Array.isArray(d.stages) ? d.stages.filter((k: string) => STAGES.includes(k) || k === "charges") : [],
     due_date: /^\d{4}-\d{2}-\d{2}$/.test(String(d.due_date ?? "")) ? d.due_date : null, invoice_id: d.invoice_id ?? null, created_by: me.email }).select().single();
   if (error) throw new HttpError(500, error.message);
   await db.from("activity_log").insert({ user_email: me.email, action: "Payment requested", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${money(amount)} · ${desc}` });
@@ -277,11 +289,20 @@ async function mailReceipt(s: Record<string, any>, number: string, amount: numbe
 // ---------------------------------------------------------------- the student's billing page
 async function accountRoute(req: Request) {
   const s = await studentMe(req), a = await account(s), b = a.billing;
-  const [{ data: docs }, { data: reqs }] = await Promise.all([
+  const [{ data: docs }, { data: reqs }, { data: promos }, { data: refs }] = await Promise.all([
     db.from("billing_documents").select("id, kind, number, issue_date, due_date, amount, status, sent_at").eq("student_id", s.id).neq("status", "draft").order("id", { ascending: false }),
-    db.from("payment_requests").select("token, amount, description, due_date, status, expires_at").eq("student_id", s.id).eq("status", "open").gt("expires_at", new Date().toISOString())]);
+    db.from("payment_requests").select("token, amount, description, due_date, status, expires_at").eq("student_id", s.id).eq("status", "open").gt("expires_at", new Date().toISOString()),
+    db.from("student_promotions").select("code, data, items, applied_at").eq("student_id", s.id).eq("status", "applied"),
+    db.from("referrals").select("referrer_id, referred_id, amount, status").or(`referrer_id.eq.${s.id},referred_id.eq.${s.id}`).neq("status", "void")]);
+  // Bring a Friend: only the friend's first name is shown to the student.
+  const friendIds = (refs ?? []).map(r => r.referrer_id === s.id ? r.referred_id : r.referrer_id);
+  const { data: friends } = friendIds.length ? await db.from("students").select("id, first_name").in("id", friendIds) : { data: [] };
+  const fname = (id: string) => (friends ?? []).find(f => f.id === id)?.first_name ?? "your friend";
   return json(req, {
-    tuition: a.tuition, paid: a.paid, balance: a.balance, pending: a.pays.filter(p => p.status === "pending").reduce((t, p) => t + Number(p.amount), 0),
+    tuition: a.tuition, charges: a.charges, reductions: a.reductions, credit: a.credit, paid: a.paid, balance: a.balance, pending: a.pays.filter(p => p.status === "pending").reduce((t, p) => t + Number(p.amount), 0),
+    adjustments: a.adjs.map(x => ({ kind: x.kind, label: x.label, amount: Number(x.amount) })),
+    promotions: (promos ?? []).map(p => ({ code: p.code, name: p.data?.name ?? "", items: (p.items ?? []).map((i: Record<string, string>) => ({ label: i.label, status: i.status })) })),
+    referrals: (refs ?? []).map(r => ({ role: r.referrer_id === s.id ? "referrer" : "referred", friend: fname(r.referrer_id === s.id ? r.referred_id : r.referrer_id), amount: Number(r.amount), status: r.status })),
     schedule: a.sch.map(r => ({ key: r.k, label: r.label, amount: r.amount, paid: r.paid, open: r.open, due: r.due, status: r.status })),
     next: a.next ? { label: a.next.label, amount: a.next.open, due: a.next.due } : null,
     history: a.pays.filter(p => p.status !== "rejected").map(p => ({ date: p.paid_on || String(p.created_at).slice(0, 10), label: p.description || NAMES[p.stage], method: METHOD[p.method] ?? "", amount: Number(p.amount), status: p.status ?? "confirmed", ref: p.reference ?? "" })),

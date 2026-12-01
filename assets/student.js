@@ -218,10 +218,10 @@
   async function payments(refresh) {
     if (!BILL || refresh) { pane(`<div class="card"><p class="muted">Loading your billing…</p></div>`); try { BILL = await bapi("account"); } catch (e) { pane(`<div class="card"><h2>Billing</h2><p class="err">${esc(e.message)}</p></div>`); return; } }
     if (TAB !== "payments") return;
-    const b = BILL, pct = b.tuition ? Math.min(100, Math.round(b.paid / b.tuition * 100)) : 0;
+    const b = BILL, total = Math.round(((b.tuition || 0) + (b.charges || 0) - (b.reductions || 0)) * 100) / 100, pct = total > 0 ? Math.min(100, Math.round(b.paid / total * 100)) : 0;
     const tabs = [["pay", "My Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"]];
     const head = `<div class="card"><h2>Billing &amp; Payments</h2>
-      <div class="paybar"><div><b>${money2(b.paid)}</b> paid of ${money2(b.tuition)} tuition</div><div class="bar"><i style="width:${pct}%"></i></div><div>${b.balance > 0 ? `<b>${money2(b.balance)}</b> balance` : `<b class="okc">Paid in full</b>`}${b.pending ? ` · ${money2(b.pending)} being verified` : ""}</div></div>
+      <div class="paybar"><div><b>${money2(b.paid)}</b> paid of ${money2(total)}${total !== b.tuition ? ` <small class="muted">(tuition ${money2(b.tuition)}${b.charges ? " + " + money2(b.charges) + " charges" : ""}${b.reductions ? " − " + money2(b.reductions) + " discounts &amp; credits" : ""})</small>` : " tuition"}</div><div class="bar"><i style="width:${pct}%"></i></div><div>${b.balance > 0 ? `<b>${money2(b.balance)}</b> balance` : `<b class="okc">Paid in full</b>`}${b.pending ? ` · ${money2(b.pending)} being verified` : ""}</div></div>
       <div class="seg2 btabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-btab="${k}" aria-selected="${BTAB === k}">${l}</button>`).join("")}</div></div>`;
     let body = "";
     if (BTAB === "pay") {
@@ -242,7 +242,13 @@
           ${h.cash_check ? `<button type="button" data-pm="office" aria-checked="${PAYM === "office"}" role="radio">Cash or check</button>` : ""}</div>
         <div id="paybox">${payBox(amt)}</div></div>` : `<div class="card"><h2>All paid</h2><p class="muted">Your tuition is paid in full. Thank you!</p></div>`;
       const hist = `<div class="card"><h2>Payment history</h2>${b.history.length ? `<table class="tbl"><thead><tr><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${b.history.slice().reverse().map(x => `<tr><td>${esc(shortDate(x.date))}</td><td>${esc(x.label)}${x.status === "pending" ? ` <small class="warnc">Verifying</small>` : x.status !== "confirmed" ? ` <small class="badc">${esc(x.status)}</small>` : ""}</td><td>${esc(x.method)}</td><td class="r">${money2(x.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No payments recorded yet.</p>`}</div>`;
-      body = links + pay + sched + hist;
+      const IST = { pending: "Coming soon", provided: "Received", claimed: "Claimed", not_applicable: "Not applicable", not_selected: "Not selected", selected: "Added", declined: "Declined" }, RST = { pending: "Waiting until you both complete the program", qualified: "Qualified: credit coming", redeemed: "Credit applied" };
+      const ben = (b.promotions || []).length || (b.adjustments || []).length || (b.referrals || []).length ? `<div class="card"><h2>Promotions &amp; credits</h2>
+        ${(b.promotions || []).map(p => `<p><b>${esc(p.code)}</b>${p.name ? " · " + esc(p.name) : ""}</p>${p.items.length ? `<table class="tbl"><tbody>${p.items.map(i => `<tr><td>${esc(i.label)}</td><td>${esc(IST[i.status] || i.status)}</td></tr>`).join("")}</tbody></table>` : ""}`).join("")}
+        ${(b.adjustments || []).length ? `<table class="tbl"><tbody>${b.adjustments.map(x => `<tr><td>${esc(x.label)}</td><td class="r">${x.kind === "charge" ? "" : "−"}${money2(x.amount)}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${(b.referrals || []).map(r => `<p class="muted">Bring a Friend ${r.role === "referrer" ? "with " + esc(r.friend) : "(referred by " + esc(r.friend) + ")"}: ${money2(r.amount)} credit · ${esc(RST[r.status] || r.status)}</p>`).join("")}
+        ${b.credit > 0 ? `<p class="muted">You have a ${money2(b.credit)} credit on your account. CAL ACE will contact you about it.</p>` : ""}</div>` : "";
+      body = links + pay + sched + ben + hist;
     } else {
       const kinds = BTAB === "invoices" ? ["invoice"] : ["receipt", "statement"];
       const list = b.documents.filter(d => kinds.includes(d.kind));
