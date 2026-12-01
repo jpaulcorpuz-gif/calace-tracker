@@ -219,7 +219,8 @@
     if (!BILL || refresh) { pane(`<div class="card"><p class="muted">Loading your billing…</p></div>`); try { BILL = await bapi("account"); } catch (e) { pane(`<div class="card"><h2>Billing</h2><p class="err">${esc(e.message)}</p></div>`); return; } }
     if (TAB !== "payments") return;
     const b = BILL, total = Math.round(((b.tuition || 0) + (b.charges || 0) - (b.reductions || 0)) * 100) / 100, pct = total > 0 ? Math.min(100, Math.round(b.paid / total * 100)) : 0;
-    const tabs = [["pay", "My Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"]];
+    const tabs = [["pay", "My Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"]].concat(b.refund && b.refund.enabled ? [["refund", "Refund estimate"]] : []);
+    if (BTAB === "refund" && !window.CalaceDocs) { try { await loadScript(BASE + "billdocs.js"); } catch (e) {} }
     const head = `<div class="card"><h2>Billing &amp; Payments</h2>
       <div class="paybar"><div><b>${money2(b.paid)}</b> paid of ${money2(total)}${total !== b.tuition ? ` <small class="muted">(tuition ${money2(b.tuition)}${b.charges ? " + " + money2(b.charges) + " charges" : ""}${b.reductions ? " − " + money2(b.reductions) + " discounts &amp; credits" : ""})</small>` : " tuition"}</div><div class="bar"><i style="width:${pct}%"></i></div><div>${b.balance > 0 ? `<b>${money2(b.balance)}</b> balance` : `<b class="okc">Paid in full</b>`}${b.pending ? ` · ${money2(b.pending)} being verified` : ""}</div></div>
       <div class="seg2 btabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-btab="${k}" aria-selected="${BTAB === k}">${l}</button>`).join("")}</div></div>`;
@@ -250,18 +251,69 @@
         ${b.credit > 0 ? `<p class="muted">You have a ${money2(b.credit)} credit on your account. CAL ACE will contact you about it.</p>` : ""}</div>` : "";
       body = links + pay + sched + ben + hist;
     } else {
-      const kinds = BTAB === "invoices" ? ["invoice"] : ["receipt", "statement"];
+      if (BTAB === "refund") { body = refundEstimator(b); } else {
+      const kinds = BTAB === "invoices" ? ["invoice"] : ["receipt", "statement", "refund", "credit_memo"];
       const list = b.documents.filter(d => kinds.includes(d.kind));
-      const NAME = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account" };
+      const NAME = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account", refund: "Refund Statement", credit_memo: "Credit Memo" };
       body = `<div class="card"><h2>${BTAB === "invoices" ? "Invoices" : "Receipts & statements"}</h2>${list.length ? list.map(d => `<div class="docrow"><span><b>${esc(NAME[d.kind])} ${esc(d.number)}</b><small>${esc(shortDate(d.issue_date))} · ${money2(d.amount)}${d.due_date ? " · due " + esc(shortDate(d.due_date)) : ""}${d.status === "void" ? " · void" : d.status === "cancelled" ? " · cancelled" : ""}</small></span><button class="btn ghost sm" type="button" data-doc="${d.id}">View PDF</button></div>`).join("")
         : `<p class="muted">${BTAB === "invoices" ? "No invoices yet." : "Your Official Receipts appear here after each confirmed payment."}</p>`}</div>`;
-    }
+    } }
     pane(head + body);
     document.querySelectorAll("[data-btab]").forEach(x => x.onclick = () => { BTAB = x.dataset.btab; payments(); });
     document.querySelectorAll("[data-po]").forEach(x => x.onclick = () => { PAYOPT = x.dataset.po; payments(); });
     document.querySelectorAll("[data-pm]").forEach(x => x.onclick = () => { PAYM = x.dataset.pm; payments(); });
     document.querySelectorAll("[data-doc]").forEach(x => x.onclick = () => viewDoc(+x.dataset.doc, x));
+    if (BTAB === "refund") wireRefundEst();
     wirePayBox(amt => amt);
+  }
+  // Refund estimator: same calculation as the staff tracker (CalaceDocs.refundCalc). Simulation only: nothing here changes
+  // official records. "Request Refund Review" only asks CAL ACE to look at it.
+  let RFE = null;
+  const RF_LABEL = { draft: "Received", pending_review: "Waiting for review", pending_approval: "Being reviewed", approved: "Approved", processing: "Being processed", refunded: "Refunded", balance_due: "Balance owed: CAL ACE will contact you", settled: "Settled", rejected: "Not approved: CAL ACE will contact you", failed: "Being processed", cancelled: "Cancelled" };
+  function refundEstimator(b) {
+    const R = b.refund, P = R.policy;
+    if (!window.CalaceDocs || !window.CalaceDocs.refundCalc) return `<div class="card"><p class="err">The estimator couldn't load. Refresh the page and try again.</p></div>`;
+    if (!RFE) RFE = { paid: Math.round((R.paid - R.prior) * 100) / 100, hours: R.hours == null ? 0 : R.hours, after: !!(R.start && R.start < new Date().toISOString().slice(0, 10)), sup: "none" };
+    const seg = (name, v, opts) => `<div class="seg2 rfe-seg" role="radiogroup">${opts.map(([k, l]) => `<button type="button" role="radio" data-${name}="${k}" aria-checked="${String(v) === String(k)}">${l}</button>`).join("")}</div>`;
+    const open = R.requests.find(r => ["draft", "pending_review", "pending_approval", "approved", "processing", "failed"].includes(r.status));
+    return `<div class="card rfe"><div class="rfe-in">
+        <div class="f"><label for="rfe-paid">Total amount you paid <small>tuition, registration and supplies combined</small></label><div class="rfe-money"><span>$</span><input id="rfe-paid" inputmode="decimal" value="${RFE.paid}"></div></div>
+        <div class="f"><label for="rfe-hours">Hours you completed <small>theory + clinical, out of ${P.hours}${R.hours != null ? " · CAL ACE has verified " + R.hours : ""}</small></label><input id="rfe-hours" inputmode="decimal" value="${RFE.hours}">
+          <input id="rfe-range" type="range" min="0" max="${P.hours}" step="1" value="${Math.min(P.hours, RFE.hours)}" aria-label="Hours completed"><div class="rfe-scale"><span>0</span><span>${P.hours / 2}</span><span>${P.hours}</span></div></div>
+        <p class="lbl">When are you withdrawing?</p>${seg("rw", RFE.after ? 1 : 0, [[0, "Within the full-refund window"], [1, "After the full-refund window"]])}
+        <p class="lbl">Book &amp; uniform</p>${seg("rs", RFE.sup, [["none", "Didn't get supplies"], ["returned", "Returned in good condition"], ["used", "Used or damaged"]])}
+      </div><div class="rfe-out" id="rfe-out"></div></div>
+      <div class="card"><h2>Request Refund Review</h2>
+        ${open ? `<p class="muted">Your request from ${esc(shortDate(open.date))} is <b>${esc(RF_LABEL[open.status] || open.status)}</b>. CAL ACE will contact you.</p>`
+          : `<p class="muted">Asking for a review doesn't withdraw you, refund money, add charges or cancel your installments. CAL ACE checks your hours and supplies and contacts you.</p>
+          <div class="f"><label for="rfe-note">Anything we should know? <small>optional</small></label><textarea id="rfe-note" rows="3" maxlength="500"></textarea></div>
+          <button class="btn primary" type="button" id="rfe-send">Request Refund Review</button><p class="err" id="rfe-err" hidden></p>`}
+        ${R.requests.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Status</th><th class="r">Amount</th></tr></thead><tbody>${R.requests.map(r => { const a = r.approved != null ? r.approved : r.calculated; return `<tr><td>${esc(shortDate(r.date))}</td><td>${esc(RF_LABEL[r.status] || r.status)}</td><td class="r">${a == null ? "" : a < 0 ? money2(-a) + " owed" : money2(a)}</td></tr>`; }).join("")}</tbody></table>` : ""}</div>`;
+  }
+  function drawRefundEst() {
+    const R = BILL.refund, P = R.policy, x = window.CalaceDocs.refundCalc(P, { paid: RFE.paid, prior: 0, hours: RFE.hours, afterDay1: RFE.after, supplies: RFE.sup }), out = $("rfe-out"); if (!out) return;
+    const v = x.settlement, row = (l, sub, amt, red) => `<div class="rfe-row"><span>${l}<small>${sub}</small></span><b class="${red && amt ? "badc" : "muted"}">${amt ? "−" + money2(amt) : money2(0)}</b></div>`;
+    out.innerHTML = `<p class="lbl">Your estimate</p><div class="rfe-row"><span>Total paid</span><b>${money2(RFE.paid)}</b></div>
+      ${row("Tuition kept for hours completed", `${x.hours} hrs × ${money2(x.rate)}`, x.training, true)}
+      ${row("Registration fee", RFE.after ? "Non-refundable after the full-refund window" : "Refunded within the full-refund window", x.registration, true)}
+      ${row("Book &amp; uniform", RFE.sup === "used" ? "Received and used or damaged" : RFE.sup === "returned" ? "No charge: returned in good condition" : "No charge: supplies not received", x.supplies, true)}
+      <div class="rfe-big ${v < 0 ? "owe" : ""}"><small>${v < 0 ? "Estimated balance owed" : v > 0 ? "Estimated refund" : "No refund or balance due"}</small><b>${money2(Math.abs(v))}</b><span>${money2(RFE.paid)} paid − ${money2(x.deductions)} in deductions</span></div>
+      <div class="rfe-note"><b>Estimate only.</b> Your final refund or outstanding balance is determined by CAL ACE Nursing Academy under the official Student Handbook policy. Book and uniform costs are deducted only if the items were received and then used or damaged.</div>`;
+  }
+  function wireRefundEst() {
+    if (!$("rfe-out")) return;
+    drawRefundEst();
+    const P = BILL.refund.policy;
+    $("rfe-paid").oninput = () => { RFE.paid = Math.max(0, Number(String($("rfe-paid").value).replace(/[^0-9.]/g, "")) || 0); drawRefundEst(); };
+    $("rfe-hours").oninput = () => { RFE.hours = Math.max(0, Number($("rfe-hours").value) || 0); $("rfe-range").value = Math.min(P.hours, RFE.hours); drawRefundEst(); };
+    $("rfe-range").oninput = () => { RFE.hours = Number($("rfe-range").value); $("rfe-hours").value = RFE.hours; drawRefundEst(); };
+    document.querySelectorAll("[data-rw]").forEach(b => b.onclick = () => { RFE.after = b.dataset.rw === "1"; document.querySelectorAll("[data-rw]").forEach(y => y.setAttribute("aria-checked", y === b)); drawRefundEst(); });
+    document.querySelectorAll("[data-rs]").forEach(b => b.onclick = () => { RFE.sup = b.dataset.rs; document.querySelectorAll("[data-rs]").forEach(y => y.setAttribute("aria-checked", y === b)); drawRefundEst(); });
+    if ($("rfe-send")) $("rfe-send").onclick = async () => {
+      const btn = $("rfe-send"), err = $("rfe-err"); btn.disabled = true; err.hidden = true;
+      try { await bapi("refund-request", { method: "POST", body: JSON.stringify({ hours: RFE.hours, after_day1: RFE.after, supplies: RFE.sup, note: $("rfe-note").value }) }); await payments(true); }
+      catch (e) { err.hidden = false; err.textContent = e.message; btn.disabled = false; }
+    };
   }
   function payBox(amt) {
     const h = BILL.how, shown = amt != null ? money2(amt) : "the amount";

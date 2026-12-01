@@ -741,3 +741,17 @@ tr.bn-void td{color:var(--muted);text-decoration:line-through}
 tr.bn-void td small{text-decoration:none}
 @media (max-width:600px){.bn-row .bn-label{min-width:100%}}
 .bn-head button .ic,.bill-set button .ic,.drawer .db button .ic,.bt-acts button .ic{width:16px;height:16px;flex:none;vertical-align:-3px;margin-right:4px}
+
+/* Billing part 5: refunds */
+.rf-calc{border:1px solid var(--line);border-radius:12px;background:var(--paper);padding:6px 14px;margin:12px 0}
+.rf-calc>div,.rf-sum>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.rf-calc>div:last-child,.rf-sum>div:last-child{border-bottom:0}
+.rf-calc span small{display:block;color:var(--muted);font-size:11.5px}
+.rf-calc b.red{color:#B23A3A}
+.rf-total{margin:6px -14px -6px;padding:12px 14px!important;background:var(--navy);color:#fff;border-radius:0 0 11px 11px}
+.rf-total b{font-size:20px;color:#fff}.rf-total small{color:rgba(255,255,255,.75)!important}
+.rf-total.owe{background:#7A2A2A}
+.rf-sum{border:1px solid var(--line);border-radius:12px;padding:4px 14px;margin:12px 0;background:var(--sheet)}
+.rf-sum span{color:var(--muted)}.rf-sum b{text-align:right}
+.rf-approve{border:1px solid var(--line);border-left:4px solid var(--teal);border-radius:12px;padding:12px 14px;margin:14px 0;background:var(--sheet)}
+.rf-approve h3{margin-top:0}

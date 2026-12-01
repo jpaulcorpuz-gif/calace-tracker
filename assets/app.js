@@ -341,6 +341,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_adjustments" }, p => benefitChange("adjust", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "student_promotions" }, p => benefitChange("stuPromos", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "referrals" }, p => benefitChange("referrals", p))
+    .on("postgres_changes", { event: "*", schema: "public", table: "refunds" }, p => benefitChange("refunds", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
       refreshDocs();
@@ -2802,7 +2803,7 @@ async function loadStaff() {
   if (error) { toast(errText(error)); staffList = []; } else staffList = data;
   if (S.page === "staff") renderStaff();
 }
-function permsOf(m) { return m.role === "admin" ? Object.fromEntries(AREAS.map(([k]) => [k, 2]).concat([["delete", true], ["export", true], ["verify_payments", true], ["manage_promotions", true]])) : { ...(ROLE_PRESETS[m.role] || {}), ...(m.permissions || {}) }; }
+function permsOf(m) { return m.role === "admin" ? Object.fromEntries(AREAS.map(([k]) => [k, 2]).concat([["delete", true], ["export", true], ["verify_payments", true], ["manage_promotions", true], ["approve_refunds", true]])) : { ...(ROLE_PRESETS[m.role] || {}), ...(m.permissions || {}) }; }
 function accessSummary(m) {
   if (m.role === "admin") return "Everything";
   const p = permsOf(m), e = AREAS.filter(([k]) => num(p[k]) === 2).map(([, l]) => l), v = AREAS.filter(([k]) => num(p[k]) === 1).map(([, l]) => l);
@@ -2879,7 +2880,7 @@ function openStaff(email) {
         ${sel("st-role", "Role", m.role, ROLES.filter(([k]) => k !== "admin" || isAdmin()))}</div>
         <p class="small-note" id="st-rolenote">${m.role === "admin" ? "Admins can see and change everything, including this page." : "Changing the role resets the boxes below to that role's starting access."}</p></section>
       <section><h3>Access</h3><table class="perm-table"><thead><tr><th></th><th>None</th><th>View</th><th>Edit</th></tr></thead><tbody id="st-matrix">${matrix(m.role)}</tbody></table>
-        <div class="checks" style="margin-top:12px">${chk("st-delete", "Can delete students and sign-ups", !!p.delete)}${chk("st-export", "Can export CSV", !!p.export)}${chk("st-verify", "Can verify payments (confirm Zelle, cash, check)", !!p.verify_payments)}${chk("st-promo", "Can manage promotions &amp; pricing (promo codes, discounts, credits, referral credits)", !!p.manage_promotions)}</div></section>
+        <div class="checks" style="margin-top:12px">${chk("st-delete", "Can delete students and sign-ups", !!p.delete)}${chk("st-export", "Can export CSV", !!p.export)}${chk("st-verify", "Can verify payments (confirm Zelle, cash, check)", !!p.verify_payments)}${chk("st-promo", "Can manage promotions &amp; pricing (promo codes, discounts, credits, referral credits)", !!p.manage_promotions)}${chk("st-refund", "Can approve and send refunds", !!p.approve_refunds)}</div></section>
       <section>${chk("st-active", "Can sign in (untick to turn off their access without removing them)", m.active)}${self ? `<p class="small-note">This is you. The tracker always keeps at least one active admin.</p>` : ""}</section>
       ${isAdmin() ? `<section><h3>Password</h3><p class="small-note" id="st-pwstat">Checking sign-in status…</p>
         <div class="fg">${field("st-pw", self ? "New password for you" : "Temporary password", "", "password")}</div>
@@ -2890,11 +2891,11 @@ function openStaff(email) {
     <div class="df"><button class="primary" type="button" id="st-save">Save access</button><button class="ghost" type="button" data-close="1">Cancel</button>
       ${self ? "" : `<button class="danger" type="button" id="st-del">Remove from staff</button>`}<span class="err" id="save-err" hidden></span></div>
   </div>`;
-  const syncAdmin = () => { const admin = $("st-role").value === "admin"; document.querySelectorAll("#st-matrix input, #st-delete, #st-export, #st-verify, #st-promo").forEach(i => i.disabled = admin); };
+  const syncAdmin = () => { const admin = $("st-role").value === "admin"; document.querySelectorAll("#st-matrix input, #st-delete, #st-export, #st-verify, #st-promo, #st-refund").forEach(i => i.disabled = admin); };
   $("st-role").addEventListener("change", e => {
     const r = e.target.value, pre = r === "admin" ? permsOf({ role: "admin" }) : ROLE_PRESETS[r];
     AREAS.forEach(([k]) => { const i = document.querySelector(`input[name="p-${k}"][value="${num(pre[k])}"]`); if (i) i.checked = true; });
-    $("st-delete").checked = !!pre.delete; $("st-export").checked = !!pre.export; $("st-verify").checked = !!pre.verify_payments; $("st-promo").checked = !!pre.manage_promotions;
+    $("st-delete").checked = !!pre.delete; $("st-export").checked = !!pre.export; $("st-verify").checked = !!pre.verify_payments; $("st-promo").checked = !!pre.manage_promotions; $("st-refund").checked = !!pre.approve_refunds;
     $("st-rolenote").textContent = r === "admin" ? "Admins can see and change everything, including this page." : "Changing the role resets the boxes below to that role's starting access.";
     syncAdmin();
   });
@@ -2942,7 +2943,7 @@ async function saveStaff() {
   const m = staffList.find(x => x.email === staffEditing); if (!m) return;
   const role = $("st-role").value, perms = {};
   AREAS.forEach(([k]) => { const i = document.querySelector(`input[name="p-${k}"]:checked`); perms[k] = i ? +i.value : 0; });
-  perms.delete = $("st-delete").checked; perms.export = $("st-export").checked; perms.verify_payments = $("st-verify").checked; perms.manage_promotions = $("st-promo").checked;
+  perms.delete = $("st-delete").checked; perms.export = $("st-export").checked; perms.verify_payments = $("st-verify").checked; perms.manage_promotions = $("st-promo").checked; perms.approve_refunds = $("st-refund").checked;
   const patch = { full_name: $("st-name").value.trim() || null, role, active: $("st-active").checked, permissions: role === "admin" ? {} : perms };
   $("st-save").disabled = true;
   const { error } = await sb.from("staff").update(patch).eq("email", m.email);
@@ -3011,7 +3012,7 @@ function renderHome() {
   const recentPays = S.payments.filter(p => num(p.amount) > 0).slice().sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id).slice(0, 5);
   const payRows = recentPays.map(p => { const s = S.students.find(x => x.id === p.student_id);
     return `<div class="rp"><span class="rp-tile" style="--tile:${METHOD_TILE[p.method] || "#9AA7AD"}">${esc(methodCode(p.method) || "?")}</span>
-      <span class="rp-name">${s ? esc(s.first_name + " " + s.last_name) : "Deleted student"}<small>${esc(stageName(p.stage))} · ${esc(methodName(p.method) || "No method")}</small></span>
+      <span class="rpol-name">${s ? esc(s.first_name + " " + s.last_name) : "Deleted student"}<small>${esc(stageName(p.stage))} · ${esc(methodName(p.method) || "No method")}</small></span>
       <span class="rp-amt num">${money(p.amount)}</span><span class="rp-date">${esc(payDay(p) ? fmtDate(payDay(p), false) : "—")}</span>
       ${s ? `<button type="button" class="rp-go" data-home="pay" data-id="${esc(s.id)}" aria-label="Open ${esc(s.first_name)}'s payments">${icon("arrow")}</button>` : "<span></span>"}</div>`; }).join("");
   // Right column: newest students and latest activity
@@ -3423,7 +3424,7 @@ function billPayments() {
   const [a, b] = perRange(BILL.per);
   const collected = S.payments.filter(p => { const d = payDay(p); return d && d >= a && d <= b; }).reduce((t, p) => t + num(p.amount), 0);
   const outstanding = accts.reduce((t, x) => t + x.balance, 0), overdue = accts.reduce((t, x) => t + x.overdue, 0), overdueN = accts.filter(x => x.overdue > 0).length;
-  const pendingN = S.payAll.filter(p => p.status === "pending").length, refundsN = S.payAll.filter(p => num(p.amount) < 0 || ["returned", "reversed"].includes(p.status)).length;
+  const pendingN = S.payAll.filter(p => p.status === "pending").length, refundsN = (S.refunds || []).filter(r => ["pending_review", "pending_approval", "approved", "failed"].includes(r.status)).length;
   const views = [["accounts", "Student Accounts"], ["transactions", "Transactions"], ["pending", "Pending Verification", pendingN], ["unmatched", "Unmatched Transactions"], ["refunds", "Refunds", refundsN]];
   const edit = can("payments", 2);
   return `<div class="bill-cards">
@@ -3434,7 +3435,7 @@ function billPayments() {
       ${edit ? `<span class="bill-btns"><button class="ghost" type="button" id="b-request">Request Payment</button><button class="primary" type="button" id="b-record">${icon("plus")} Record Payment</button></span>` : ""}</div>
     <div class="bill-tools"><div class="cm-search">${icon("search")}<input id="b-q" type="search" placeholder="Search student, Student ID, program or start date" value="${esc(BILL.q)}" aria-label="Search billing"></div>
       ${BILL.view === "accounts" ? `<select id="b-who" aria-label="Which students">${[["enrolled", "Enrolled students"], ["unpaid", "Sign-ups with no payment"], ["out", "Withdrawn or dropped"], ["all", "Everyone"]].map(([k, l]) => `<option value="${k}"${BILL.who === k ? " selected" : ""}>${l}</option>`).join("")}</select>` : ""}</div>
-    <div class="ov-tablewrap bill-wrap">${BILL.view === "accounts" ? billAccounts() : BILL.view === "unmatched" ? `<div class="empty bill-empty"><h3>No unmatched transactions</h3><p>Card terminal payments that can't be matched to a student will land here for staff to assign, once the office terminal is connected (part 6).</p></div>` : billTxns(BILL.view)}</div>`;
+    <div class="ov-tablewrap bill-wrap">${BILL.view === "accounts" ? billAccounts() : BILL.view === "unmatched" ? `<div class="empty bill-empty"><h3>No unmatched transactions</h3><p>Card terminal payments that can't be matched to a student will land here for staff to assign, once the office terminal is connected (part 6).</p></div>` : BILL.view === "refunds" ? refundsView() : billTxns(BILL.view)}</div>`;
 }
 function billAccounts() {
   const q = BILL.q.trim().toLowerCase();
@@ -3500,6 +3501,8 @@ function wireBilling() {
   });
   if (BILL.tab === "settings") wireBillSettings();
   if (BILL.tab === "promotions") wirePromos(w);
+  if ($("rf-new")) $("rf-new").onclick = () => openRefund(null, null);
+  wireRefundLinks(w);
 }
 
 /* Record Payment: Zelle, cash, check, terminal (manual) or Stripe paid outside the tracker. Staff who can verify confirm it
@@ -3592,6 +3595,7 @@ function refreshBillTab() {
         <td class="num">${money2(x.paid)}</td><td><span class="pill ${INST_TONE[x.status][0]}">${INST_TONE[x.status][1]}</span></td></tr>`).join("") || `<tr><td colspan="5">This plan has no installments. Choose a pay plan on the Profile tab.</td></tr>`}</tbody></table>
       ${BILL.editSched ? `<p class="small-note">Changing a date here only affects ${esc(s.first_name)}. The plan's default dates and amounts stay the same.</p>` : ""}</section>
     ${benefitsSection(s)}
+    ${refundSection(s)}
     ${edit ? `<section id="bt-rec" class="bt-acts"><button class="primary" type="button" id="bt-record">${icon("plus")} Record Payment</button><button class="ghost" type="button" id="bt-req">Request Payment</button><button class="ghost" type="button" id="bt-inv">Create Invoice</button><button class="ghost" type="button" id="bt-soa">Statement of Account</button></section>` : ""}
     ${(S.requests || []).some(r => r.student_id === s.id) ? `<section><h3>Payment links</h3>${requestsTable(S.requests.filter(r => r.student_id === s.id).sort((x, y) => y.id - x.id))}</section>` : ""}
     <section><h3>Invoices, receipts &amp; statements</h3>${docsTable(S.docs.filter(d => d.student_id === s.id).sort((x, y) => y.id - x.id), { kind: true, student: false, empty: "No documents yet", emptyText: "Receipts are issued when payments are confirmed." })}</section>
@@ -3608,7 +3612,7 @@ function refreshBillTab() {
   if ($("bt-inv")) $("bt-inv").onclick = () => { $("bt-rec").innerHTML = openInvoiceForm(s, true); wireInvoiceForm(s, () => refreshBillTab()); };
   if ($("bt-soa")) $("bt-soa").onclick = () => issueStatement(s);
   if ($("bt-req")) $("bt-req").onclick = () => { $("bt-rec").innerHTML = requestForm(s, true); wireRequestForm(s, () => refreshBillTab()); };
-  wireDocActs(box); wireRequests(box); wireBenefits(s, box);
+  wireDocActs(box); wireRequests(box); wireBenefits(s, box); wireRefundSection(s, box);
 }
 
 /* ---------------- Promotions & Benefits, Bring a Friend (Billing part 4) ----------------
@@ -3623,7 +3627,8 @@ const REF_ST = { pending: ["due", "Pending"], qualified: ["go", "Qualified"], re
 const ADJ_KIND = { charge: "Charge", discount: "Discount", credit: "Credit" };
 S.promos = []; S.stuPromos = []; S.adjust = []; S.referrals = [];
 async function loadBenefits() {
-  const [a, b, c, d] = await Promise.all([sb.from("promotions").select("*").order("id"), sb.from("student_promotions").select("*").order("id"), sb.from("billing_adjustments").select("*").order("id"), sb.from("referrals").select("*").order("id")]);
+  const [a, b, c, d, e] = await Promise.all([sb.from("promotions").select("*").order("id"), sb.from("student_promotions").select("*").order("id"), sb.from("billing_adjustments").select("*").order("id"), sb.from("referrals").select("*").order("id"), sb.from("refunds").select("*").order("id")]);
+  S.refunds = e.data || []; S.refundsMissing = !!e.error;
   S.benefitsMissing = !!(a.error || b.error || c.error || d.error);
   S.promos = a.data || []; S.stuPromos = b.data || []; S.adjust = c.data || []; S.referrals = d.data || [];
   render(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
@@ -3898,6 +3903,228 @@ function wireBenefits(s, box) {
   wireRefs(sec); sec.querySelectorAll("[data-bstu]").forEach(b => b.onclick = () => { if (b.dataset.bstu !== s.id) openDrawer(b.dataset.bstu, "billing"); });
 }
 
+/* ---------------- Refunds & withdrawal settlements (Billing part 5) ----------------
+   One calculation for staff and the Student Portal (CalaceDocs.refundCalc in billdocs.js). A refund is calculated and
+   submitted by staff (or requested by the student for review), approved by someone who can approve refunds, then paid out:
+   back to the original card through Stripe, or as a recorded Zelle / cash / check disbursement. A negative settlement is
+   reviewed and kept as a balance owed (never charged automatically). Original receipts are never changed. */
+const RF_KINDS = [["withdrawal", "Prorated withdrawal"], ["full", "Full refund of a payment"], ["partial", "Partial refund"], ["custom", "Custom refund"], ["duplicate", "Duplicate payment"], ["overpayment", "Overpayment"]];
+const RF_ST = { draft: ["off", "Draft"], pending_review: ["due", "Pending review"], pending_approval: ["due", "Pending approval"], approved: ["go", "Approved"], processing: ["go", "Processing"],
+  refunded: ["ok", "Refunded"], balance_due: ["hold", "Settlement balance due"], settled: ["ok", "Settled"], rejected: ["off", "Rejected"], failed: ["hold", "Failed"], cancelled: ["off", "Cancelled"] };
+const RF_SUP = [["none", "Didn't get supplies"], ["returned", "Returned in good condition"], ["used", "Used or damaged"]];
+const RF_OPEN = ["draft", "pending_review", "pending_approval", "approved", "processing", "failed"];
+S.refunds = [];
+function refundPolicy() { return { name: "Standard CNA Refund Policy", hours: 160, rate: 11.24, registration: 200, supplies: 174, estimator: true, custom: true, ...(billCfg().refund || {}) }; }
+function canApproveRefund() { return canFlag("approve_refunds") && can("payments", 2); }
+function payTotals(s) { const ok = S.payments.filter(p => p.student_id === s.id); return { paid: r2(ok.filter(p => num(p.amount) > 0).reduce((t, p) => t + num(p.amount), 0)), prior: r2(-ok.filter(p => num(p.amount) < 0).reduce((t, p) => t + num(p.amount), 0)) }; }
+function rfAmount(r) { return num(r.approved_amount != null ? r.approved_amount : r.calculated); }
+function rfMoney(r) { const a = rfAmount(r); return a < 0 ? `${money2(-a)} owed` : money2(a); }
+function cardPi(p) { const m = String((p && (p.stripe_event_id || p.reference)) || "").match(/pi_[A-Za-z0-9]+/); return m ? m[0] : null; }
+function refundTable(list, opts = {}) {
+  if (!list.length) return `<p class="small-note">${opts.empty || "No refunds yet."}</p>`;
+  return `<table class="ledger-table bill-table"><thead><tr>${opts.student === false ? "" : "<th>Student</th>"}<th>Type</th><th class="num">Amount</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody>
+    ${list.map(r => { const s = S.students.find(x => x.id === r.student_id), st = RF_ST[r.status] || RF_ST.draft;
+      return `<tr>${opts.student === false ? "" : `<td>${s ? `<button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>` : "Deleted student"}</td>`}
+        <td>${esc(lab(RF_KINDS, r.kind))}${r.source === "student" ? "<small>Requested by the student</small>" : ""}</td><td class="num">${rfMoney(r)}</td><td><span class="pill ${st[0]}">${st[1]}</span></td>
+        <td>${esc(fmtDate(String(r.created_at).slice(0, 10)))}<small>${esc(r.created_by || "")}</small></td><td><button class="lnk" type="button" data-rf="${r.id}">${RF_OPEN.includes(r.status) || r.status === "balance_due" ? "Review" : "View"}</button></td></tr>`; }).join("")}</tbody></table>`;
+}
+function wireRefundLinks(box) { box.querySelectorAll("[data-rf]").forEach(b => b.onclick = () => openRefund(+b.dataset.rf)); }
+function refundsView() {
+  const q = BILL.q.trim().toLowerCase();
+  const list = S.refunds.filter(r => { const s = S.students.find(x => x.id === r.student_id); return !q || (s && billMatch(s, q)); })
+    .sort((a, b) => (RF_OPEN.includes(b.status) || b.status === "balance_due") - (RF_OPEN.includes(a.status) || a.status === "balance_due") || b.id - a.id);
+  return `<div class="bn-head" style="padding:12px 4px 0"><h3 style="margin:0">Refund requests</h3>${can("payments", 2) ? `<button class="primary" type="button" id="rf-new">${icon("plus")} New Refund</button>` : ""}</div>
+    ${S.refundsMissing ? `<p class="warn-note">Run the part 5 SQL to turn on refunds.</p>` : refundTable(list, { empty: "No refund requests yet. Start one here or from a student's Billing tab. Students can also ask for a review from the Student Portal." })}
+    <h3 style="margin:18px 4px 6px">Refund, returned and reversed transactions</h3>${billTxns("refunds")}`;
+}
+function refundSection(s) {
+  if (S.refundsMissing) return "";
+  const list = S.refunds.filter(r => r.student_id === s.id).sort((a, b) => b.id - a.id);
+  return `<section id="rf-sec"><h3>Refunds ${can("payments", 2) ? `<button class="lnk" type="button" id="rf-start">Process Refund</button>` : ""}</h3>${refundTable(list, { student: false, empty: "No refunds." })}</section>`;
+}
+function wireRefundSection(s, box) { if (box.querySelector("#rf-start")) box.querySelector("#rf-start").onclick = () => openRefund(null, s); const sec = box.querySelector("#rf-sec"); if (sec) wireRefundLinks(sec); }
+
+// The refund drawer: calculator, approval and payout.
+function openRefund(id, s0) {
+  const r0 = id ? S.refunds.find(x => x.id === id) : null;
+  let s = r0 ? S.students.find(x => x.id === r0.student_id) : s0 || null;
+  const pol = r0 && r0.policy && r0.policy.rate ? { ...refundPolicy(), ...r0.policy } : refundPolicy();
+  const c = cohortOf(s || {}) || {};
+  const f = r0 ? { kind: r0.kind, hours: num(r0.hours), wd: r0.withdrawal_date || ISO_TODAY, after: !!r0.after_day1, sup: r0.supplies || "none", pay: r0.payment_id || "", amt: num(r0.calculated), approved: r0.approved_amount != null ? num(r0.approved_amount) : null, reason: r0.adjustment_reason || "", note: r0.note || "" }
+    : { kind: "withdrawal", hours: num(s && s.verified_hours), wd: ISO_TODAY, after: !!(c.start_date && ISO_TODAY > c.start_date), sup: "none", pay: "", amt: 0, approved: null, reason: "", note: "" };
+  const editable = !r0 || ["draft", "pending_review", "pending_approval", "failed"].includes(r0.status), approver = canApproveRefund();
+  const calc = () => {
+    if (!s) return null;
+    const t = payTotals(s);
+    if (f.kind === "withdrawal") { const x = window.CalaceDocs.refundCalc(pol, { paid: t.paid, prior: t.prior, hours: f.hours, afterDay1: f.after, supplies: f.sup }); return { ...x, calculated: x.due }; }
+    return { paid: t.paid, prior: t.prior, calculated: r2(f.amt) };
+  };
+  const pays = () => s ? S.payments.filter(p => p.student_id === s.id && num(p.amount) > 0).sort((a, b) => String(payDay(b)).localeCompare(String(payDay(a)))) : [];
+  const leftOn = p => r2(num(p.amount) - S.payments.filter(x => x.student_id === p.student_id && num(x.amount) < 0 && String(x.note || "").includes(cardPi(p) || `#pay${p.id}`)).reduce((t, x) => t - num(x.amount), 0));
+  const draw = () => {
+    const r = r0 && S.refunds.find(x => x.id === r0.id) || r0, x = calc(), st = r ? RF_ST[r.status] : null;
+    const appr = f.approved != null ? f.approved : x ? x.calculated : 0;
+    const docs = r ? S.docs.filter(d => d.refund_id === r.id) : [];
+    $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+      <div class="dh"><div><h2 id="dh-title">${r ? esc(lab(RF_KINDS, r.kind)) : "Process Refund"}${s ? " · " + esc(s.first_name + " " + s.last_name) : ""}</h2><p>${st ? `<span class="pill ${st[0]}">${st[1]}</span> ` : ""}${esc(pol.name)}: ${pol.hours} hours, ${money2(pol.rate)}/hour, registration ${money2(pol.registration)} after Day 1, book &amp; uniform ${money2(pol.supplies)} only if used or damaged.</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+      <div class="db">
+      ${!s ? `<div class="f w"><label for="rf-stu">Student</label><input id="rf-stu" list="rf-list" placeholder="Start typing a name or Student ID" autocomplete="off"><datalist id="rf-list">${S.students.slice().sort((a, b) => a.last_name.localeCompare(b.last_name)).map(y => `<option value="${esc(y.last_name + ", " + y.first_name + (y.student_code ? " · " + y.student_code : ""))}">`).join("")}</datalist></div>` : `
+      ${r && r.source === "student" ? `<p class="warn-note">Requested by the student from the Student Portal${r.student_note ? `: "${esc(r.student_note)}"` : ""}. Check the hours and supplies before submitting it for approval. The request didn't withdraw them or change their account.</p>` : ""}
+      <div class="fg">${editable ? sel("rf-kind", "Refund type", f.kind, RF_KINDS) : ""}
+        ${f.kind === "withdrawal" ? `${editable ? `<div class="f"><label for="rf-hours">Hours completed <small>(theory + clinical, out of ${pol.hours})</small></label><input id="rf-hours" type="number" min="0" step="0.5" value="${esc(f.hours)}"></div>
+          ${field("rf-wd", "Withdrawal date", f.wd, "date")}
+          ${sel("rf-after", `Withdrawal ${c.start_date ? "(Day 1 is " + fmtDate(c.start_date) + ")" : ""}`, f.after ? "1" : "0", [["0", "On or before Day 1 (full-refund window)"], ["1", "After Day 1"]])}
+          ${sel("rf-sup", "Book & uniform", f.sup, RF_SUP)}` : ""}`
+        : editable ? `<div class="f w"><label for="rf-pay">Original transaction</label><select id="rf-pay"><option value="">Choose the payment</option>${pays().map(p => `<option value="${p.id}"${String(f.pay) === String(p.id) ? " selected" : ""}>${esc(fmtDate(payDay(p)))} · ${esc(payDesc(p))} · ${money2(p.amount)} · ${esc(methodName(p.method))}${p.reference ? " · " + esc(p.reference) : ""}</option>`).join("")}</select></div>
+          ${field("rf-amt", "Refund amount", f.amt || "", "number")}` : ""}
+      </div>
+      ${f.kind === "withdrawal" && editable ? `<label class="chk"><input type="checkbox" id="rf-savehours"${s.verified_hours == null || num(s.verified_hours) !== f.hours ? " checked" : ""}> Save ${f.hours} hours as ${esc(s.first_name)}'s verified hours (the Student Portal estimator uses them)</label>` : ""}
+      <div class="rf-calc">
+        <div><span>Confirmed payments</span><b>${money2(x.paid)}</b></div>
+        ${x.prior ? `<div><span>Earlier refunds</span><b>−${money2(x.prior)}</b></div>` : ""}
+        ${f.kind === "withdrawal" ? `<div><span>Training <small>${x.hours} hrs × ${money2(x.rate)}</small></span><b class="red">−${money2(x.training)}</b></div>
+          <div><span>Registration fee <small>${f.after ? "After Day 1" : "On or before Day 1: not deducted"}</small></span><b class="${x.registration ? "red" : ""}">${x.registration ? "−" : ""}${money2(x.registration)}</b></div>
+          <div><span>Book &amp; uniform <small>${esc(lab(RF_SUP, f.sup))}</small></span><b class="${x.supplies ? "red" : ""}">${x.supplies ? "−" : ""}${money2(x.supplies)}</b></div>
+          <div><span>Total deductions</span><b>${money2(x.deductions)}</b></div>` : ""}
+        <div class="rf-total ${x.calculated < 0 ? "owe" : ""}"><span>${x.calculated < 0 ? "Estimated balance owed" : x.calculated > 0 ? "Calculated refund" : "No refund or balance due"}${x.complete ? " <small>Completed the program (160+ hours)</small>" : ""}</span><b>${money2(Math.abs(x.calculated))}</b></div>
+      </div>
+      ${editable ? `<div class="fg">${pol.custom !== false || f.kind !== "withdrawal" ? `<div class="f"><label for="rf-appr">Approved settlement <small>(negative = balance owed)</small></label><input id="rf-appr" type="number" step="0.01" value="${esc(appr)}"></div>
+        ${field("rf-reason", "Reason for the difference" + (Math.abs(appr - x.calculated) > 0.004 ? " (required)" : ""), f.reason, "text", "w")}` : ""}
+        ${field("rf-note", "Internal notes", f.note, "text", "w")}</div>
+        ${Math.abs(appr - x.calculated) > 0.004 ? `<p class="small-note">Adjustment ${money2(appr - x.calculated)}: original ${money2(x.calculated)}, approved ${money2(appr)}.</p>` : ""}
+        <div class="actions"><button class="primary" type="button" id="rf-submit">Submit for approval</button><button class="ghost" type="button" id="rf-draft">Save draft</button>
+          ${r ? `<button class="lnk red" type="button" id="rf-cancel">Cancel refund</button>` : ""}${r && approver ? `<button class="ghost" type="button" id="rf-reject">Reject</button>` : ""}<span class="err" id="rf-err" hidden></span></div>
+        ${r && r.status === "pending_approval" && approver ? `<div class="rf-approve"><p><b>Approve ${money2(rfAmount(r))}${rfAmount(r) < 0 ? " balance owed" : ""}</b> as submitted by ${esc(r.created_by)}${r.adjustment_reason ? ` (adjusted: ${esc(r.adjustment_reason)})` : ""}.</p><button class="primary" type="button" id="rf-approve">Approve</button></div>` : ""}
+        ${r && r.status === "pending_approval" && !approver ? `<p class="small-note">Waiting for someone who can approve refunds.</p>` : ""}`
+      : rfSummary(r, x)}
+      ${r && r.status === "approved" && approver ? rfPayout(r) : ""}
+      ${r && r.status === "approved" && !approver ? `<p class="small-note">Approved by ${esc(r.approved_by || "")}. Someone who can approve refunds sends the money.</p>` : ""}
+      ${r && r.status === "balance_due" && approver ? `<div class="actions"><button class="primary" type="button" id="rf-settled">Mark settled</button><span class="small-note">Once the student has paid the balance or it was otherwise resolved. Use Create Invoice on their Billing tab for a settlement invoice.</span></div>` : ""}
+      ${docs.length ? `<h3>Documents</h3>${docsTable(docs, { kind: true, student: false })}` : ""}`}
+      </div></div>`;
+    wire(r);
+  };
+  const read = () => {
+    if ($("rf-kind")) f.kind = $("rf-kind").value;
+    if ($("rf-hours")) f.hours = Math.max(0, num($("rf-hours").value));
+    if ($("rf-wd")) { const before = f.wd; f.wd = $("rf-wd").value || ISO_TODAY; if (before !== f.wd && c.start_date) f.after = f.wd > c.start_date; else if ($("rf-after")) f.after = $("rf-after").value === "1"; }
+    if ($("rf-sup")) f.sup = $("rf-sup").value;
+    if ($("rf-pay")) f.pay = $("rf-pay").value;
+    if ($("rf-amt")) f.amt = r2(num($("rf-amt").value));
+    if ($("rf-appr")) f.approved = $("rf-appr").value === "" ? null : r2(num($("rf-appr").value));
+    if ($("rf-reason")) f.reason = $("rf-reason").value.trim();
+    if ($("rf-note")) f.note = $("rf-note").value.trim();
+  };
+  const wire = r => {
+    wireDocActs($("layer"));
+    if ($("rf-stu")) $("rf-stu").onchange = () => { const v = $("rf-stu").value.trim().toLowerCase(), y = S.students.find(z => (z.last_name + ", " + z.first_name + (z.student_code ? " · " + z.student_code : "")).toLowerCase() === v); if (y) { closeDrawer(); openRefund(null, y); } };
+    $("layer").querySelectorAll("#rf-kind, #rf-hours, #rf-wd, #rf-after, #rf-sup, #rf-pay, #rf-amt, #rf-appr").forEach(i => i.onchange = () => {
+      const kindWas = f.kind, apprWas = f.approved, calcWas = calc() && calc().calculated; read();
+      if (i.id === "rf-pay" && f.kind === "full") { const p = S.payments.find(y => String(y.id) === f.pay); if (p) f.amt = leftOn(p); }
+      if (i.id !== "rf-appr" && (apprWas == null || Math.abs(apprWas - calcWas) < 0.005)) f.approved = null;   // follow the calculation until someone overrides it
+      if (kindWas !== f.kind) { f.approved = null; f.amt = 0; } draw(); });
+    const err = m => { const e = $("rf-err"); if (e) { e.hidden = false; e.textContent = m; } else toast(m); };
+    const save = async status => {
+      read(); const x = calc(), appr = f.approved != null ? f.approved : x.calculated;
+      if (f.kind !== "withdrawal") {
+        const p = S.payments.find(y => String(y.id) === f.pay);
+        if (!p) return err("Choose the original transaction.");
+        if (!(f.amt > 0)) return err("Enter the refund amount.");
+        if (f.amt > leftOn(p) + 0.005) return err(`That payment only has ${money2(leftOn(p))} left to refund.`);
+        if (!(appr > 0)) return err("An ordinary refund must be more than $0.");
+        if (["custom", "duplicate", "overpayment", "partial"].includes(f.kind) && !f.reason && !f.note) return err("Add a reason in the notes (for example: charged twice on Nov 3).");
+      }
+      if (appr > 0 && appr > r2(x.paid - x.prior) + 0.005) return err(`A refund can't be more than ${money2(x.paid - x.prior)} (confirmed payments less earlier refunds).`);
+      if (Math.abs(appr - x.calculated) > 0.004 && !f.reason) return err("Add the reason the approved settlement differs from the calculated amount.");
+      if (f.kind === "withdrawal" && f.hours > pol.hours * 2) return err("Check the hours.");
+      const t = payTotals(s), row = { student_id: s.id, kind: f.kind, status, withdrawal_date: f.kind === "withdrawal" ? f.wd : null, after_day1: f.kind === "withdrawal" ? f.after : null,
+        hours: f.kind === "withdrawal" ? f.hours : null, rate: f.kind === "withdrawal" ? pol.rate : null, supplies: f.kind === "withdrawal" ? f.sup : null, paid_total: t.paid, prior_refunds: t.prior,
+        training_deduction: x.training || 0, registration_deduction: x.registration || 0, supplies_deduction: x.supplies || 0, calculated: x.calculated, approved_amount: appr,
+        adjustment_reason: f.reason || null, payment_id: f.kind === "withdrawal" ? null : +f.pay, policy: pol, note: f.note || null };
+      for (const b of ["rf-submit", "rf-draft"]) if ($(b)) $(b).disabled = true;
+      try {
+        const q = r ? sb.from("refunds").update(row).eq("id", r.id) : sb.from("refunds").insert(row);
+        const { data, error } = await q.select().single(); if (error) throw error;
+        upsertLocal(S.refunds, data);
+        if (f.kind === "withdrawal" && $("rf-savehours") && $("rf-savehours").checked) await updateStudent(s.id, { verified_hours: f.hours });
+        toast(status === "draft" ? "Refund saved as a draft." : `Refund submitted for approval: ${rfMoney(data)}.`);
+        closeDrawer(); openRefund(data.id); refreshBillTab(); if (S.page === "billing") renderBilling();
+      } catch (e) { err(errText(e)); for (const b of ["rf-submit", "rf-draft"]) if ($(b)) $(b).disabled = false; }
+    };
+    if ($("rf-submit")) $("rf-submit").onclick = () => save("pending_approval");
+    if ($("rf-draft")) $("rf-draft").onclick = () => save(r && r.status === "pending_review" ? "pending_review" : "draft");
+    const setSt = async (patch, msg) => { const { data, error } = await sb.from("refunds").update(patch).eq("id", r.id).select().single(); if (error) throw error; upsertLocal(S.refunds, data); if (msg) toast(msg); return data; };
+    const act = (btn, fn) => { if (!$(btn)) return; $(btn).onclick = async () => { $(btn).disabled = true; try { await fn(); } catch (e) { toast(errText(e)); } closeDrawer(); openRefund(r.id); refreshBillTab(); render(); }; };
+    act("rf-cancel", async () => { const why = prompt("Cancel this refund? Add the reason."); if (!why || !why.trim()) return; await setSt({ status: "cancelled", rejected_reason: why.trim() }, "Refund cancelled."); });
+    act("rf-reject", async () => { const why = prompt("Reject this refund? Add the reason (the student isn't told automatically)."); if (!why || !why.trim()) return; await setSt({ status: "rejected", rejected_reason: why.trim() }, "Refund rejected."); });
+    act("rf-approve", async () => {
+      const amt = rfAmount(r);
+      if (amt > 0) { await setSt({ status: "approved" }, `Approved ${money2(amt)}. Send it below.`); return; }
+      if (!confirm(amt < 0 ? `Approve a settlement balance of ${money2(-amt)} owed by ${s.first_name}? It's added to their account for review and invoicing; nothing is charged automatically.` : `Approve this withdrawal with no refund and no balance due?`)) return;
+      const d = await setSt({ status: amt < 0 ? "balance_due" : "settled" });
+      await finalizeRefund(d, s, null);
+    });
+    act("rf-settled", async () => { await setSt({ status: "settled" }, "Settlement marked settled."); });
+    act("rf-go", async () => {
+      const method = $("rf-method").value, ref = $("rf-ref").value.trim(), date = $("rf-date").value || ISO_TODAY, amt = rfAmount(r), before = moneyOf(s);
+      const orig = S.payments.find(p => p.id === r.payment_id) || S.payments.find(p => String(p.id) === ($("rf-orig") && $("rf-orig").value));
+      if (method !== "stripe" && !ref) throw new Error(method === "check" ? "Enter the check number." : "Enter the transaction reference or receipt number.");
+      if (!confirm(`Send ${money2(amt)} to ${s.first_name} ${s.last_name} by ${method === "stripe" ? "card refund through Stripe" : methodName(method)}? This can't be undone here.`)) return;
+      let d;
+      if (method === "stripe") {
+        const out = await billCall("refund-stripe", { refund_id: r.id, payment_id: orig && orig.id });
+        upsertLocal(S.payAll, out.payment); syncPays(); upsertLocal(S.refunds, out.refund); d = out.refund;
+      } else {
+        if (!canFlag("verify_payments")) throw new Error("Recording a manual refund also needs \"Can verify payments\".");
+        await setSt({ status: "processing", method });
+        const [pay] = await addPayments([{ student_id: s.id, stage: orig ? orig.stage : "final", amount: -amt, method, paid_on: date, reference: ref, description: "Refund", note: `Refund #${r.id}${orig ? " of payment " + (cardPi(orig) || "#pay" + orig.id) : ""}`, source: "manual", status: "confirmed" }]);
+        d = await setSt({ status: "refunded", method, reference: ref, refund_payment_id: pay.id });
+      }
+      await finalizeRefund(d, s, before, $("rf-withdraw") && $("rf-withdraw").checked);
+      toast(`Refund of ${money2(amt)} recorded. The original receipts stay as they were.`);
+    });
+  };
+  draw();
+}
+function rfSummary(r, x) {
+  return `<div class="rf-sum">${[["Withdrawal date", r.withdrawal_date ? fmtDate(r.withdrawal_date) : ""], ["Hours completed", r.hours != null ? `${num(r.hours)} × ${money2(r.rate)}` : ""], ["Book & uniform", r.supplies ? lab(RF_SUP, r.supplies) : ""],
+    ["Calculated", money2(r.calculated)], ["Approved", r.approved_amount != null ? money2(r.approved_amount) : ""], ["Adjustment reason", r.adjustment_reason || ""], ["Approved by", r.approved_by ? `${r.approved_by} · ${fmtDate(String(r.approved_at).slice(0, 10))}` : ""],
+    ["Paid out", r.method ? `${methodName(r.method) || (r.method === "stripe" ? "Card refund (Stripe)" : r.method)}${r.reference ? " · " + r.reference : ""}${r.processed_at ? " · " + fmtDate(String(r.processed_at).slice(0, 10)) : ""}` : ""],
+    ["Reason", r.rejected_reason || ""], ["Notes", r.note || ""]].filter(([, v]) => v).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>`;
+}
+function rfPayout(r) {
+  const s = S.students.find(x => x.id === r.student_id), orig = S.payments.find(p => p.id === r.payment_id);
+  const cards = S.payments.filter(p => p.student_id === r.student_id && num(p.amount) > 0 && cardPi(p));
+  const canCard = !!(orig ? cardPi(orig) : cards.length);
+  return `<div class="rf-approve"><h3>Send the refund: ${money2(rfAmount(r))}</h3><div class="fg">
+    ${sel("rf-method", "How", canCard ? "stripe" : "zelle", (canCard ? [["stripe", "Back to the original card (Stripe)"]] : []).concat([["zelle", "Zelle (sent by the school)"], ["check", "Check"], ["cash", "Cash"]]))}
+    ${!orig && cards.length ? sel("rf-orig", "Card payment to refund", cards[0].id, cards.map(p => [p.id, `${fmtDate(payDay(p))} · ${money2(p.amount)}`])) : ""}
+    ${field("rf-ref", "Reference / check number (manual)", "", "text")}${field("rf-date", "Date sent", ISO_TODAY, "date")}</div>
+    ${r.kind === "withdrawal" && s && !s.withdrawn ? `<label class="chk"><input type="checkbox" id="rf-withdraw" checked> Mark ${esc(s.first_name)} as withdrawn</label>` : ""}
+    <p class="small-note">Card refunds go back through Stripe to the card that paid. Zelle, check and cash refunds are recorded here after you send them. The refund can't be more than what's left of the payments.</p>
+    <div class="actions"><button class="primary" type="button" id="rf-go">Send refund</button></div></div>`;
+}
+// After a refund is paid out, or a zero / negative settlement is approved: one settlement line so refunded tuition never becomes a
+// new balance (and an approved negative settlement shows as the balance owed), then the Refund Statement or Credit Memo.
+async function finalizeRefund(r, s, before, withdraw) {
+  const amt = rfAmount(r), m = moneyOf(s), signedAfter = r2(m.due - m.paid);
+  const target = r.kind === "withdrawal" ? Math.max(0, -amt) : Math.max(0, before ? r2(before.due - before.paid) : 0);
+  for (const a of S.adjust.filter(y => y.status === "active" && y.student_id === s.id && y.ref === `refund:${r.id}`)) await voidAdjust(a, "Recalculated");
+  const adj = r2(signedAfter - target);
+  if (Math.abs(adj) > 0.004) await addAdjust({ student_id: s.id, kind: adj > 0 ? "credit" : "charge", amount: Math.abs(adj), ref: `refund:${r.id}`,
+    label: r.kind === "withdrawal" ? (adj > 0 ? "Withdrawal settlement: remaining tuition released" : "Withdrawal settlement balance") : "Refund settlement", note: `Refund #${r.id}` });
+  if (withdraw && !s.withdrawn) await updateStudent(s.id, { withdrawn: true });
+  const orig = S.payAll.find(p => p.id === r.payment_id);
+  const data = { refund: { kind_label: lab(RF_KINDS, r.kind), withdrawal_date: r.withdrawal_date, paid: num(r.paid_total), prior: num(r.prior_refunds), hours: num(r.hours), rate: num(r.rate),
+    training: num(r.training_deduction), registration: num(r.registration_deduction), supplies: num(r.supplies_deduction), supplies_label: r.supplies ? lab(RF_SUP, r.supplies) : "", after_day1: !!r.after_day1,
+    calculated: num(r.calculated), approved: amt, reason: r.adjustment_reason || "", original: orig ? `${fmtDate(payDay(orig))} · ${money2(orig.amount)} · ${methodName(orig.method)}${orig.reference ? " · " + orig.reference : ""}` : "",
+    method: r.method ? (r.method === "stripe" ? "Card refund through Stripe" : methodName(r.method)) : "", date: r.processed_at ? String(r.processed_at).slice(0, 10) : amt <= 0 ? ISO_TODAY : null, reference: r.reference || "",
+    approver: r.approved_by || meName(), status_label: (RF_ST[r.status] || [0, r.status])[1] } };
+  try { const d = await issueDoc(r.kind === "withdrawal" ? "refund" : "credit_memo", s, { amount: Math.abs(amt), refund_id: r.id, data }); toast(`${DOC_KINDS[d.kind]} ${d.number} issued.`); }
+  catch (e) { toast("The refund is saved, but the document couldn't be issued: " + errText(e)); }
+}
+
 /* Settings: Programs & Pricing, and Payment Methods. Admins change them; everyone else can read them. */
 function billSettings() {
   const cfg = billCfg(), plans = S.settings.pay_plans || {}, admin = isAdmin(), dis = admin ? "" : " disabled";
@@ -3929,6 +4156,9 @@ function billSettings() {
     <p class="small-note">The secret key and webhook secret go only in Supabase (Edge Functions → Secrets: <code>STRIPE_SECRET_KEY</code>, <code>STRIPE_WEBHOOK_SECRET</code>). In Stripe, add a webhook endpoint for <code>payment_intent.succeeded</code> at <code>${esc(CFG.supabaseUrl)}/functions/v1/billing/webhook</code>. Test everything in the Sandbox before switching to live keys.</p>
     <p class="small-note">Card surcharges stay off. The office terminal is connected in part 6.</p>
   </section>
+  <section class="ov-sec bill-set"><h2>Refund Policy</h2>${(() => { const rp = refundPolicy(); return `<div class="fg">${field("rpol-name", "Policy name", rp.name, "text", "w")}${field("rpol-eff", "Effective date", rp.effective || "", "date")}${field("rpol-hours", "Program hours", rp.hours, "number")}${field("rpol-rate", "Hourly deduction", rp.rate, "number")}${field("rpol-reg", "Registration (deducted after Day 1)", rp.registration, "number")}${field("rpol-sup", "Book &amp; uniform (only if used or damaged)", rp.supplies, "number")}</div>
+    <div class="checks"><label class="chk"><input type="checkbox" id="rpol-est"${rp.estimator !== false ? " checked" : ""}${dis}>Student Portal refund estimator and Request Refund Review</label><label class="chk"><input type="checkbox" id="rpol-custom"${rp.custom !== false ? " checked" : ""}${dis}>Allow a custom approved settlement (reason and approval required)</label></div>
+    <p class="small-note">Each refund keeps the policy it was calculated with. Negative results are kept as an estimated balance owed and reviewed before any invoice; nothing is charged automatically.</p>`; })()}</section>
   ${billDocSettings()}
   ${admin ? `<div class="bill-save"><button class="primary" type="button" id="bs-save">Save billing settings</button><span class="err" id="bs-err" hidden></span></div>` : ""}`;
 }
@@ -3946,6 +4176,7 @@ function wireBillSettings() {
     methods: Object.fromEntries(["stripe", "zelle", "cash", "check", "terminal"].map(k => [k, $("bs-m-" + k).checked])),
     zelle_email: $("bs-zelle").value.trim(), check_payee: $("bs-payee").value.trim(), office: $("bs-office").value.trim(),
     stripe_pk: $("bs-pk").value.trim() || null, allow_custom: $("bs-custom").checked, min_custom: num($("bs-min").value) || 50, referral_amount: num($("bs-ref").value) || 50,
+    refund: { ...refundPolicy(), name: $("rpol-name").value.trim() || "Standard CNA Refund Policy", effective: $("rpol-eff").value || null, hours: num($("rpol-hours").value) || 160, rate: num($("rpol-rate").value) || 11.24, registration: num($("rpol-reg").value), supplies: num($("rpol-sup").value), estimator: $("rpol-est").checked, custom: $("rpol-custom").checked },
     ...(() => { const ds = readDocSettings(); return { prefixes: ds.prefixes, docs: { ...docCfg(), school: ds.school, auto_email: ds.auto_email } }; })() } });
   const keep = () => { const d = draft(); S.settings.pay_plans = d.plans; S.settings.billing = d.billing; };
   wireDocSettings(keep);
@@ -3973,7 +4204,7 @@ function wireBillSettings() {
 /* ---------------- Financial documents (Billing part 2) ----------------
    Invoices, Official Receipts (OR) and Statements of Account, drawn as US Letter PDFs with one shared CAL ACE header.
    Each issued document keeps a snapshot (billing_documents.data) so it always re-prints exactly as issued. */
-const DOC_KINDS = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account" };
+const DOC_KINDS = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account", refund: "Refund Statement", credit_memo: "Credit Memo" };
 const DOC_SCHOOL = { name: "CAL ACE Nursing Academy", legal: "California Academy of Leadership & Continuing Education [CALACE], LLC",
   address: "1535 Landess Avenue, Unit 103, Milpitas, CA 95035", phone: "(408) 256-0763", email: "calace@cna.school", web: "www.calacenursingacademy.com" };
 const INV_STATUS = { draft: ["off", "Draft"], unpaid: ["due", "Unpaid"], partial: ["go", "Partly paid"], paid: ["ok", "Paid"], overdue: ["hold", "Overdue"], cancelled: ["off", "Cancelled"] };
@@ -4007,7 +4238,7 @@ async function issueDoc(kind, s, extra) {
   const { data: number, error: e1 } = await sb.rpc("next_billing_number", { p_kind: kind });
   if (e1) throw e1;
   const snap = { ...acctSnap(s), ...(extra.data || {}) };
-  const row = { kind, number, student_id: s.id, payment_id: extra.payment_id || null, due_date: extra.due_date || null, amount: extra.amount, status: "issued", data: snap, note: extra.note || null };
+  const row = { kind, number, student_id: s.id, payment_id: extra.payment_id || null, due_date: extra.due_date || null, amount: extra.amount, status: "issued", data: snap, note: extra.note || null, ...(extra.refund_id ? { refund_id: extra.refund_id } : {}) };
   const { data, error } = await sb.from("billing_documents").insert(row).select().single();
   if (error) throw error;
   upsertLocal(S.docs, data); return data;
@@ -4042,6 +4273,7 @@ async function sendDoc(d, quiet) {
   const bytes = await docPdf(d), what = DOC_KINDS[d.kind], first = esc(s.first_name);
   const body = d.kind === "receipt" ? `<p>Hi ${first},</p><p>Thank you for your payment of <b>${money2(d.amount)}</b>. Your Official Receipt ${esc(d.number)} is attached.</p><p>Remaining balance: <b>${money2(d.data.balance)}</b>.</p><p>CAL ACE Nursing Academy</p>`
     : d.kind === "invoice" ? `<p>Hi ${first},</p><p>Your invoice ${esc(d.number)} for <b>${money2(d.amount)}</b>${d.due_date ? ", due " + esc(longDay2(d.due_date)) : ""}, is attached.</p><p>You can pay online through your <a href="${PORTAL_URL}">Student Portal</a>, by Zelle to ${esc(d.data.pay.zelle)}, or with cash or check at the office.</p><p>CAL ACE Nursing Academy</p>`
+    : d.kind === "refund" || d.kind === "credit_memo" ? `<p>Hi ${first},</p><p>Your ${what} ${esc(d.number)} is attached${num(d.amount) > 0 ? ` for <b>${money2(d.amount)}</b>` : ""}.</p><p>Questions? Reply to this email or call the office.</p><p>CAL ACE Nursing Academy</p>`
     : `<p>Hi ${first},</p><p>Your Statement of Account ${esc(d.number)} is attached. Remaining balance: <b>${money2(d.data.balance)}</b>.</p><p>CAL ACE Nursing Academy</p>`;
   await mailCall("send", { messages: [{ to: s.email, subject: `${what} ${d.number} - CAL ACE Nursing Academy`, html: body, student_id: s.id, kind: "manual", files: [{ name: `${d.number}.pdf`, data: bytesToB64(bytes) }] }] });
   const { data, error } = await sb.from("billing_documents").update({ sent_at: new Date().toISOString(), sent_to: s.email }).eq("id", d.id).select().single();

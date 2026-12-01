@@ -8,7 +8,7 @@ const DOC_SCHOOL = { name: "CAL ACE Nursing Academy", legal: "California Academy
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
 const money2 = n => (num(n) < 0 ? "-$" : "$") + Math.abs(num(n)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const longDay2 = d => d ? new Date(d + "T00:00:00").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "—";
-const DOC_KINDS = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account" };
+const DOC_KINDS = { invoice: "Invoice", receipt: "Official Receipt", statement: "Statement of Account", refund: "Refund Statement", credit_memo: "Credit Memo" };
 let loading = null;
 function loadPdfLib() {
   if (window.PDFLib) return Promise.resolve(window.PDFLib);
@@ -49,7 +49,7 @@ async function docPdf(d, cfgIn) {
   }
   page.drawLine({ start: { x: L, y }, end: { x: Rr, y }, thickness: 0.7, color: LINE }); y -= 34;
   // Title
-  const title = kind === "invoice" ? "INVOICE" : kind === "receipt" ? "OFFICIAL RECEIPT" : "STATEMENT OF ACCOUNT";
+  const title = kind === "invoice" ? "INVOICE" : kind === "receipt" ? "OFFICIAL RECEIPT" : kind === "refund" ? "REFUND STATEMENT" : kind === "credit_memo" ? "CREDIT MEMO" : "STATEMENT OF ACCOUNT";
   txt(title, L, y, { bold: true, size: 22, color: NAVY });
   if (kind === "receipt") txt("AND STATEMENT OF ACCOUNT", L, y - 16, { bold: true, size: 9.5, color: GRAY });
   txt(d.number + (d.status === "void" ? "  (VOID)" : d.status === "cancelled" ? "  (CANCELLED)" : ""), Rr, y + 6, { bold: true, size: 10, color: d.status === "void" || d.status === "cancelled" ? RED : GRAY, right: true });
@@ -64,6 +64,44 @@ async function docPdf(d, cfgIn) {
   txt(st.email, L, y, { size: 10, max: 250 }); txt(st.start ? "Class start: " + longDay2(st.start) : "", 320, y, { size: 10 }); y -= 22;
   // Highlight box
   const box = (h, draw) => { page.drawRectangle({ x: L, y: y - h, width: Rr - L, height: h, color: BOX }); draw(y); y -= h + 18; };
+  // Refund Statement (withdrawal settlement) and Credit Memo (ordinary refund): their own body.
+  if ((kind === "refund" || kind === "credit_memo") && D.refund) {
+    const f = D.refund, amt = num(f.approved), owed = amt < 0;
+    box(62, top => {
+      txt(kind === "credit_memo" ? "AMOUNT CREDITED" : owed ? "ESTIMATED BALANCE OWED" : amt > 0 ? "APPROVED REFUND" : "SETTLEMENT", L + 12, top - 22, { bold: true, size: 9.5, color: owed ? RED : TEAL });
+      txt(m2(Math.abs(amt)), Rr - 12, top - 28, { bold: true, size: 24, color: NAVY, right: true });
+      txt(f.kind_label || "", L + 12, top - 40, { size: 10, max: 330 });
+      txt(kind === "refund" && f.withdrawal_date ? "Withdrawal date: " + longDay2(f.withdrawal_date) : f.original ? `Original payment: ${f.original}` : "", L + 12, top - 53, { size: 10, max: 330 });
+      txt(String(f.status_label || "").toUpperCase(), Rr - 12, top - 53, { bold: true, size: 9, color: owed ? RED : TEAL, right: true });
+    });
+    txt(kind === "refund" ? "Settlement calculation" : "Refund details", L + 6, y, { bold: true, size: 13, color: NAVY }); y -= 22;
+    const row = (l, v, o = {}) => { txt(l, L + 6, y, { size: 10.5, bold: o.bold, max: 380 }); if (o.sub) txt(o.sub, L + 6, y - 11, { size: 8.5, color: GRAY, max: 380 }); txt(v, Rr - 6, y, { size: 10.5, bold: o.bold, right: true, color: o.color || INK }); y -= o.sub ? 22 : 16; page.drawLine({ start: { x: L, y: y + 10 }, end: { x: Rr, y: y + 10 }, thickness: 0.4, color: LINE }); y -= 4; };
+    if (kind === "refund") {
+      row("Payments received", m2(f.paid));
+      if (num(f.prior) > 0) row("Earlier refunds", "-" + m2(f.prior));
+      row("Training", num(f.training) ? "-" + m2(f.training) : m2(0), { sub: `${num(f.hours)} hours completed x ${m2(f.rate)} per hour`, color: num(f.training) ? RED : INK });
+      row("Registration fee", num(f.registration) ? "-" + m2(f.registration) : m2(0), { sub: f.after_day1 ? "Withdrawal after Day 1" : "Withdrawal on or before Day 1: not deducted", color: num(f.registration) ? RED : INK });
+      row("Book & uniform", num(f.supplies) ? "-" + m2(f.supplies) : m2(0), { sub: f.supplies_label || "", color: num(f.supplies) ? RED : INK });
+      row("Total deductions", m2(num(f.training) + num(f.registration) + num(f.supplies)), { bold: true });
+      row("Calculated settlement", m2(f.calculated), { bold: true, sub: num(f.calculated) < 0 ? "Negative: estimated balance owed" : "" });
+      if (Math.abs(num(f.approved) - num(f.calculated)) > 0.004) row("Adjustment", m2(num(f.approved) - num(f.calculated)), { sub: f.reason || "" });
+      row(owed ? "Approved balance owed" : "Final approved refund", m2(Math.abs(amt)), { bold: true });
+    } else {
+      row("Refund type", f.kind_label || "");
+      if (f.original) row("Original payment", f.original);
+      row("Amount credited", m2(amt), { bold: true, sub: f.reason || "" });
+    }
+    y -= 6;
+    txt("Payout", L + 6, y, { bold: true, size: 10.5, color: NAVY }); y -= 14;
+    [["Method:", f.method || (owed ? "Not applicable (balance owed)" : "-")], ["Date:", f.date ? longDay2(f.date) : "-"], ["Reference:", f.reference || "-"], ["Approved by:", f.approver || "-"], ["Status:", f.status_label || "-"]]
+      .forEach(([k, v]) => { const w = txt(k, L + 6, y, { bold: true, size: 9 }); txt(v, L + 10 + w, y, { size: 9, max: 480 - w }); y -= 12; });
+    if (owed) { y -= 6; txt("This balance is reviewed by CAL ACE under the Student Handbook policy before any invoice is issued. You will not be charged automatically.", L + 6, y, { size: 8.5, color: GRAY, max: 510 }); y -= 12; }
+    const fy2 = Math.max(46, Math.min(y - 10, 70));
+    txt(`Prepared by: ${D.by}`, L + 6, fy2, { size: 8.5, color: GRAY, max: 500 });
+    txt("Original receipts stay valid. This document records the refund or settlement only.", L + 6, fy2 - 13, { bold: true, size: 8, color: GRAY, max: 510 });
+    pdf.setTitle(`${DOC_KINDS[kind]} ${d.number} - ${st.name || ""}`); pdf.setAuthor(sc.name);
+    return pdf.save();
+  }
   if (kind === "receipt" && D.payment) box(62, top => {
     txt("PAYMENT RECEIVED", L + 12, top - 22, { bold: true, size: 9.5, color: TEAL });
     txt(m2(D.payment.amount), Rr - 12, top - 28, { bold: true, size: 24, color: NAVY, right: true });
@@ -119,5 +157,17 @@ async function docPdf(d, cfgIn) {
   pdf.setTitle(`${DOC_KINDS[kind]} ${d.number} - ${st.name || ""}`); pdf.setAuthor(sc.name);
   return pdf.save();
 }
-window.CalaceDocs = { pdf: docPdf, kinds: DOC_KINDS, school: DOC_SCHOOL };
+/* The CNA refund calculation, shared by the staff tracker and the Student Portal estimator (whole cents, no rounding drift).
+   training = hours x rate; registration = 0 on or before Day 1, otherwise the registration amount;
+   supplies = the book & uniform amount only if received and used/damaged. settlement = paid - deductions (may be negative:
+   an estimated balance owed). due = settlement - earlier refunds: what is still to refund (or owed). */
+function refundCalc(policy, x) {
+  const p = policy || {}, c = v => Math.round(num(v) * 100);
+  const hours = Math.max(0, num(x.hours)), rate = num(p.rate || 11.24);
+  const training = Math.round(hours * c(rate)), registration = x.afterDay1 ? c(p.registration ?? 200) : 0, supplies = x.supplies === "used" ? c(p.supplies ?? 174) : 0;
+  const paid = c(x.paid), prior = c(x.prior), settlement = paid - training - registration - supplies;
+  return { hours, rate, paid: paid / 100, prior: prior / 100, training: training / 100, registration: registration / 100, supplies: supplies / 100,
+    deductions: (training + registration + supplies) / 100, settlement: settlement / 100, due: (settlement - prior) / 100, complete: hours >= num(p.hours || 160) };
+}
+window.CalaceDocs = { pdf: docPdf, kinds: DOC_KINDS, school: DOC_SCHOOL, refundCalc };
 })();

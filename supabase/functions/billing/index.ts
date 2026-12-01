@@ -2,15 +2,17 @@
 // Stripe webhook that records confirmed payments in the shared ledger.
 //
 // Student (Student Portal sign-in)
-//   GET  account                     tuition, schedule with due dates, payments, documents, open payment links, how to pay
+//   GET  account                     tuition, schedule with due dates, payments, documents, open payment links, how to pay, refund estimator data
 //   POST intent  { option: "next" | "full" | "custom", amount? }   a Stripe PaymentIntent for the student's own balance
 //   GET  doc?id=                     one of the student's own invoices / receipts / statements (snapshot to draw the PDF)
+//   POST refund-request { hours, after_day1, supplies, note }   ask CAL ACE to review a refund (changes nothing else)
 // Anyone with the link
 //   GET  link?t=                     what a payment link is for (first name, amount, description)
 //   POST link-intent { t }           a PaymentIntent for that link
 // Staff
 //   POST request { student_id, amount, description, stages, due_date, invoice_id }  create a payment link
 //   POST cancel-request { id }
+//   POST refund-stripe { refund_id, payment_id }   send an approved refund back to the original card (approvers only)
 // Stripe
 //   POST webhook                     payment_intent.succeeded → payments (confirmed), link paid, Official Receipt, email to the student
 // Public
@@ -311,7 +313,70 @@ async function accountRoute(req: Request) {
       zelle: (b.methods ?? {}).zelle !== false ? (b.zelle_email || "payment@calacenursingacademy.com") : null, cash_check: (b.methods ?? {}).cash !== false || (b.methods ?? {}).check !== false,
       office: b.office || "CAL ACE Nursing Academy, 1535 Landess Avenue, Unit 103, Milpitas, CA 95035", payee: b.check_payee || "" },
     student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code ?? "" },
+    refund: await refundInfo(s, a),
   });
+}
+
+// ---------------------------------------------------------------- refunds (part 5)
+// Same calculation as CalaceDocs.refundCalc in assets/billdocs.js, in whole cents.
+function refundCalc(p: Record<string, any>, x: { paid: number; prior: number; hours: number; afterDay1: boolean; supplies: string }) {
+  const c = (v: unknown) => Math.round(Number(v || 0) * 100), rate = Number(p.rate ?? 11.24), hours = Math.max(0, Number(x.hours || 0));
+  const training = Math.round(hours * c(rate)), registration = x.afterDay1 ? c(p.registration ?? 200) : 0, supplies = x.supplies === "used" ? c(p.supplies ?? 174) : 0;
+  const settlement = c(x.paid) - training - registration - supplies;
+  return { hours, rate, training: training / 100, registration: registration / 100, supplies: supplies / 100, settlement: settlement / 100, due: (settlement - c(x.prior)) / 100 };
+}
+function paidSplit(a: Awaited<ReturnType<typeof account>>) {
+  const ok = a.pays.filter(p => (p.status ?? "confirmed") === "confirmed");
+  return { paid: ok.filter(p => Number(p.amount) > 0).reduce((t, p) => t + Number(p.amount), 0), prior: -ok.filter(p => Number(p.amount) < 0).reduce((t, p) => t + Number(p.amount), 0) };
+}
+async function refundInfo(s: Record<string, any>, a: Awaited<ReturnType<typeof account>>) {
+  const pol = a.billing.refund ?? {};
+  const { data: reqs } = await db.from("refunds").select("id, kind, status, calculated, approved_amount, created_at, source").eq("student_id", s.id).order("id", { ascending: false });
+  const { paid, prior } = paidSplit(a);
+  return { enabled: pol.estimator !== false, policy: { hours: Number(pol.hours ?? 160), rate: Number(pol.rate ?? 11.24), registration: Number(pol.registration ?? 200), supplies: Number(pol.supplies ?? 174) },
+    paid, prior, hours: s.verified_hours == null ? null : Number(s.verified_hours), start: a.c?.start_date ?? null,
+    requests: (reqs ?? []).map(r => ({ id: r.id, status: r.status, kind: r.kind, calculated: r.calculated == null ? null : Number(r.calculated), approved: r.approved_amount == null ? null : Number(r.approved_amount), date: String(r.created_at).slice(0, 10), source: r.source })) };
+}
+// A student asks CAL ACE to review a refund. It only creates a record for staff: no withdrawal, refund, charge or cancelled installment.
+async function refundRequest(req: Request) {
+  const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s), pol = a.billing.refund ?? {};
+  if (pol.estimator === false) throw new HttpError(409, "Refund review requests are turned off. Please contact the office.");
+  const { data: open } = await db.from("refunds").select("id").eq("student_id", s.id).in("status", ["draft", "pending_review", "pending_approval", "approved", "processing"]).limit(1);
+  if (open && open.length) throw new HttpError(409, "You already have a refund review in progress. CAL ACE will contact you.");
+  const hours = Math.min(Number(pol.hours ?? 160) * 2, Math.max(0, Number(d.hours) || 0)), supplies = ["none", "returned", "used"].includes(d.supplies) ? d.supplies : "none";
+  const { paid, prior } = paidSplit(a), r = refundCalc(pol, { paid, prior, hours, afterDay1: !!d.after_day1, supplies });
+  const { data: row, error } = await db.from("refunds").insert({ student_id: s.id, kind: "withdrawal", status: "pending_review", source: "student", withdrawal_date: today(), after_day1: !!d.after_day1,
+    hours, rate: r.rate, supplies, paid_total: paid, prior_refunds: prior, training_deduction: r.training, registration_deduction: r.registration, supplies_deduction: r.supplies,
+    calculated: r.due, policy: pol, student_note: String(d.note ?? "").trim().slice(0, 500) || null, created_by: `Student: ${s.email}` }).select("id, status").single();
+  if (error) throw new HttpError(500, "We couldn't send your request. Please try again.");
+  return json(req, { ok: true, id: row.id });
+}
+// Staff who can approve refunds: send an approved refund back to the original card through Stripe, and record it.
+async function refundStripe(req: Request) {
+  const email = await emailFrom(req);
+  const { data: st } = await db.from("staff").select("email, full_name, role, active, permissions").eq("email", email).maybeSingle();
+  const perms = (st?.permissions ?? {}) as Record<string, unknown>;
+  if (!st?.active || (st.role !== "admin" && !(perms.approve_refunds === true && Number(perms.payments ?? 0) >= 2))) throw new HttpError(403, "Only staff who can approve refunds can send a card refund.");
+  const d = await req.json().catch(() => ({}));
+  const { data: r } = await db.from("refunds").select("*").eq("id", Number(d.refund_id)).maybeSingle();
+  if (!r) throw new HttpError(404, "Refund not found.");
+  if (r.status !== "approved") throw new HttpError(409, "Only an approved refund can be sent.");
+  const amount = Number(r.approved_amount ?? r.calculated); if (!(amount > 0)) throw new HttpError(400, "There's nothing to refund.");
+  const { data: orig } = await db.from("payments").select("*").eq("id", Number(d.payment_id ?? r.payment_id)).eq("student_id", r.student_id).maybeSingle();
+  const pi = String(orig?.stripe_event_id || orig?.reference || "").match(/pi_[A-Za-z0-9]+/)?.[0];
+  if (!orig || !pi) throw new HttpError(400, "Choose a card payment made through Stripe to refund to.");
+  const { data: earlier } = await db.from("payments").select("amount").eq("student_id", r.student_id).eq("method", "stripe").lt("amount", 0).like("note", `%${pi}%`);
+  const left = Number(orig.amount) - (earlier ?? []).reduce((t, p) => t - Number(p.amount), 0);
+  if (cents(amount) > cents(left)) throw new HttpError(400, `That card payment only has ${money(Math.max(0, left))} left to refund. Refund the rest another way.`);
+  await db.from("refunds").update({ status: "processing", method: "stripe", payment_id: orig.id }).eq("id", r.id);
+  let re;
+  try { re = await stripe("refunds", { payment_intent: pi, amount: String(cents(amount)), "metadata[refund_id]": String(r.id), "metadata[student_id]": r.student_id }, `refund-${r.id}-${cents(amount)}`); }
+  catch (e) { await db.from("refunds").update({ status: "failed", note: (e as Error).message }).eq("id", r.id); throw e; }
+  const { data: pay, error } = await db.from("payments").insert({ student_id: r.student_id, stage: orig.stage, amount: -amount, method: "stripe", paid_on: today(), source: "stripe", status: "confirmed",
+    stripe_event_id: `re:${re.id}`, reference: re.id, description: "Refund", note: `Refund to card (${pi})`, verified_by: st.full_name || email, verified_at: new Date().toISOString(), created_by: email }).select().single();
+  if (error) { console.error(error); throw new HttpError(500, "Stripe sent the refund, but it couldn't be recorded. Record it by hand with reference " + re.id + "."); }
+  const { data: done } = await db.from("refunds").update({ status: "refunded", refund_payment_id: pay.id, stripe_refund_id: re.id, reference: re.id, processed_by: email, processed_at: new Date().toISOString() }).eq("id", r.id).select().single();
+  return json(req, { refund: done, payment: pay, stripe_status: re.status });
 }
 async function docRoute(req: Request) {
   const s = await studentMe(req), id = Number(new URL(req.url).searchParams.get("id"));
@@ -342,6 +407,8 @@ Deno.serve(async (req) => {
       case "link-intent": return await linkIntent(req);
       case "request": return await request(req);
       case "cancel-request": return await cancelRequest(req);
+      case "refund-request": return await refundRequest(req);
+      case "refund-stripe": return await refundStripe(req);
     }
     return json(req, { error: "Not found" }, 404);
   } catch (e) {

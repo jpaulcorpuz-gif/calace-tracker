@@ -196,3 +196,24 @@ main{flex:1}
 .paylink{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:14px 0}
 .paylink span{display:grid;font-weight:700}.paylink small{font-weight:500;color:var(--muted)}.paylink b{font-size:24px}
 .note.ok{background:color-mix(in srgb,var(--accent) 12%,var(--sheet));color:var(--accent-deep)}
+
+/* Refund estimator (Billing part 5) */
+.rfe{display:grid;grid-template-columns:1fr 1fr;gap:0;padding:0;overflow:hidden}
+.rfe-in{padding:20px}.rfe-out{padding:20px;background:var(--paper);border-left:1px solid var(--line)}
+.rfe label small{font-weight:400;color:var(--muted)}
+.rfe-money{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--sheet)}
+.rfe-money span{color:var(--muted)}.rfe-money input{border:0;flex:1;padding:10px 0;background:none;font:inherit;font-weight:700;color:var(--ink);outline:none}
+#rfe-hours{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-weight:700;background:var(--sheet);color:var(--ink)}
+#rfe-range{width:100%;margin-top:12px;accent-color:var(--accent)}
+.rfe-scale{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+.rfe-seg{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;background:none;padding:0;margin-top:6px}
+.rfe-seg button{border:1px solid var(--line);background:var(--sheet);color:var(--ink);padding:10px 8px;font-size:12.5px}
+.rfe-seg button[aria-checked="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.rfe-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.rfe-row small{display:block;color:var(--muted);font-size:11.5px}
+.rfe-big{margin:16px 0;background:var(--ink);color:#fff;border-radius:14px;padding:16px 18px}
+.rfe-big small{display:block;text-transform:uppercase;letter-spacing:.08em;font-size:11px;font-weight:700;opacity:.8}
+.rfe-big b{display:block;font-size:34px;line-height:1.15}.rfe-big span{font-size:12px;opacity:.8}
+.rfe-big.owe{background:#7A2A2A}
+.rfe-note{background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 30%,transparent);border-radius:12px;padding:12px 14px;font-size:12.5px;color:var(--ink)}
+@media (max-width:760px){.rfe{grid-template-columns:1fr}.rfe-out{border-left:0;border-top:1px solid var(--line)}}
