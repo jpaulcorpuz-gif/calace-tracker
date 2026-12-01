@@ -863,3 +863,27 @@ tr.bn-void td small{text-decoration:none}
 .att-grid th.att-d[data-atcol]:hover{background:var(--mint);color:var(--teal)}
 .att-grid th.att-d.today{color:var(--teal)}
 .att-grid tbody tr:nth-child(even) td,.att-grid tbody tr:nth-child(even) td.c-id,.att-grid tbody tr:nth-child(even) td.c-ln,.att-grid tbody tr:nth-child(even) td.c-fn{background:color-mix(in srgb,var(--paper) 55%,var(--sheet))}
+
+/* ---- Design review finding 3: two kinds of tabs only ----
+   Section tabs (switch the whole page or drawer): underline, navy text, teal line.
+   Toggles (switch a view or filter inside a page): one white rounded group, selected = mint. */
+.dtabs button,.bill-tabs button{font-weight:700;color:var(--muted);border-bottom:2px solid transparent}
+.dtabs button[aria-selected="true"],.bill-tabs button[aria-selected="true"]{color:var(--navy);border-bottom-color:var(--teal)}
+.tabs,.seg,.seg-mini,.cc-tabs,.bill-views{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;background:var(--sheet);border:1px solid var(--line);border-radius:12px;box-shadow:none;width:max-content;max-width:100%;overflow:visible}
+.tabs button,.seg button,.seg-mini button,.cc-tabs button,.bill-views button{border:0;background:transparent;border-radius:9px;padding:6px 13px;font:inherit;font-size:13.5px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;box-shadow:none}
+.seg-mini button+button{border-left:0}
+.tabs button:hover,.seg button:hover,.seg-mini button:hover,.cc-tabs button:hover,.bill-views button:hover{color:var(--navy);background:var(--line-soft);border-color:transparent}
+.tabs button[aria-pressed="true"],.seg button[aria-selected="true"],.seg-mini button[aria-pressed="true"],.cc-tabs button[aria-selected="true"],.bill-views button[aria-selected="true"]{background:var(--mint);color:var(--accent-ink);font-weight:700;box-shadow:none;border-color:transparent}
+.seg button[aria-selected="true"] .seg-n,.bill-views button[aria-selected="true"] .cm-badge{background:var(--teal);color:var(--on-accent)}
+.att-seg{border-radius:12px}.att-seg button{font-size:13.5px;padding:6px 13px}
+@media (max-width:700px){.tabs,.seg,.seg-mini,.cc-tabs,.bill-views{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;width:100%}}
+
+/* ---- Design review finding 4: one status badge ----
+   .pill, .cc-tag, .cr-badge and .lpdf-tag all draw the same soft, filled, rounded chip; the colour says the meaning. */
+.pill,.cc-tag,.cr-badge,.lpdf-tag{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;line-height:1.35;border-radius:999px;padding:3px 10px;border:0;white-space:nowrap;background:var(--paper);color:var(--ink)}
+.pill::before{content:none}
+.pill.ok,.cc-tag.ok,.cr-badge.ok,.lpdf-tag.ok{background:var(--ok-soft);color:var(--teal-deep)}
+.pill.hold,.cc-tag.red,.cr-badge.none,.lpdf-tag.bad{background:var(--hold-soft);color:var(--hold)}
+.pill.due,.cr-badge.part{background:var(--due-soft);color:var(--due)}
+.pill.go{background:var(--part-soft);color:var(--part)}
+.pill.off,.cc-tag.mute{background:var(--paper);color:var(--muted)}
