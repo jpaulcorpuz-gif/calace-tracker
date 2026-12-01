@@ -806,3 +806,5 @@ tr.bn-void td small{text-decoration:none}
 .att-seg button[data-atset="absent"][aria-checked="true"]{background:#FBE7E7;color:#B23A3A;font-weight:700}
 .att-table td small{display:block;color:var(--muted);font-size:11.5px}
 .att-note{width:100%;min-width:140px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:13px}
+.att-table tr.att-grp th{background:var(--paper);color:var(--navy);font-size:13px;text-align:left;padding:9px 10px;border-top:1px solid var(--line)}
+.att-table tr.att-grp th small{display:inline;margin-left:8px;color:var(--muted);font-weight:500}
