@@ -786,3 +786,23 @@ tr.bn-void td small{text-decoration:none}
 .intro__tag{color:var(--muted)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .intro__word.sm-name{color:#fff}:root:not([data-theme="light"]) .intro__word.sm-name span{color:var(--sm-gold)}}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sm-word,:root:not([data-theme="light"]) .brand b.sm-name{color:#fff}:root:not([data-theme="light"]) .sm-word span,:root:not([data-theme="light"]) .brand b.sm-name span{color:var(--sm-gold)}}
+
+/* Attendance page */
+.att-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:14px}
+.att-bar .f{min-width:160px}.att-bar .att-zoom{flex:1;min-width:260px}
+.att-zoomrow{display:flex;gap:8px}.att-zoomrow input{flex:1}
+.att-days{display:flex;gap:6px;overflow-x:auto;padding:4px 2px 10px;scrollbar-width:thin}
+.att-days button{flex:none;border:1px solid var(--line);background:var(--sheet);border-radius:10px;padding:6px 10px;text-align:left;cursor:pointer;color:var(--ink)}
+.att-days button b{display:block;font-size:13px}.att-days button small{font-size:11px;color:var(--muted)}
+.att-days button.k-clin{border-left:3px solid var(--navy)}.att-days button.k-theory{border-left:3px solid var(--teal)}.att-days button.k-makeup,.att-days button.k-cmk{border-left:3px dashed var(--muted)}
+.att-days button.is-today b::after{content:" •";color:var(--teal)}
+.att-days button[aria-selected="true"]{background:var(--navy);color:#fff;border-color:var(--navy)}.att-days button[aria-selected="true"] small{color:rgba(255,255,255,.75)}
+.att-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:8px 0 4px}.att-head h2{margin:0;font-size:18px}
+.att-counts{display:flex;gap:6px;flex-wrap:wrap}.att-head .bill-btns{margin-left:auto}
+.att-seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.att-seg button{border:0;background:var(--sheet);padding:5px 11px;font:inherit;font-size:12.5px;cursor:pointer;color:var(--muted)}
+.att-seg button+button{border-left:1px solid var(--line)}
+.att-seg button[data-atset="present"][aria-checked="true"]{background:var(--mint);color:var(--teal);font-weight:700}
+.att-seg button[data-atset="absent"][aria-checked="true"]{background:#FBE7E7;color:#B23A3A;font-weight:700}
+.att-table td small{display:block;color:var(--muted);font-size:11.5px}
+.att-note{width:100%;min-width:140px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:13px}

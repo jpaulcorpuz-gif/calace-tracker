@@ -221,3 +221,12 @@ main{flex:1}
 /* Student Handbook locked until the registration is paid */
 .hb-locked h2{display:flex;align-items:center;gap:8px}
 .hb-locked h2 .ic{width:18px;height:18px;color:var(--muted)}
+
+/* Attendance tab */
+.att-today .btn.big{display:inline-flex;align-items:center;gap:8px;margin-top:6px}
+.att-today .btn.big .ic{width:18px;height:18px}
+.att-sum{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 12px}
+.att-sum>div{flex:1;min-width:120px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--paper)}
+.att-sum b{display:block;font-size:22px}.att-sum small{color:var(--muted);font-size:12px}
+.att-sum .bad b{color:var(--bad)}
+.att-tbl td small{display:inline}

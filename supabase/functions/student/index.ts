@@ -8,6 +8,7 @@
 //   POST profile  { phone, address, emergency_name, emergency_phone }   the student's own contact details
 //   POST upload   multipart: requirement, file   a requirement document into its Google Drive folder
 //   POST receipt  multipart: file, amount, method, paid_on, note   a payment receipt into the Payment receipts folder
+//   POST checkin              check in to today's online class (theory or make-up) and get the Zoom link
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -41,6 +42,7 @@ const LINKS = {
   balance_1598: "https://pay.calacenursingacademy.com/b/3cIfZibQBccYeyf1Xvfw40y",
 };
 const HANDBOOK_URL = "https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwokXKr1Y0m/view";   // shown only after the registration is paid
+const ATT_KINDS = ["theory", "clin", "makeup", "cmk"];
 const cardFee = (a: number) => Math.round(((a + 0.30) / (1 - 0.029) - a) * 100) / 100;
 const REQS: [string, string, string][] = [
   ["form_283b", "CDPH 283B form", "Complete the Certified Nurse Assistant Initial Application."],
@@ -123,6 +125,9 @@ async function dashboard(req: Request) {
     s.cohort_id ? db.from("class_days").select("day, kind, label, detail").eq("cohort_id", s.cohort_id).eq("track", track).order("day") : Promise.resolve({ data: [] }),
     s.cohort_id && s.site_id && s.schedule ? db.from("classrooms").select("link, code").eq("cohort_id", s.cohort_id).eq("site_id", s.site_id).eq("schedule", s.schedule).maybeSingle() : Promise.resolve({ data: null }),
   ]);
+  const [{ data: att }, { data: attCfg }] = await Promise.all([
+    db.from("attendance").select("day, kind, status, source, checked_in_at, note").eq("student_id", s.id),   // empty until the attendance SQL is run
+    db.from("settings").select("value").eq("key", "attendance").maybeSingle()]);
   const { data: annEnds } = await db.from("announcements").select("id, ends_on");
   const endsOf = new Map((annEnds ?? []).map(a => [a.id, a.ends_on]));
 
@@ -151,6 +156,17 @@ async function dashboard(req: Request) {
   // student's plan; on a plan without one, any confirmed payment). The link is only sent to students who qualify.
   const reg = stages.find(x => x.key === "registration");
   const regPaid = reg ? reg.open <= 0.005 : paidTotal > 0;
+  // Attendance: every theory / clinical / make-up day on the student's calendar, with what's recorded.
+  // A past theory or clinical day with nothing recorded counts as absent.
+  const recs = new Map((att ?? []).map(a => [`${a.day}|${a.kind}`, a]));
+  const attDays = (days ?? []).filter(d => ATT_KINDS.includes(d.kind)).map(d => {
+    const r = recs.get(`${d.day}|${d.kind}`), required = d.kind === "theory" || d.kind === "clin";
+    return { day: d.day, kind: d.kind, label: d.label, status: r ? r.status : d.day < t ? (required ? "absent" : "none") : d.day === t ? "today" : "upcoming",
+      self: r?.source === "student", at: r?.checked_in_at ?? null, note: r?.source === "staff" ? r.note : null };
+  });
+  const cfgA = (attCfg?.value ?? {}) as Record<string, unknown>;
+  const todayOnline = attDays.find(x => x.day === t && (x.kind === "theory" || x.kind === "makeup"));
+  const checkedIn = todayOnline?.status === "present";
 
   const annList = (ann ?? []).filter(a => (!a.program || a.program === s.program) && (!a.cohort_id || a.cohort_id === s.cohort_id) && (!endsOf.get(a.id) || endsOf.get(a.id)! >= t))
     .map(a => ({ id: a.id, title: a.title, body: a.body, pinned: a.pinned, date: a.starts_on }));
@@ -171,6 +187,8 @@ async function dashboard(req: Request) {
     documents: (files ?? []).filter(f => f.kind !== "receipt").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
     announcements: annList,
     handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
+    attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
+      today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn ? (String(cfgA.zoom_url || "") || null) : null } : null },
     today: t,
   });
 }
@@ -283,6 +301,28 @@ async function receipt(req: Request) {
   return json(req, { ok: true, name: g.name });
 }
 
+// ---------------------------------------------------------------- class check-in
+// On a theory (or make-up) day the student checks in any time that day (Pacific time) and gets the class Zoom link.
+// Clinical days are marked by staff in the tracker.
+async function checkin(req: Request) {
+  const s = await me(req), t = today();
+  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
+  if (!s.cohort_id) throw new HttpError(400, "You don't have a start date yet. Text us at (408) 256-1347.");
+  const { data: cfg } = await db.from("settings").select("value").eq("key", "attendance").maybeSingle(), c = (cfg?.value ?? {}) as Record<string, unknown>;
+  if (c.checkin === false) throw new HttpError(409, "Check-in is turned off right now. Text us at (408) 256-1347.");
+  const track = s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
+  const { data: d } = await db.from("class_days").select("day, kind").eq("cohort_id", s.cohort_id).eq("track", track).eq("day", t).in("kind", ["theory", "makeup"]);
+  if (!d || !d.length) throw new HttpError(409, "There's no online class on your schedule today.");
+  const kind = d.some(x => x.kind === "theory") ? "theory" : "makeup";
+  const { data: have } = await db.from("attendance").select("status, source").eq("student_id", s.id).eq("day", t).eq("kind", kind).maybeSingle();
+  if (have?.status === "absent" && have.source === "staff") throw new HttpError(409, "CAL ACE marked you absent for today's class. Text us at (408) 256-1347 if that's a mistake.");
+  if (!have) {
+    const { error } = await db.from("attendance").insert({ student_id: s.id, cohort_id: s.cohort_id, track, day: t, kind, status: "present", source: "student", checked_in_at: new Date().toISOString(), marked_by: `Student: ${s.email}` });
+    if (error && !/duplicate/i.test(error.message)) { console.error("checkin", error.message); throw new HttpError(500, "We couldn't check you in. Please try again."); }
+  }
+  return json(req, { ok: true, zoom: String(c.zoom_url || "") || null });
+}
+
 async function profile(req: Request) {
   const s = await me(req);
   const d = await req.json().catch(() => ({}));
@@ -343,6 +383,7 @@ Deno.serve(async (req) => {
     if (route === "profile" && req.method === "POST") return await profile(req);
     if (route === "upload" && req.method === "POST") return await upload(req);
     if (route === "receipt" && req.method === "POST") return await receipt(req);
+    if (route === "checkin" && req.method === "POST") return await checkin(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;

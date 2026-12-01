@@ -124,7 +124,7 @@
     layout();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
   function layout() {
     if (!TABS.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
@@ -132,7 +132,7 @@
     app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${TABS.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
-    ({ home, calendar, payments, requirements, announcements, profile, clinical })[TAB]();
+    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical })[TAB]();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
   function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -446,6 +446,34 @@
       $("pw-save").disabled = false;
       if (error) { err.hidden = false; err.textContent = error.message; return; }
       $("pw1").value = $("pw2").value = ""; toast("Password saved. Next time, sign in with your email and this password.");
+    };
+  }
+
+  // ---------------------------------------------------------------- Attendance
+  // Theory (and make-up) days: press Check-in any time that day, then the class Zoom link appears.
+  // Clinical days are marked by CAL ACE. A past class with nothing recorded counts as absent.
+  const ATT_KIND = { theory: "Theory", clin: "Clinical", makeup: "Make-up class", cmk: "Clinical make-up" };
+  const ATT_ST = { present: ["okc", "Present"], absent: ["badc", "Absent"], today: ["warnc", "Today"], upcoming: ["", "Upcoming"], none: ["", "Not required"] };
+  function attendance() {
+    const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
+    const past = days.filter(d => d.status === "present" || d.status === "absent");
+    const count = k => { const req = days.filter(d => d.kind === k), p = req.filter(d => d.status === "present").length; return `<div><b>${p}</b> of ${req.length}<small>${ATT_KIND[k]} days present</small></div>`; };
+    const absentN = past.filter(d => d.status === "absent").length;
+    const today = !A.enabled ? "" : T ? `<div class="card att-today">
+        <h2>Today's class</h2><p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
+        ${T.status === "absent" ? `<p class="note">CAL ACE marked you absent for today. Text us at (408) 256-1347 if that's a mistake.</p>`
+          : T.checked_in ? `<p class="okc"><b>You're checked in.</b></p>${T.zoom ? `<a class="btn primary big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("link")}Join class on Zoom</a>` : `<p class="muted">The Zoom link isn't posted yet. Text us at (408) 256-1347.</p>`}`
+          : `<p>Check in to mark yourself present and get the Zoom link.</p><button class="btn primary big" type="button" id="att-in">${svg("check")}Check in</button><p class="err" id="att-err" hidden></p>`}</div>`
+      : `<div class="card"><h2>Today</h2><p class="muted">There's no online class on your schedule today.${days.some(d => d.status === "upcoming") ? "" : ""}</p></div>`;
+    pane(`${today}
+      <div class="card"><h2>My attendance</h2><div class="att-sum">${count("theory")}${count("clin")}${absentN ? `<div class="bad"><b>${absentN}</b><small>${absentN === 1 ? "class" : "classes"} missed</small></div>` : ""}</div>
+        ${absentN ? `<p class="muted">Missed a class? Text us at (408) 256-1347 to book a make-up.</p>` : ""}
+        ${days.length ? `<table class="tbl att-tbl"><thead><tr><th>Date</th><th>Class</th><th>Status</th></tr></thead><tbody>${days.slice().sort((a, b) => b.day.localeCompare(a.day)).filter(d => d.status !== "upcoming").concat(days.filter(d => d.status === "upcoming").slice(0, 5)).map(d => `<tr><td>${esc(shortDate(d.day))}</td><td>${esc(ATT_KIND[d.kind] || d.kind)}${d.label ? `<small class="muted"> · ${esc(d.label)}</small>` : ""}</td><td><span class="${ATT_ST[d.status][0]}">${ATT_ST[d.status][1]}</span>${d.self && d.at ? `<small class="muted"> · checked in ${esc(new Date(d.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }))}</small>` : ""}${d.note ? `<small class="muted"> · ${esc(d.note)}</small>` : ""}</td></tr>`).join("")}</tbody></table>`
+          : `<p class="muted">Your class days appear here once you have a start date.</p>`}</div>`);
+    if ($("att-in")) $("att-in").onclick = async () => {
+      const b = $("att-in"), err = $("att-err"); b.disabled = true; b.textContent = "Checking in…"; err.hidden = true;
+      try { const r = await api("checkin", { method: "POST", body: "{}" }); DATA = await api("me"); attendance(); if (r.zoom) window.open(r.zoom, "_blank", "noopener"); }
+      catch (e) { b.disabled = false; b.innerHTML = svg("check") + "Check in"; err.hidden = false; err.textContent = e.message; }
     };
   }
 

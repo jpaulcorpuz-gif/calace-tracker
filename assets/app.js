@@ -82,6 +82,7 @@ function pageAllowed(p) {
   if (p === "portal") return can("cna");
   if (p === "comms") return can("cna") || can("leads") || can("training");
   if (p === "billing") return can("payments") || can("overview");
+  if (p === "attendance") return can("training");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -153,7 +154,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -191,7 +192,8 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   people: '<circle cx="9" cy="9" r="3"/><path d="M4 18c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/><circle cx="16.5" cy="9.5" r="2.4"/><path d="M15.5 14.2c2.2.1 3.9 1.5 4.5 3.8"/>',
-  card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>'
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
+  attend: '<path d="M9 4h6M9 2.5h6a1 1 0 0 1 1 1V5H8V3.5a1 1 0 0 1 1-1z"/><path d="M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/>'
 };
 function icon(n, cls) { return `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`; }
 function initials(name) { const p = String(name || "").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/); return ((p[0] || "?")[0] + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase(); }
@@ -343,6 +345,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "referrals" }, p => benefitChange("referrals", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "refunds" }, p => benefitChange("refunds", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "unmatched_transactions" }, p => benefitChange("unmatched", p))
+    .on("postgres_changes", { event: "*", schema: "public", table: "attendance" }, p => { const r = p.new && p.new.id ? p.new : null; if (S.page === "attendance" && r && r.cohort_id === ATTN.cohort && r.day === ATTN.day && !$("layer").innerHTML && !(document.activeElement && document.activeElement.matches && document.activeElement.matches(".att-note"))) { upsertLocal(ATTN.recs, r); renderAttendance(); } })
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_documents" }, p => { if (p.eventType === "DELETE") removeLocal(S.docs, p.old.id); else upsertLocal(S.docs, p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
@@ -451,6 +454,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
+  if ($("nav-attend")) { $("nav-attend").setAttribute("aria-current", S.page === "attendance"); $("nav-attend-li").hidden = !pageAllowed("attendance"); }
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -496,6 +500,7 @@ function renderHeader() {
     export: ["Export Student File", "Download the ticked students as a CSV file."],
     portal: ["Student Portal", "The student dashboard and the announcements students see there."],
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
+    attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -3343,6 +3348,110 @@ function openEvent(id, defaults) {
   setTimeout(() => $("ev-title").focus(), 50);
 }
 
+/* ---------------- Attendance ----------------
+   Theory days: students check in from the Student Portal (any time that day) and get the class Zoom link.
+   Clinical days: staff mark them here. A past theory or clinical day with nothing recorded counts as absent;
+   staff can set anyone to present or absent, with a note. Uses the "Attendance & exams" permission. */
+const ATTN = { cohort: null, track: "weekday", day: null, days: [], recs: [], key: "" };
+const ATT_KINDS = { theory: "Theory", clin: "Clinical", makeup: "Make-up class", cmk: "Clinical make-up" };
+function attTrackOf(s) { return s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday"; }
+function attCfg() { return { zoom_url: "", checkin: true, ...(S.settings.attendance || {}) }; }
+async function loadAttDays() {
+  const key = `${ATTN.cohort}|${ATTN.track}`; if (ATTN.key === key) return; ATTN.key = key; ATTN.days = [];
+  if (!ATTN.cohort) return;
+  const { data } = await sb.from("class_days").select("day, kind, label").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).in("kind", Object.keys(ATT_KINDS)).order("day");
+  ATTN.days = data || [];
+  if (!ATTN.days.some(d => d.day === ATTN.day)) { const past = ATTN.days.filter(d => d.day <= ISO_TODAY); ATTN.day = (ATTN.days.find(d => d.day === ISO_TODAY) || past[past.length - 1] || ATTN.days[0] || {}).day || null; }
+}
+async function loadAttRecs() {
+  if (!ATTN.cohort || !ATTN.day) { ATTN.recs = []; return; }
+  const { data, error } = await sb.from("attendance").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).eq("day", ATTN.day);
+  ATTN.recs = data || []; ATTN.missing = !!error;
+}
+async function renderAttendance() {
+  const w = $("wrap"); if (!w || S.page !== "attendance") return;
+  const cohorts = S.cohorts.slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
+  if (!ATTN.cohort) { const cur = cohorts.filter(c => c.start_date <= ISO_TODAY)[0] || cohorts[0]; ATTN.cohort = cur ? cur.id : null; }
+  const coh = S.cohorts.find(c => c.id === ATTN.cohort);
+  if (coh && coh.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
+  w.innerHTML = `<div class="att-page"><p class="small-note">Loading…</p></div>`;
+  await loadAttDays(); await loadAttRecs();
+  if (S.page !== "attendance") return;
+  const edit = can("training", 2), cfg = attCfg();
+  const day = ATTN.days.filter(d => d.day === ATTN.day), kinds = day.map(d => d.kind);
+  const roster = S.students.filter(s => s.cohort_id === ATTN.cohort && attTrackOf(s) === ATTN.track && !s.dropped).sort((a, b) => a.last_name.localeCompare(b.last_name));
+  const rec = (s, k) => ATTN.recs.find(r => r.student_id === s.id && r.kind === k);
+  const past = ATTN.day && ATTN.day < ISO_TODAY, isToday = ATTN.day === ISO_TODAY;
+  const kindNow = kinds.includes("theory") ? "theory" : kinds.includes("clin") ? "clin" : kinds[0] || "theory";
+  const required = kindNow === "theory" || kindNow === "clin";
+  const statusOf = s => { const r = rec(s, kindNow); return r ? r.status : past && required ? "absent" : "none"; };
+  const counts = { present: 0, absent: 0, none: 0 }; roster.forEach(s => counts[statusOf(s)]++);
+  w.innerHTML = `<div class="att-page">
+    ${ATTN.missing ? `<p class="warn-note">Run the attendance SQL in Supabase to turn attendance on.</p>` : ""}
+    <div class="att-bar">
+      <div class="f"><label for="at-coh">Start date</label><select id="at-coh">${cohorts.map(c => `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.program === "in_person" ? " · In-Person" : ""}</option>`).join("")}</select></div>
+      <div class="f"><label for="at-trk">Schedule</label><select id="at-trk"${coh && coh.program === "in_person" ? " disabled" : ""}>${(coh && coh.program === "in_person" ? [["in_person", "In-Person"]] : [["weekday", "Weekday"], ["weekend", "Weekend"]]).map(([k, l]) => `<option value="${k}"${ATTN.track === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${edit ? "" : " disabled"}>${edit ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
+    </div>
+    ${ATTN.days.length ? `<div class="att-days" role="tablist" aria-label="Class days">${ATTN.days.map(d => `<button type="button" role="tab" data-atday="${d.day}" aria-selected="${d.day === ATTN.day}" class="k-${d.kind}${d.day === ISO_TODAY ? " is-today" : ""}"><b>${esc(new Date(d.day + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</b><small>${esc(ATT_KINDS[d.kind])}</small></button>`).join("")}</div>`
+      : `<div class="empty bill-empty"><h3>No class days</h3><p>This start date has no theory or clinical days for this schedule in the class calendar.</p></div>`}
+    ${ATTN.day ? `<div class="att-head"><h2>${esc(longDay2(ATTN.day))} · ${esc(kinds.map(k => ATT_KINDS[k]).join(" + "))}${isToday ? ' <span class="pill go">Today</span>' : ""}</h2>
+        <div class="att-counts"><span class="pill ok">${counts.present} present</span><span class="pill hold">${counts.absent} absent</span>${counts.none ? `<span class="pill off">${counts.none} ${past || !required ? "not marked" : "not checked in yet"}</span>` : ""}</div>
+        ${edit && roster.length ? `<span class="bill-btns"><button class="ghost" type="button" id="at-allp">Mark everyone present</button>${past || isToday ? `<button class="ghost" type="button" id="at-resta">Mark the rest absent</button>` : ""}</span>` : ""}</div>
+      ${kindNow === "theory" ? `<p class="small-note">Theory: students check in from the Student Portal${isToday ? " today" : ""}. ${past ? "Anyone without a check-in counts as absent." : ""} You can change anyone below.</p>` : kindNow === "clin" ? `<p class="small-note">Clinical day: mark attendance here. ${past ? "Anyone not marked counts as absent." : ""}</p>` : `<p class="small-note">Make-up day: only students who attend need to be marked.</p>`}
+      <div class="ov-tablewrap"><table class="ledger-table att-table"><thead><tr><th>Student</th><th>Attendance</th><th>Checked in</th><th>Note</th><th>Marked by</th></tr></thead><tbody>
+      ${roster.map(s => { const r = rec(s, kindNow), st = statusOf(s);
+        return `<tr data-ats="${esc(s.id)}"><td><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>${s.withdrawn ? "<small>Withdrawn</small>" : ""}</td>
+          <td>${edit ? `<div class="att-seg" role="radiogroup" aria-label="Attendance for ${esc(s.first_name)}"><button type="button" role="radio" data-atset="present" aria-checked="${st === "present"}">Present</button><button type="button" role="radio" data-atset="absent" aria-checked="${st === "absent"}">Absent</button></div>${!r && st === "absent" ? "<small>No check-in</small>" : ""}`
+            : `<span class="pill ${st === "present" ? "ok" : st === "absent" ? "hold" : "off"}">${st === "present" ? "Present" : st === "absent" ? "Absent" : "Not marked"}</span>`}</td>
+          <td>${r && r.source === "student" && r.checked_in_at ? esc(new Date(r.checked_in_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })) : "—"}</td>
+          <td>${edit ? `<input class="att-note" data-atnote="1" value="${esc((r && r.note) || "")}" placeholder="Add a note" aria-label="Note for ${esc(s.first_name)}">` : esc((r && r.note) || "")}</td>
+          <td><small>${r ? esc(r.source === "student" ? "Student check-in" : r.marked_by) : ""}</small></td></tr>`; }).join("") || `<tr><td colspan="5">No students on this start date and schedule.</td></tr>`}</tbody></table></div>` : ""}
+  </div>`;
+  wireAttendance(roster, kindNow);
+}
+async function saveAtt(s, kind, patch) {
+  const prev = ATTN.recs.find(r => r.student_id === s.id && r.kind === kind);
+  const row = { student_id: s.id, cohort_id: ATTN.cohort, track: ATTN.track, day: ATTN.day, kind, status: patch.status || (prev && prev.status) || "present", note: patch.note !== undefined ? (patch.note || null) : (prev && prev.note) || null,
+    source: patch.status && (!prev || prev.status !== patch.status) ? "staff" : (prev && prev.source) || "staff", marked_by: patch.status ? S.me.email : (prev && prev.marked_by) || S.me.email };
+  const { data, error } = await sb.from("attendance").upsert(row, { onConflict: "student_id,day,kind" }).select().single();
+  if (error) throw error; upsertLocal(ATTN.recs, data); return data;
+}
+function wireAttendance(roster, kind) {
+  const w = $("wrap");
+  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value; ATTN.day = null; renderAttendance(); };
+  if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; ATTN.day = null; renderAttendance(); };
+  w.querySelectorAll("[data-atday]").forEach(b => b.onclick = () => { ATTN.day = b.dataset.atday; renderAttendance(); });
+  const sel = w.querySelector('[data-atday][aria-selected="true"]'); if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: "nearest", inline: "center" });
+  w.querySelectorAll("[data-bstu]").forEach(b => b.onclick = () => openDrawer(b.dataset.bstu, "profile"));
+  if ($("at-zsave")) $("at-zsave").onclick = async () => {
+    const url = $("at-zoom").value.trim();
+    if (url && !/^https:\/\/[^\s]+$/.test(url)) { toast("Paste the full Zoom link, starting with https://"); return; }
+    const value = { ...attCfg(), zoom_url: url };
+    const { error } = await sb.from("settings").upsert({ key: "attendance", value, updated_at: new Date().toISOString() });
+    if (error) { toast(errText(error)); return; }
+    S.settings.attendance = value; toast(url ? "Zoom link saved. Students see it after they check in." : "Zoom link removed.");
+  };
+  w.querySelectorAll("[data-atset]").forEach(b => b.onclick = async () => {
+    const s = S.students.find(x => x.id === b.closest("[data-ats]").dataset.ats), status = b.dataset.atset;
+    try { await saveAtt(s, kind, { status }); renderAttendance(); } catch (e) { toast(errText(e)); }
+  });
+  w.querySelectorAll("[data-atnote]").forEach(i => i.onchange = async () => {
+    const s = S.students.find(x => x.id === i.closest("[data-ats]").dataset.ats);
+    if (!ATTN.recs.some(r => r.student_id === s.id && r.kind === kind)) { toast(`Mark ${s.first_name} Present or Absent first, then add the note.`); i.value = ""; return; }
+    try { await saveAtt(s, kind, { note: i.value.trim() }); toast("Note saved."); } catch (e) { toast(errText(e)); }
+  });
+  const bulk = async (status, onlyUnmarked) => {
+    const list = roster.filter(s => !s.withdrawn && (!onlyUnmarked || !ATTN.recs.some(r => r.student_id === s.id && r.kind === kind)));
+    if (!list.length) { toast("Nothing to change."); return; }
+    if (!confirm(`Mark ${list.length} ${list.length === 1 ? "student" : "students"} ${status}?`)) return;
+    try { for (const s of list) await saveAtt(s, kind, { status }); toast(`${list.length} marked ${status}.`); } catch (e) { toast(errText(e)); }
+    renderAttendance();
+  };
+  if ($("at-allp")) $("at-allp").onclick = () => bulk("present", false);
+  if ($("at-resta")) $("at-resta").onclick = () => bulk("absent", true);
+}
+
 /* ---------------- Billing & Payments ----------------
    One shared ledger: the payments table. Only confirmed payments count toward what a student has paid (S.payments);
    S.payAll also holds payments waiting for verification, rejected ones, returned checks and reversals.
@@ -4667,7 +4776,7 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -5394,7 +5503,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
