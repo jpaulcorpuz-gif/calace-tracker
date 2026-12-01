@@ -3192,7 +3192,7 @@ function renderEventsView() {
     return `<button type="button" class="evc${e.day < ISO_TODAY ? " past" : ""}" data-ev="${e.id}">
       <span class="evc-d"><small>${esc(d.toLocaleDateString("en-US", { month: "short" }))}</small><b>${d.getDate()}</b><small>${WEEKDAYS[d.getDay()]}</small></span>
       <span class="evc-b"><b>${esc(e.title)}</b><span class="ag-time">${esc(timeRange(e))}${e.day === ISO_TODAY ? " · Today" : ""}</span>
-        ${meta.length ? `<span class="ag-meta">${esc(meta.join(" · "))}</span>` : ""}${e.notes ? `<span class="ag-notes">${esc(e.notes)}</span>` : ""}</span></button>`; };
+        ${meta.length ? `<span class="ag-meta">${esc(meta.join(" · "))}</span>` : ""}${e.notes ? `<span class="ag-notes">${esc(e.notes)}</span>` : ""}</span><span class="pill off evc-tag">Event</span></button>`; };
   w.innerHTML = `<div class="cal-page">${calViewTabs()}
     <div class="cal-bar"><div class="cal-nav"><h2 style="margin:0">${c.evPast ? "All events" : "Upcoming events"}</h2></div>
       <div class="cal-filters"><label class="cal-tog"><input type="checkbox" id="ev-past"${c.evPast ? " checked" : ""}> Include past events</label>
