@@ -778,7 +778,11 @@ tr.bn-void td small{text-decoration:none}
 .sm-mark{background:var(--sm-navy);overflow:hidden;display:grid;place-items:center}
 .sm-mark img{width:100%;height:100%;display:block}
 .rail .mark.sm-mark{width:42px;height:42px;border-radius:12px;box-shadow:var(--card-shadow)}
-.intro__mark.sm-mark{width:72px;height:72px;border-radius:16px}
-.intro__word.sm-name{color:#fff;font-size:30px}
-.intro__word.sm-name span{color:var(--sm-gold)}
+.intro__mark.sm-mark{width:84px;height:84px;border-radius:50%;box-shadow:0 0 0 2px rgba(217,185,122,.55)}
+.intro__mark.sm-mark img{transform:scale(1.12)}
+.intro__box:has(.sm-mark) .intro__ring{top:-18px}   /* ring centred on the 84px round mark (ring is 120px: 42 - 60) */
+.intro__word.sm-name{color:var(--sm-navy);font-size:30px}
+.intro__word.sm-name span{color:var(--sm-gold-ink)}
+.intro__tag{color:var(--muted)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .intro__word.sm-name{color:#fff}:root:not([data-theme="light"]) .intro__word.sm-name span{color:var(--sm-gold)}}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sm-word,:root:not([data-theme="light"]) .brand b.sm-name{color:#fff}:root:not([data-theme="light"]) .sm-word span,:root:not([data-theme="light"]) .brand b.sm-name span{color:var(--sm-gold)}}
