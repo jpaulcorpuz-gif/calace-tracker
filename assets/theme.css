@@ -765,3 +765,20 @@ tr.bn-void td small{text-decoration:none}
 .tm-state.failed b{color:#B23A3A}
 @keyframes tmpulse{0%,100%{opacity:.3}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.tm-state.waiting b::before{animation:none}}
+
+/* strmera brand (the staff app); the school (CAL ACE) shows under it. */
+:root{--sm-navy:#111827;--sm-gold:#D9B97A;--sm-gold-ink:#B8904A}
+.sm-word,.sm-name{font-family:"Inter","Helvetica Neue",Arial,sans-serif;font-weight:900;letter-spacing:-.045em;color:var(--sm-navy);line-height:1}
+.sm-word span,.sm-name span{color:var(--sm-gold-ink)}
+.sm-word{font-size:44px}
+.gate__brand .sm-school{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;font-weight:600}
+.gate__brand .sm-school img{border-radius:5px}
+.brand b.sm-name{font-size:23px;color:var(--sm-navy);letter-spacing:-.045em}
+.brand small{font-size:11.5px}
+.sm-mark{background:var(--sm-navy);overflow:hidden;display:grid;place-items:center}
+.sm-mark img{width:100%;height:100%;display:block}
+.rail .mark.sm-mark{width:42px;height:42px;border-radius:12px;box-shadow:var(--card-shadow)}
+.intro__mark.sm-mark{width:72px;height:72px;border-radius:16px}
+.intro__word.sm-name{color:#fff;font-size:30px}
+.intro__word.sm-name span{color:var(--sm-gold)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sm-word,:root:not([data-theme="light"]) .brand b.sm-name{color:#fff}:root:not([data-theme="light"]) .sm-word span,:root:not([data-theme="light"]) .brand b.sm-name span{color:var(--sm-gold)}}
