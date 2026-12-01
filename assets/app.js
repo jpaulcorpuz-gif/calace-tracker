@@ -84,6 +84,7 @@ function pageAllowed(p) {
   if (p === "billing") return can("payments") || can("overview");
   if (p === "attendance") return can("training");
   if (p === "lms") return can("training") || can("cna");
+  if (p === "workspace") return can("training");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -155,7 +156,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -455,7 +456,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -503,14 +504,15 @@ function renderHeader() {
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
     attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
     lms: ["Learning Management System", "Everything academic for one program and start date: materials, attendance, members, grades and messages."],
+    workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
-    // Attendance lives inside the LMS: show the way back.
-    if (S.page === "attendance" && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>Attendance`;
+    // Attendance and the Academic Workspace live inside the LMS: show the way back.
+    if ((S.page === "attendance" || S.page === "workspace") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3409,7 +3411,7 @@ function renderLms() {
     ["attendance", "Attendance", "Theory, clinicals, make-up, Zoom", "attend", pageAllowed("attendance") ? "attendance" : null, coh ? nStu : ""],
     ["members", "Members", "Students and instructors", "users", null, coh ? nStu : ""],
     ["grades", "Grades", "Gradebook and attempts", "award", null],
-    ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", null],
+    ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
     ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
     ["chat", "Chat", "Messaging and shared media", "chat", null],
     ["inbox", "Inbox", "Official school email", "inbox", null],
@@ -3426,6 +3428,337 @@ function renderLms() {
   wireLmsPicker(renderLms);
   // Announcements live on the Student Portal page; load them once so the card can show a count.
   if (!S.announcements && pageAllowed("portal")) sb.from("announcements").select("*").order("pinned", { ascending: false }).order("starts_on", { ascending: false }).then(({ data, error }) => { if (!S.announcements) S.announcements = error ? [] : data; if (S.page === "lms") renderLms(); });
+}
+
+/* ---------------- Academic Workspace (LMS, staff only) ----------------
+   Curriculum templates: reusable approved lists of curriculum items numbered by instructional day per kind
+   (theory day 1…, clinical day 1…). A start date's Program Schedule applies a template to that start date's
+   class days from Class Configuration; staff edit items and instructors, check it, then publish it for students.
+   Uses the "Attendance & exams" (training) permission: view to see, edit to change. */
+const WS = { tab: "setup", kind: "theory", tpls: null, titems: [], tplOpen: null, sc: null, missing: false };
+const WS_HRS = { theory: 60, clin: 100 };
+const WS_FORMATS = [["any", "Any schedule"], ["weekday", "Weekday"], ["weekend", "Weekend"], ["in_person", "In-Person"]];
+const WS_STATUS = { draft: ["Draft", "due"], approved: ["Approved", "ok"], archived: ["Archived", "off"] };
+const wsKind = k => k === "clin" ? "Clinical" : "Theory";
+const wsHrs = n => (Math.round(num(n) * 100) / 100).toLocaleString("en-US");
+const wsDaysOf = kind => ATTN.days.filter(d => d.kind === kind).map(d => d.day);
+const wsCap = kind => { const n = wsDaysOf(kind).length; return n ? WS_HRS[kind] / n : 0; };
+const wsSort = (a, b) => a.kind.localeCompare(b.kind) || String(a.day || a.day_no).localeCompare(String(b.day || b.day_no), undefined, { numeric: true }) || a.seq - b.seq || a.id - b.id;
+const wsDirty = r => !!r && (!r.published_at || new Date(r.updated_at) - new Date(r.published_at) > 1500);
+async function wsLoadTemplates() {
+  const [t, i] = await Promise.all([sb.from("curriculum_templates").select("*").order("name").order("version"), sb.from("curriculum_items").select("*")]);
+  WS.missing = !!(t.error || i.error); WS.tpls = t.data || []; WS.titems = i.data || [];
+}
+async function wsLoadSchedule(force) {
+  const key = `${ATTN.cohort}|${ATTN.track}`; if (!force && WS.sc && WS.sc.key === key) return WS.sc;
+  const { data: row, error } = await sb.from("program_schedules").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle();
+  if (error) WS.missing = true;
+  const { data: items } = row ? await sb.from("program_schedule_items").select("*").eq("schedule_id", row.id) : { data: [] };
+  WS.sc = { key, row: row || null, items: (items || []).sort(wsSort) }; return WS.sc;
+}
+// Problems to fix before publishing (errors) and things worth a look (warnings).
+function wsCheck(items) {
+  const errors = [], warns = [], days = { theory: new Set(wsDaysOf("theory")), clin: new Set(wsDaysOf("clin")) };
+  ["theory", "clin"].forEach(k => {
+    const mine = items.filter(i => i.kind === k), sum = mine.reduce((a, i) => a + num(i.hours), 0), cap = wsCap(k);
+    if (k === "theory" && mine.length && Math.abs(sum - WS_HRS.theory) > 0.01) errors.push(`Theory items add up to ${wsHrs(sum)} hours; the program needs ${WS_HRS.theory}.`);
+    if (k === "clin" && mine.length && Math.abs(sum - WS_HRS.clin) > 0.01) warns.push(`Clinical items add up to ${wsHrs(sum)} hours; the program needs ${WS_HRS.clin}.`);
+    const byDay = new Map(); mine.forEach(i => byDay.set(i.day, (byDay.get(i.day) || 0) + num(i.hours)));
+    byDay.forEach((h, d) => {
+      if (!days[k].has(d)) errors.push(`${fmtDate(d)} isn't a ${wsKind(k).toLowerCase()} day in Class Configuration any more. Move or remove its items.`);
+      else if (cap && h > cap + 0.01) errors.push(`${fmtDate(d)}: ${wsHrs(h)} ${wsKind(k).toLowerCase()} hours planned; the day has ${wsHrs(cap)}.`);
+    });
+    if (k === "theory" && mine.length) { const empty = [...days.theory].filter(d => !byDay.has(d)); if (empty.length) warns.push(`${empty.length} theory ${empty.length === 1 ? "day has" : "days have"} nothing planned: ${empty.slice(0, 4).map(d => fmtDate(d, false)).join(", ")}${empty.length > 4 ? "…" : ""}.`); }
+  });
+  if (!items.some(i => i.kind === "theory")) errors.push("No theory items yet. Apply a template or add items.");
+  const noInst = items.filter(i => !i.instructor).length; if (noInst) warns.push(`${noInst} ${noInst === 1 ? "item has" : "items have"} no instructor.`);
+  return { errors, warns };
+}
+async function renderWorkspace() {
+  const w = $("wrap"); if (!w || S.page !== "workspace") return;
+  const { coh } = lmsCohorts(), edit = can("training", 2);
+  if (!WS.tpls) { w.innerHTML = `<div class="ws-page"><p class="small-note">Loading…</p></div>`; await wsLoadTemplates(); if (S.page !== "workspace") return; }
+  await loadAttDays(); const sc = coh ? await wsLoadSchedule() : null; if (S.page !== "workspace") return;
+  const tabs = [["setup", "Setup"], ["schedule", "Program Schedule"], ["templates", "Curriculum Templates"]];
+  const body = WS.tab === "templates" ? (WS.tplOpen ? wsTemplateView(edit) : wsTemplateList(edit)) : !coh ? `<div class="empty bill-empty"><h3>No start date</h3><p>Pick a program with start dates, or add one in Class Configuration.</p></div>`
+    : WS.tab === "schedule" ? wsScheduleView(sc, edit) : wsSetupView(sc, edit);
+  w.innerHTML = `<div class="ws-page">
+    ${WS.missing ? `<p class="warn-note">Run the Academic Workspace SQL in Supabase to turn on templates and schedules.</p>` : ""}
+    ${WS.tab === "templates" ? "" : `<div class="att-bar lms-bar">${lmsPicker()}</div>`}
+    <div class="tabs ws-tabs" role="group" aria-label="Academic Workspace">${tabs.map(([k, l]) => `<button type="button" data-wstab="${k}" aria-pressed="${WS.tab === k}">${l}</button>`).join("")}</div>
+    ${body}</div>`;
+  wireLmsPicker(renderWorkspace);
+  w.querySelectorAll("[data-wstab]").forEach(b => b.onclick = () => { WS.tab = b.dataset.wstab; WS.tplOpen = null; renderWorkspace(); });
+  w.querySelectorAll("[data-wskind]").forEach(b => b.onclick = () => { WS.kind = b.dataset.wskind; renderWorkspace(); });
+  wireWorkspace(w, sc, edit);
+}
+// Setup: the start date's checklist.
+function wsSetupView(sc, edit) {
+  const nT = wsDaysOf("theory").length, nC = wsDaysOf("clin").length, row = sc.row, items = sc.items;
+  const chk = items.length ? wsCheck(items) : null, pub = !!row && row.version > 0;
+  const steps = [
+    [nT > 0, "Import cohort calendar", nT ? `${nT} theory and ${nC} clinical days from Class Configuration.` : "This start date has no class days yet.", nT ? "" : `<button class="ghost" type="button" data-page="classes">Open Class Configuration</button>`],
+    [items.length > 0, "Apply curriculum template", row && row.template_name ? `${row.template_name} · ${items.length} items` : items.length ? `${items.length} items` : "No template applied yet.", `<button class="ghost" type="button" data-wsgo="schedule">${items.length ? "Open schedule" : "Choose a template"}</button>`],
+    [!!chk && !chk.errors.length, "Review program schedule", !chk ? "Apply a template first." : chk.errors.length ? `${chk.errors.length} ${chk.errors.length === 1 ? "problem" : "problems"} to fix.` : chk.warns.length ? `No problems. ${chk.warns.length} ${chk.warns.length === 1 ? "thing" : "things"} worth a look.` : "No problems found.", items.length ? `<button class="ghost" type="button" data-wsgo="schedule">Review</button>` : ""],
+    [null, "Configure quiz deadlines", "Comes with Quizzes and Gradebook.", ""],
+    [!!(pub && !wsDirty(row)), "Publish to LMS", pub ? `Version ${row.version} published ${fmtDate(String(row.published_at).slice(0, 10))}${row.published_by ? " by " + row.published_by : ""}${wsDirty(row) ? ". There are changes since then." : "."}` : "Not published yet. Students can't see it.", edit && chk && !chk.errors.length && wsDirty(row) ? `<button class="primary" type="button" id="ws-pub">Publish</button>` : ""],
+  ];
+  const counted = steps.filter(s => s[0] !== null), done = counted.filter(s => s[0]).length;
+  return `<div class="ws-card"><div class="ws-check-h"><div><h3>Cohort setup</h3><p class="small-note">Academic preparation for this start date and schedule.</p></div><b>${done} of ${counted.length}</b></div>
+    <div class="ws-prog"><i style="width:${Math.round(done / counted.length * 100)}%"></i></div>
+    <ol class="ws-steps">${steps.map(([ok, t, d, act]) => `<li class="${ok === null ? "later" : ok ? "done" : ""}"><span class="ws-dot" aria-hidden="true">${ok ? CHECK : ""}</span><span class="ws-st"><b>${esc(t)}</b><small>${esc(d)}</small></span>${ok === null ? `<span class="pill off">Later</span>` : `<span class="pill ${ok ? "ok" : "off"}">${ok ? "Done" : "Pending"}</span>`}${act}</li>`).join("")}</ol></div>`;
+}
+// The day blocks shared by the schedule and the template editor.
+function wsDayBlock(title, sub, items, cap, add, edit, attr) {
+  const sum = items.reduce((a, i) => a + num(i.hours), 0), over = cap && sum > cap + 0.01;
+  return `<section class="ws-day"><header><span><b>${esc(title)}</b>${sub ? ` <small>${sub}</small>` : ""}</span>
+      <span class="ws-hrs${over ? " over" : cap && Math.abs(sum - cap) < 0.01 ? " full" : ""}">${wsHrs(sum)}${cap ? ` of ${wsHrs(cap)}` : ""} hours</span>
+      ${edit ? `<button class="lnk" type="button" ${add}>+ Add item</button>` : ""}</header>
+    ${items.length ? `<table class="ws-items"><tbody>${items.map(i => `<tr ${attr}="${i.id}"${edit ? ` tabindex="0" role="button"` : ""}><td class="ws-m">${i.module ? "M" + i.module : ""}</td><td class="ws-code">${esc(i.item_code || "")}</td><td class="ws-topic">${esc(i.topic)}</td><td class="ws-h">${wsHrs(i.hours)} h</td>${i.instructor !== undefined ? `<td class="ws-inst">${esc(i.instructor || "")}</td>` : ""}</tr>`).join("")}</tbody></table>` : `<p class="small-note ws-none">Nothing planned.</p>`}</section>`;
+}
+function wsKindTabs(nT, nC) {
+  return `<div class="tabs ws-kinds" role="group" aria-label="Class type">${[["theory", `Theory · ${nT}`], ["clin", `Clinicals · ${nC}`]].map(([k, l]) => `<button type="button" data-wskind="${k}" aria-pressed="${WS.kind === k}">${l}</button>`).join("")}</div>`;
+}
+// Program Schedule for the chosen start date and schedule.
+function wsScheduleView(sc, edit) {
+  const row = sc.row, items = sc.items, prog = ATTN.program;
+  const ok = (WS.tpls || []).filter(t => t.status === "approved" && t.program === prog && (t.format === "any" || t.format === ATTN.track));
+  const tplPick = (id, label) => ok.length ? `<div class="ws-apply"><select id="${id}" aria-label="Template">${ok.map(t => `<option value="${t.id}"${row && row.template_id === t.id ? " selected" : ""}>${esc(t.name)} · v${t.version}</option>`).join("")}</select><button class="${row ? "ghost" : "primary"}" type="button" id="${id}-go">${label}</button></div>`
+    : `<p class="small-note">No approved template for ${esc(lab(PROGRAMS, prog))} yet. Make one under Curriculum Templates and approve it.</p>`;
+  if (!row) return `<div class="ws-card"><h3>No Program Schedule yet</h3><p class="small-note">Apply an approved curriculum template: each item goes on the matching class day (theory day 3 → the 3rd theory day of this start date).</p>
+    ${edit ? tplPick("ws-tpl", "Apply template") + `<p class="small-note">Or <button class="lnk" type="button" id="ws-empty">start with an empty schedule</button>.</p>` : `<p class="small-note">Ask someone with edit access to set it up.</p>`}</div>`;
+  const chk = wsCheck(items), pub = row.version > 0, dirty = wsDirty(row);
+  const status = !pub ? `<span class="pill due">Draft · not published</span>` : dirty ? `<span class="pill due">Version ${row.version} published · changes not published</span>` : `<span class="pill ok">Version ${row.version} published</span>`;
+  const days = ATTN.days.filter(d => d.kind === WS.kind).map(d => d.day), extra = [...new Set(items.filter(i => i.kind === WS.kind && !days.includes(i.day)).map(i => i.day))];
+  const hybridTheory = WS.kind === "theory" && prog === "hybrid";
+  const blocks = days.concat(extra).sort().map(d => { const n = days.indexOf(d) + 1, x = new Date(d + "T00:00:00");
+    return wsDayBlock(n ? `${wsKind(WS.kind)} day ${n}` : "Not a class day", `${x.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}${hybridTheory ? " · AM 9–1 or PM 5–9 (one full session)" : ""}`,
+      items.filter(i => i.kind === WS.kind && i.day === d), n ? wsCap(WS.kind) : 0, `data-wsadd="${d}"`, edit, "data-wsi"); }).join("");
+  return `<div class="ws-card ws-head"><div class="ws-head-l">${status}<small>${row.template_name ? "From " + esc(row.template_name) : "No template"}${row.updated_by ? ` · last change by ${esc(row.updated_by)}` : ""}</small></div>
+      <div class="ws-acts"><button class="ghost" type="button" id="ws-print">Preview / print</button>${edit && !chk.errors.length && dirty ? `<button class="primary" type="button" id="ws-pub">${pub ? "Publish changes" : "Publish"}</button>` : ""}</div></div>
+    ${chk.errors.length || chk.warns.length ? `<div class="ws-checks">${chk.errors.map(e => `<p class="ws-err">${esc(e)}</p>`).join("")}${chk.warns.map(e => `<p class="ws-warn">${esc(e)}</p>`).join("")}</div>` : `<p class="ws-good">No problems found.</p>`}
+    ${wsKindTabs(items.filter(i => i.kind === "theory").length, items.filter(i => i.kind === "clin").length)}
+    ${blocks || `<p class="small-note">This start date has no ${wsKind(WS.kind).toLowerCase()} days.</p>`}
+    ${edit ? `<details class="ws-reapply"><summary>Re-apply a template</summary><p class="small-note">Replaces every item on this schedule, including instructors.</p>${tplPick("ws-retpl", "Re-apply")}</details>` : ""}`;
+}
+function wsTemplateList(edit) {
+  const tot = (t, k) => { const it = WS.titems.filter(i => i.template_id === t.id && i.kind === k); return `${wsHrs(it.reduce((a, i) => a + num(i.hours), 0))} h · ${new Set(it.map(i => i.day_no)).size} days`; };
+  const list = (WS.tpls || []).slice().sort((a, b) => (a.status === "archived") - (b.status === "archived") || a.name.localeCompare(b.name) || b.version - a.version);
+  return `<div class="ws-card"><div class="ws-check-h"><div><h3>Curriculum Templates</h3><p class="small-note">Reusable, approved curriculum: items by theory day and clinical day. Approved templates are locked; make a new version to change one.</p></div>
+      ${edit ? `<button class="primary" type="button" id="ws-newtpl">+ New template</button>` : ""}</div>
+    ${list.length ? `<table class="ws-tpls"><thead><tr><th>Template</th><th>Program</th><th>Schedule</th><th>Status</th><th>Theory</th><th>Clinical</th></tr></thead><tbody>${list.map(t => `<tr data-wstpl="${t.id}" tabindex="0" role="button"><td><b>${esc(t.name)}</b> <small>v${t.version}</small></td><td>${esc(lab(PROGRAMS, t.program))}</td><td>${esc(lab(WS_FORMATS, t.format))}</td><td><span class="pill ${WS_STATUS[t.status][1]}">${WS_STATUS[t.status][0]}</span></td><td>${tot(t, "theory")}</td><td>${tot(t, "clin")}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="small-note">No templates yet.${edit ? " Make one, then add its items by hand or paste them from a spreadsheet." : ""}</p>`}</div>`;
+}
+function wsTemplateView(edit) {
+  const t = (WS.tpls || []).find(x => x.id === WS.tplOpen); if (!t) { WS.tplOpen = null; return wsTemplateList(edit); }
+  const items = WS.titems.filter(i => i.template_id === t.id).sort(wsSort), draft = t.status === "draft", ed = edit && draft;
+  const mine = items.filter(i => i.kind === WS.kind), maxDay = mine.reduce((a, i) => Math.max(a, i.day_no), 0);
+  const sum = k => items.filter(i => i.kind === k).reduce((a, i) => a + num(i.hours), 0), nd = k => new Set(items.filter(i => i.kind === k).map(i => i.day_no)).size;
+  const blocks = Array.from({ length: maxDay }, (_, n) => wsDayBlock(`${wsKind(WS.kind)} day ${n + 1}`, "", mine.filter(i => i.day_no === n + 1), 0, `data-wstadd="${n + 1}"`, ed, "data-wsti")).join("");
+  return `<div class="ws-card ws-head"><div class="ws-head-l"><button class="lnk" type="button" id="ws-back">‹ All templates</button>
+      <h3>${esc(t.name)} <small>v${t.version}</small> <span class="pill ${WS_STATUS[t.status][1]}">${WS_STATUS[t.status][0]}</span></h3>
+      <small>${esc(lab(PROGRAMS, t.program))} · ${esc(lab(WS_FORMATS, t.format))} · Theory ${wsHrs(sum("theory"))} of ${WS_HRS.theory} hours over ${nd("theory")} days · Clinical ${wsHrs(sum("clin"))} hours over ${nd("clin")} days${t.approved_by ? ` · approved by ${esc(t.approved_by)}` : ""}</small>${t.notes ? `<p class="small-note">${esc(t.notes)}</p>` : ""}</div>
+      ${edit ? `<div class="ws-acts">${draft ? `<button class="ghost" type="button" id="ws-import">Paste rows</button><button class="ghost" type="button" id="ws-tedit">Edit details</button><button class="primary" type="button" id="ws-approve">Approve</button>` : `<button class="ghost" type="button" id="ws-newver">Make a new version</button>`}
+        <button class="ghost" type="button" id="ws-dup">Duplicate</button>${t.status === "approved" ? `<button class="ghost" type="button" id="ws-archive">Archive</button>` : ""}${draft ? `<button class="danger" type="button" id="ws-tdel">Delete</button>` : ""}</div>` : ""}</div>
+    ${!draft ? `<p class="small-note">${t.status === "approved" ? "Approved and locked." : "Archived."} To change it, make a new version.</p>` : ""}
+    ${wsKindTabs(nd("theory"), nd("clin"))}
+    ${blocks || `<p class="small-note">No ${wsKind(WS.kind).toLowerCase()} items yet.</p>`}
+    ${ed ? `<button class="ghost ws-addday" type="button" data-wstadd="${maxDay + 1}">+ Add ${wsKind(WS.kind).toLowerCase()} day ${maxDay + 1}</button>` : ""}`;
+}
+function wireWorkspace(w, sc, edit) {
+  const busy = async (b, fn) => { if (b) b.disabled = true; try { await fn(); } catch (e) { toast(errText(e)); } if (b && b.isConnected) b.disabled = false; };
+  const again = async (tpls) => { if (tpls) await wsLoadTemplates(); else await wsLoadSchedule(true); renderWorkspace(); };
+  w.querySelectorAll("[data-wsgo]").forEach(b => b.onclick = () => { WS.tab = b.dataset.wsgo; renderWorkspace(); });
+  w.querySelectorAll("[data-wstpl]").forEach(r => { const go = () => { WS.tplOpen = +r.dataset.wstpl; WS.kind = "theory"; renderWorkspace(); }; r.onclick = go; r.onkeydown = e => { if (e.key === "Enter") go(); }; });
+  if ($("ws-back")) $("ws-back").onclick = () => { WS.tplOpen = null; renderWorkspace(); };
+  if ($("ws-print")) $("ws-print").onclick = () => wsPrint(sc);
+  if (!edit) return;
+  // Schedule: apply / re-apply a template, start empty, publish, add and edit items.
+  const apply = async (sel, replace) => { const t = WS.tpls.find(x => x.id === +$(sel).value); if (!t) return;
+    if (replace && !(await askConfirm({ title: "Re-apply template?", text: `Every item on this schedule is replaced with ${t.name} v${t.version}, including instructors.`, ok: "Replace items", danger: true }))) return;
+    await busy($(sel + "-go"), async () => { const r = await wsApply(t, sc); await again(); toast(r); }); };
+  if ($("ws-tpl-go")) $("ws-tpl-go").onclick = () => apply("ws-tpl", false);
+  if ($("ws-retpl-go")) $("ws-retpl-go").onclick = () => apply("ws-retpl", true);
+  if ($("ws-empty")) $("ws-empty").onclick = () => busy($("ws-empty"), async () => { const { error } = await sb.from("program_schedules").insert({ cohort_id: ATTN.cohort, track: ATTN.track }); if (error) throw error; await again(); });
+  if ($("ws-pub")) $("ws-pub").onclick = async () => {
+    const row = sc.row, items = sc.items;
+    if (!(await askConfirm({ title: row.version ? "Publish changes?" : "Publish schedule?", text: `Students on this start date and schedule will see version ${row.version + 1} in their LMS.`, ok: "Publish" }))) return;
+    await busy($("ws-pub"), async () => {
+      const snap = items.map(({ kind, day, seq, module, item_code, topic, hours, instructor }) => ({ kind, day, seq, module, item_code, topic, hours: num(hours), instructor }));
+      const { error } = await sb.from("program_schedules").update({ version: row.version + 1, published: snap }).eq("id", row.id); if (error) throw error;
+      await again(); toast(`Version ${row.version + 1} published. Students can see it now.`); });
+  };
+  w.querySelectorAll("[data-wsadd]").forEach(b => b.onclick = () => wsItemDrawer({ kind: WS.kind, day: b.dataset.wsadd, hours: "" }, sc));
+  w.querySelectorAll("[data-wsi]").forEach(r => { const go = () => wsItemDrawer(sc.items.find(i => i.id === +r.dataset.wsi), sc); r.onclick = go; r.onkeydown = e => { if (e.key === "Enter") go(); }; });
+  // Templates: new, edit, approve, version, duplicate, archive, delete, paste rows, items.
+  const t = (WS.tpls || []).find(x => x.id === WS.tplOpen);
+  if ($("ws-newtpl")) $("ws-newtpl").onclick = () => wsTemplateDrawer(null);
+  if ($("ws-tedit")) $("ws-tedit").onclick = () => wsTemplateDrawer(t);
+  if ($("ws-import")) $("ws-import").onclick = () => wsImportDrawer(t);
+  if ($("ws-approve")) $("ws-approve").onclick = async () => {
+    const th = WS.titems.filter(i => i.template_id === t.id && i.kind === "theory").reduce((a, i) => a + num(i.hours), 0);
+    if (!(await askConfirm({ title: `Approve ${t.name}?`, text: `${Math.abs(th - WS_HRS.theory) > 0.01 ? `Its theory items add up to ${wsHrs(th)} hours, not ${WS_HRS.theory}. ` : ""}Approved templates are locked and can be applied to start dates.`, ok: "Approve" }))) return;
+    await busy($("ws-approve"), async () => { const { error } = await sb.from("curriculum_templates").update({ status: "approved" }).eq("id", t.id); if (error) throw error; await again(true); toast("Template approved."); });
+  };
+  if ($("ws-archive")) $("ws-archive").onclick = () => busy($("ws-archive"), async () => { const { error } = await sb.from("curriculum_templates").update({ status: "archived" }).eq("id", t.id); if (error) throw error; await again(true); toast("Template archived."); });
+  const copy = async (asVersion) => {
+    const { data, error } = await sb.from("curriculum_templates").insert({ name: asVersion ? t.name : t.name + " (copy)", program: t.program, format: t.format, notes: t.notes, version: asVersion ? Math.max(...WS.tpls.filter(x => x.name === t.name).map(x => x.version)) + 1 : 1 }).select().single(); if (error) throw error;
+    const rows = WS.titems.filter(i => i.template_id === t.id).map(({ kind, day_no, seq, module, item_code, topic, hours }) => ({ template_id: data.id, kind, day_no, seq, module, item_code, topic, hours }));
+    for (let i = 0; i < rows.length; i += 500) { const r = await sb.from("curriculum_items").insert(rows.slice(i, i + 500)); if (r.error) throw r.error; }
+    WS.tplOpen = data.id; await again(true); toast(asVersion ? `Version ${data.version} made as a draft. Edit it, then approve it.` : "Copied as a new draft.");
+  };
+  if ($("ws-newver")) $("ws-newver").onclick = () => busy($("ws-newver"), () => copy(true));
+  if ($("ws-dup")) $("ws-dup").onclick = () => busy($("ws-dup"), () => copy(false));
+  if ($("ws-tdel")) $("ws-tdel").onclick = async () => {
+    if (!(await askConfirm({ title: `Delete ${t.name}?`, text: "The draft and all its items are deleted. Schedules already made from it keep their items.", ok: "Delete", danger: true }))) return;
+    await busy($("ws-tdel"), async () => { const { error } = await sb.from("curriculum_templates").delete().eq("id", t.id); if (error) throw error; WS.tplOpen = null; await again(true); toast("Template deleted."); });
+  };
+  if (t && t.status === "draft") {
+    w.querySelectorAll("[data-wstadd]").forEach(b => b.onclick = () => wsItemDrawer({ kind: WS.kind, day_no: +b.dataset.wstadd, template_id: t.id, hours: "" }, null));
+    w.querySelectorAll("[data-wsti]").forEach(r => { const go = () => wsItemDrawer(WS.titems.find(i => i.id === +r.dataset.wsti), null); r.onclick = go; r.onkeydown = e => { if (e.key === "Enter") go(); }; });
+  }
+}
+// Place a template's items on this start date's class days (theory day n → the nth theory day).
+async function wsApply(t, sc) {
+  const days = { theory: wsDaysOf("theory"), clin: wsDaysOf("clin") }, src = WS.titems.filter(i => i.template_id === t.id);
+  const rows = [], skipped = []; src.forEach(i => { const d = days[i.kind][i.day_no - 1]; if (d) rows.push({ kind: i.kind, day: d, seq: i.seq, module: i.module, item_code: i.item_code, topic: i.topic, hours: i.hours }); else skipped.push(i); });
+  let row = sc.row; const name = `${t.name} v${t.version}`;
+  if (!row) { const r = await sb.from("program_schedules").insert({ cohort_id: ATTN.cohort, track: ATTN.track, template_id: t.id, template_name: name }).select().single(); if (r.error) throw r.error; row = r.data; }
+  else { const r = await sb.from("program_schedules").update({ template_id: t.id, template_name: name }).eq("id", row.id); if (r.error) throw r.error; const d = await sb.from("program_schedule_items").delete().eq("schedule_id", row.id); if (d.error) throw d.error; }
+  for (let i = 0; i < rows.length; i += 500) { const r = await sb.from("program_schedule_items").insert(rows.slice(i, i + 500).map(x => ({ ...x, schedule_id: row.id }))); if (r.error) throw r.error; }
+  const lost = [...new Set(skipped.map(i => `${wsKind(i.kind).toLowerCase()} day ${i.day_no}`))];
+  return `${name} applied: ${rows.length} items placed.${lost.length ? ` ${skipped.length} not placed because this start date has no ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? "…" : ""}.` : ""}`;
+}
+// Add or change one item: a template item (by day number) or a schedule item (by date, with instructor).
+function wsItemDrawer(it, sc) {
+  const isTpl = !sc, id = it && it.id, kind = it.kind;
+  const dayOpts = isTpl ? null : ATTN.days.filter(d => d.kind === kind).map((d, n) => [d.day, `${wsKind(kind)} day ${n + 1} · ${fmtDate(d.day)}`]);
+  if (!isTpl && it.day && !dayOpts.some(o => o[0] === it.day)) dayOpts.unshift([it.day, fmtDate(it.day) + " (not a class day)"]);
+  const insts = [...new Set(((sc && sc.items) || []).map(i => i.instructor).concat((S.events || []).map(e => e.instructor)).filter(Boolean))].sort();
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${id ? "Change item" : "Add item"}</h2><p>${esc(wsKind(kind))}${isTpl ? ` day ${it.day_no}` : it.day ? " · " + esc(fmtDate(it.day)) : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" id="wsif" autocomplete="off"><section><div class="fg">
+      ${isTpl ? field("wi-day", `${wsKind(kind)} day number`, it.day_no, "number") : sel("wi-day", "Class day", it.day, dayOpts)}
+      ${field("wi-mod", "Module (1–17)", it.module || "", "number")}
+      ${field("wi-code", "Curriculum item (e.g. 13(A1))", it.item_code || "")}
+      ${field("wi-hrs", "Hours", it.hours === "" ? "" : wsHrs(it.hours), "number")}
+      <div class="f w"><label for="wi-topic">Topic</label><textarea id="wi-topic" rows="3">${esc(it.topic || "")}</textarea></div>
+      ${isTpl ? "" : `<div class="f w"><label for="wi-inst">Instructor</label><input id="wi-inst" list="wi-insts" value="${esc(it.instructor || "")}"><datalist id="wi-insts">${insts.map(i => `<option value="${esc(i)}">`).join("")}</datalist></div>`}
+      ${field("wi-seq", "Order within the day", it.seq || 0, "number")}
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="wi-save">${id ? "Save changes" : "Add item"}</button><button class="ghost" type="button" data-close="1">Cancel</button>
+      ${id ? `<button class="danger" type="button" id="wi-del">Remove</button>` : ""}<span class="err" id="save-err" hidden></span></div></div>`;
+  const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+  $("wi-hrs").step = "0.25"; $("wi-hrs").min = "0";
+  const done = async () => { closeDrawer(); if (isTpl) await wsLoadTemplates(); else await wsLoadSchedule(true); renderWorkspace(); };
+  $("wi-save").onclick = async () => {
+    const topic = $("wi-topic").value.trim(), hours = num($("wi-hrs").value), mod = $("wi-mod").value ? +$("wi-mod").value : null;
+    if (!topic) return fail("Enter the topic."); if (!(hours >= 0) || $("wi-hrs").value === "") return fail("Enter the hours (0 is fine for a non-credit item).");
+    if (mod !== null && !(mod >= 1 && mod <= 99)) return fail("Module should be a number like 1 to 17.");
+    const row = { kind, topic, hours, module: mod, item_code: $("wi-code").value.trim() || null, seq: +$("wi-seq").value || 0 };
+    if (isTpl) { row.day_no = +$("wi-day").value; if (!(row.day_no >= 1)) return fail("Day number starts at 1."); row.template_id = it.template_id; }
+    else { row.day = $("wi-day").value; row.instructor = $("wi-inst").value.trim() || null; row.schedule_id = sc.row.id; }
+    const tbl = isTpl ? "curriculum_items" : "program_schedule_items";
+    $("wi-save").disabled = true;
+    const { error } = id ? await sb.from(tbl).update(row).eq("id", id) : await sb.from(tbl).insert(row);
+    if (error) { $("wi-save").disabled = false; return fail(errText(error)); }
+    await done(); toast(id ? "Item saved." : "Item added.");
+  };
+  if ($("wi-del")) $("wi-del").onclick = async () => {
+    const { error } = await sb.from(isTpl ? "curriculum_items" : "program_schedule_items").delete().eq("id", id);
+    if (error) return fail(errText(error)); await done(); toast("Item removed.");
+  };
+  setTimeout(() => $("wi-topic").focus(), 50);
+}
+function wsTemplateDrawer(t) {
+  const others = (WS.tpls || []).filter(x => x.status !== "archived");
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${t ? "Template details" : "New curriculum template"}</h2><p>${t ? esc(t.name) + " v" + t.version : "A reusable list of curriculum items by instructional day"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" id="wstf" autocomplete="off"><section><div class="fg">
+      ${field("wt-name", "Name", t ? t.name : "", "text", "w")}
+      ${sel("wt-prog", "Program", t ? t.program : ATTN.program || "hybrid", LMS_PROGRAMS)}
+      ${sel("wt-fmt", "Schedule", t ? t.format : "any", WS_FORMATS)}
+      ${t ? "" : sel("wt-from", "Start from", "", [["", "Empty"]].concat(others.map(x => [x.id, `Copy of ${x.name} v${x.version}`])), "w")}
+      <div class="f w"><label for="wt-notes">Notes <small>(for example: approval reference)</small></label><textarea id="wt-notes" rows="3">${esc(t ? t.notes || "" : "")}</textarea></div>
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="wt-save">${t ? "Save" : "Create template"}</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+  $("wt-save").onclick = async () => {
+    const row = { name: $("wt-name").value.trim(), program: $("wt-prog").value, format: $("wt-fmt").value, notes: $("wt-notes").value.trim() || null };
+    if (!row.name) return fail("Give the template a name, e.g. CNA Hybrid Weekday.");
+    $("wt-save").disabled = true;
+    try {
+      if (t) { const { error } = await sb.from("curriculum_templates").update(row).eq("id", t.id); if (error) throw error; }
+      else {
+        const { data, error } = await sb.from("curriculum_templates").insert(row).select().single(); if (error) throw error;
+        const from = $("wt-from").value ? +$("wt-from").value : null;
+        if (from) { const rows = WS.titems.filter(i => i.template_id === from).map(({ kind, day_no, seq, module, item_code, topic, hours }) => ({ template_id: data.id, kind, day_no, seq, module, item_code, topic, hours }));
+          for (let i = 0; i < rows.length; i += 500) { const r = await sb.from("curriculum_items").insert(rows.slice(i, i + 500)); if (r.error) throw r.error; } }
+        WS.tplOpen = data.id; WS.kind = "theory";
+      }
+      closeDrawer(); await wsLoadTemplates(); renderWorkspace(); toast(t ? "Template saved." : "Template created. Add its items next.");
+    } catch (e) { $("wt-save").disabled = false; fail(errText(e)); }
+  };
+  setTimeout(() => $("wt-name").focus(), 50);
+}
+// Paste rows copied from a spreadsheet: Kind, Day, Module, Item, Topic, Hours (tab- or comma-separated).
+function wsParseRows(text) {
+  const out = [], bad = [];
+  text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((l, n) => {
+    let c = l.includes("\t") ? l.split("\t").map(x => x.trim()) : l.split(",").map(x => x.trim());
+    if (!l.includes("\t") && c.length > 6) c = c.slice(0, 4).concat([c.slice(4, -1).join(", "), c[c.length - 1]]);
+    const k = (c[0] || "").toLowerCase(), kind = /^(t|theory)$/.test(k) ? "theory" : /^(c|clin|clinical|clinicals)$/.test(k) ? "clin" : null;
+    if (n === 0 && !kind && /kind|type/i.test(c[0])) return;   // a header row
+    const day_no = parseInt(c[1], 10), module = c[2] ? parseInt(c[2], 10) : null, hours = Number(c[5]);
+    if (!kind || !(day_no >= 1) || (c[2] && !(module >= 1)) || !c[4] || !(hours >= 0) || c[5] === "") { bad.push(n + 1); return; }
+    out.push({ kind, day_no, module, item_code: c[3] || null, topic: c[4], hours, seq: n });
+  });
+  return { out, bad };
+}
+function wsImportDrawer(t) {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Paste rows</h2><p>${esc(t.name)} v${t.version}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section>
+      <p class="small-note">Copy rows from a spreadsheet with these columns, in this order: <b>Kind</b> (Theory or Clinical), <b>Day</b> number, <b>Module</b>, <b>Item</b> code, <b>Topic</b>, <b>Hours</b>. A header row is skipped.</p>
+      <div class="f w"><label for="wp-rows">Rows</label><textarea id="wp-rows" rows="12" placeholder="Theory&#9;1&#9;1&#9;1(A)&#9;Introduction to the CNA role&#9;0.5"></textarea></div>
+      <p class="small-note" id="wp-sum"></p></section></form>
+    <div class="df"><button class="primary" type="button" id="wp-save" disabled>Add items</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  const upd = () => { const { out, bad } = wsParseRows($("wp-rows").value); $("wp-save").disabled = !out.length || bad.length > 0;
+    $("wp-sum").textContent = !out.length && !bad.length ? "" : `${out.length} ${out.length === 1 ? "row" : "rows"} ready (${wsHrs(out.reduce((a, r) => a + r.hours, 0))} hours).${bad.length ? ` Fix line ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? "…" : ""}: each line needs a kind, a day number, a topic and hours.` : ""}`; };
+  $("wp-rows").oninput = upd;
+  $("wp-save").onclick = async () => {
+    const { out } = wsParseRows($("wp-rows").value); $("wp-save").disabled = true;
+    try { for (let i = 0; i < out.length; i += 500) { const r = await sb.from("curriculum_items").insert(out.slice(i, i + 500).map(x => ({ ...x, template_id: t.id }))); if (r.error) throw r.error; }
+      closeDrawer(); await wsLoadTemplates(); renderWorkspace(); toast(`${out.length} items added.`); }
+    catch (e) { $("wp-save").disabled = false; const er = $("save-err"); er.hidden = false; er.textContent = errText(e); }
+  };
+  setTimeout(() => $("wp-rows").focus(), 50);
+}
+// A printable Program Schedule (the browser's Print → Save as PDF makes the PDF).
+function wsPrint(sc) {
+  const coh = S.cohorts.find(c => c.id === ATTN.cohort), row = sc.row, sched = ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday";
+  const days = ATTN.days.filter(d => d.kind === "theory" || d.kind === "clin");
+  const idx = d => days.filter(x => x.kind === d.kind && x.day <= d.day).length;
+  const byDay = [...new Set(sc.items.map(i => i.kind + "|" + i.day))].map(k => { const [kind, day] = k.split("|"); return { kind, day }; }).sort((a, b) => a.day.localeCompare(b.day) || a.kind.localeCompare(b.kind));
+  const tot = k => wsHrs(sc.items.filter(i => i.kind === k).reduce((a, i) => a + num(i.hours), 0));
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Program Schedule · ${esc(lab(PROGRAMS, ATTN.program))} ${esc(coh ? fmtDate(coh.start_date) : "")}</title>
+  <style>body{font:12px/1.45 Mulish,Segoe UI,Arial,sans-serif;color:#101D30;margin:28px}h1{font-size:20px;margin:0;color:#19335D}h2{font-size:14px;margin:18px 0 6px;color:#0B7C72}
+  .meta{color:#5E718D;margin:4px 0 14px}.draft{display:inline-block;border:1px solid #B45309;color:#B45309;border-radius:999px;padding:1px 8px;font-weight:700;font-size:11px}
+  table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #E0E8F2;padding:5px 6px;text-align:left;vertical-align:top}th{background:#EFF4F9;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#5E718D}
+  td.h{text-align:right;white-space:nowrap}tr.day td{background:#E2F4F1;font-weight:700;color:#19335D}.foot{margin-top:14px;color:#5E718D}@media print{.noprint{display:none}body{margin:12mm}}</style></head><body>
+  <p class="noprint"><button onclick="print()">Print or save as PDF</button></p>
+  <h1>CAL ACE Nursing Academy · Program Schedule</h1>
+  <p class="meta">${esc(lab(PROGRAMS, ATTN.program))} · ${esc(sched)} · Start date ${esc(coh ? fmtDate(coh.start_date) : "")} · ${row.version ? `Version ${row.version}` : ""}${wsDirty(row) ? ` <span class="draft">${row.version ? "Includes unpublished changes" : "Draft"}</span>` : ""}</p>
+  <table><thead><tr><th>Day</th><th>Module</th><th>Item</th><th>Topic</th><th>Instructor</th><th style="text-align:right">Hours</th></tr></thead><tbody>
+  ${byDay.map(({ kind, day }) => { const its = sc.items.filter(i => i.kind === kind && i.day === day), x = new Date(day + "T00:00:00");
+    return `<tr class="day"><td colspan="5">${esc(wsKind(kind))} day ${idx({ kind, day })} · ${esc(x.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }))}${kind === "theory" && ATTN.program === "hybrid" ? " · AM 9:00–1:00 or PM 5:00–9:00 PT" : ""}</td><td class="h">${wsHrs(its.reduce((a, i) => a + num(i.hours), 0))}</td></tr>`
+      + its.map(i => `<tr><td></td><td>${i.module ? "Module " + i.module : ""}</td><td>${esc(i.item_code || "")}</td><td>${esc(i.topic)}</td><td>${esc(i.instructor || "")}</td><td class="h">${wsHrs(i.hours)}</td></tr>`).join(""); }).join("")}
+  </tbody></table><p class="foot">Theory ${tot("theory")} hours · Clinical ${tot("clin")} hours${row.template_name ? ` · From ${esc(row.template_name)}` : ""} · Printed ${esc(fmtDate(ISO_TODAY))}</p></body></html>`;
+  const win = window.open("", "_blank"); if (!win) { toast("Allow pop-ups for the tracker to preview the schedule."); return; }
+  win.document.open(); win.document.write(html); win.document.close();
 }
 async function loadAttDays() {
   const key = `${ATTN.cohort}|${ATTN.track}`; if (ATTN.key === key) return; ATTN.key = key; ATTN.days = [];
@@ -4878,7 +5211,7 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -5639,7 +5972,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }

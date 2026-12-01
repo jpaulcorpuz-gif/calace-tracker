@@ -125,9 +125,11 @@ async function dashboard(req: Request) {
     s.cohort_id ? db.from("class_days").select("day, kind, label, detail").eq("cohort_id", s.cohort_id).eq("track", track).order("day") : Promise.resolve({ data: [] }),
     s.cohort_id && s.site_id && s.schedule ? db.from("classrooms").select("link, code").eq("cohort_id", s.cohort_id).eq("site_id", s.site_id).eq("schedule", s.schedule).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const [{ data: att }, { data: attCfg }] = await Promise.all([
+  const [{ data: att }, { data: attCfg }, { data: prog }] = await Promise.all([
     db.from("attendance").select("day, kind, status, source, checked_in_at, note").eq("student_id", s.id),   // empty until the attendance SQL is run
-    db.from("settings").select("value").eq("key", "attendance").maybeSingle()]);
+    db.from("settings").select("value").eq("key", "attendance").maybeSingle(),
+    // The published Program Schedule for this start date and schedule (empty until the Academic Workspace SQL is run)
+    s.cohort_id ? db.from("program_schedules").select("version, published, published_at").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null })]);
   const { data: annEnds } = await db.from("announcements").select("id, ends_on");
   const endsOf = new Map((annEnds ?? []).map(a => [a.id, a.ends_on]));
 
@@ -189,6 +191,8 @@ async function dashboard(req: Request) {
     handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
       today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn ? (String(cfgA.zoom_url || "") || null) : null } : null },
+    schedule: prog && prog.version > 0 && Array.isArray(prog.published) && !s.withdrawn && !s.dropped
+      ? { version: prog.version, published_at: prog.published_at, items: prog.published } : null,
     today: t,
   });
 }

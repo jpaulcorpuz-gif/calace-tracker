@@ -930,3 +930,60 @@ button.lms-card:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .lms-crumb{background:none;border:0;padding:0;font:inherit;color:var(--muted);cursor:pointer}
 .lms-crumb:hover{color:var(--teal-deep);text-decoration:underline}
 .lms-sep{margin:0 10px;color:var(--muted)}
+
+/* ---- LMS Part 2: Academic Workspace ---- */
+.ws-page{max-width:1040px}
+.ws-tabs{margin:4px 0 16px}
+.ws-card{background:var(--sheet);border:1px solid var(--line);border-radius:18px;padding:18px 20px;box-shadow:var(--card-shadow);margin-bottom:14px}
+.ws-card h3{margin:0;font-size:16px;color:var(--navy)}
+.ws-card h3 small{color:var(--muted);font-weight:700;font-size:12px}
+.ws-check-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.ws-check-h>b{font-size:16px;color:var(--teal-deep);white-space:nowrap}
+.ws-prog{height:8px;border-radius:999px;background:var(--paper);margin:12px 0 6px;overflow:hidden}
+.ws-prog i{display:block;height:100%;background:var(--teal);border-radius:999px}
+.ws-steps{list-style:none;margin:0;padding:0}
+.ws-steps li{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.ws-steps li:last-child{border-bottom:0}
+.ws-dot{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;color:#fff}
+.ws-dot svg{width:12px;height:12px}
+.ws-steps li.done .ws-dot{background:var(--teal);border-color:var(--teal)}
+.ws-steps li.later{opacity:.7}
+.ws-st{flex:1;display:flex;flex-direction:column;min-width:0}
+.ws-st b{font-size:14px}.ws-st small{font-size:12px;color:var(--muted)}
+.ws-steps .ghost,.ws-steps .primary{padding:6px 12px;font-size:12px;white-space:nowrap}
+.ws-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.ws-head-l{display:flex;flex-direction:column;gap:6px;align-items:flex-start;min-width:0;flex:1}
+.ws-head-l>small{color:var(--muted);font-size:12px}
+.ws-acts{display:flex;flex-wrap:wrap;gap:8px}
+.ws-acts button{padding:8px 14px;font-size:14px}
+.ws-checks{margin:0 0 14px;display:grid;gap:6px}
+.ws-err,.ws-warn,.ws-good{margin:0;padding:8px 12px;border-radius:12px;font-size:14px}
+.ws-err{background:var(--hold-soft);color:var(--hold)}
+.ws-warn{background:var(--due-soft);color:var(--due)}
+.ws-good{background:var(--ok-soft);color:var(--teal-deep);margin:0 0 14px}
+.ws-kinds{margin:0 0 12px}
+.ws-day{background:var(--sheet);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+.ws-day header{display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--paper);border-bottom:1px solid var(--line)}
+.ws-day header>span:first-child{flex:1;min-width:0}
+.ws-day header b{color:var(--navy);font-size:14px}.ws-day header small{color:var(--muted);font-size:12px}
+.ws-hrs{font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap}
+.ws-hrs.full{color:var(--teal-deep)}.ws-hrs.over{color:var(--hold)}
+.ws-items{width:100%;border-collapse:collapse;font-size:14px}
+.ws-items td{padding:8px 14px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+.ws-items tr:last-child td{border-bottom:0}
+.ws-items tr[role="button"]{cursor:pointer}.ws-items tr[role="button"]:hover td{background:var(--mint)}
+.ws-items .ws-m{width:46px;font-weight:700;color:var(--teal-deep)}
+.ws-items .ws-code{width:90px;color:var(--muted)}
+.ws-items .ws-h{width:60px;text-align:right;white-space:nowrap}
+.ws-items .ws-inst{width:150px;color:var(--muted)}
+.ws-none{margin:0;padding:10px 14px}
+.ws-addday{margin:4px 0 0}
+.ws-apply{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 6px}
+.ws-apply select{min-width:240px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit}
+.ws-reapply{margin:16px 0 0}.ws-reapply summary{cursor:pointer;color:var(--muted);font-weight:700;font-size:14px}
+.ws-tpls{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+.ws-tpls th{text-align:left;font-size:12px;color:var(--muted);font-weight:700;padding:8px;border-bottom:1px solid var(--line)}
+.ws-tpls td{padding:10px 8px;border-bottom:1px solid var(--line-soft)}
+.ws-tpls td small{color:var(--muted)}
+.ws-tpls tr[role="button"]{cursor:pointer}.ws-tpls tr[role="button"]:hover td{background:var(--mint)}
+@media (max-width:720px){.ws-items .ws-inst,.ws-items .ws-code{display:none}.ws-tpls th:nth-child(3),.ws-tpls td:nth-child(3){display:none}}

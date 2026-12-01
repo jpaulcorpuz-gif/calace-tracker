@@ -495,7 +495,24 @@
   // ---------------------------------------------------------------- LMS
   // One place for everything academic. Today's online class sits on top (check in, then join on Zoom);
   // tools that aren't open yet are shown greyed out as "Coming soon".
+  let LMSV = "";   // "" = the LMS tiles, "schedule" = the published Program Schedule
+  // The official Program Schedule CAL ACE published for this start date: each class day and its curriculum items.
+  function lmsSchedule() {
+    const P = DATA.schedule, items = (P && P.items) || [];
+    const days = [...new Set(items.map(i => i.kind + "|" + i.day))].map(k => { const [kind, day] = k.split("|"); return { kind, day }; }).sort((a, b) => a.day.localeCompare(b.day) || a.kind.localeCompare(b.kind));
+    const n = {}; days.forEach(d => { n[d.kind] = (n[d.kind] || 0) + 1; d.no = n[d.kind]; });
+    const hr = x => (Math.round(Number(x || 0) * 100) / 100).toLocaleString("en-US");
+    const hybrid = DATA.student && DATA.student.program !== "in_person";
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+      <div class="card"><h2>Official Program Schedule</h2><p class="muted">Version ${esc(P.version)}${P.published_at ? ` · published ${esc(shortDate(String(P.published_at).slice(0, 10)))}` : ""}. Days marked today are highlighted.</p>
+      ${days.map(d => { const its = items.filter(i => i.kind === d.kind && i.day === d.day).sort((a, b) => (a.seq || 0) - (b.seq || 0));
+        return `<section class="ps-day${d.day === DATA.today ? " today" : ""}"><header><b>${d.kind === "clin" ? "Clinical" : "Theory"} day ${d.no}</b> <span>${esc(new Date(d.day + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}${d.kind === "theory" && hybrid ? " · AM 9–1 or PM 5–9" : ""}</span><em>${hr(its.reduce((a, i) => a + Number(i.hours || 0), 0))} h</em></header>
+          <ul>${its.map(i => `<li><span class="ps-m">${i.module ? "Module " + esc(i.module) : ""}${i.item_code ? " · " + esc(i.item_code) : ""}</span>${esc(i.topic)}<small>${hr(i.hours)} h${i.instructor ? " · " + esc(i.instructor) : ""}</small></li>`).join("")}</ul></section>`; }).join("") || `<p class="muted">Nothing on the schedule yet.</p>`}</div>`);
+    $("lms-back").onclick = () => { LMSV = ""; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    const td = document.querySelector(".ps-day.today"); if (td && td.scrollIntoView) td.scrollIntoView({ block: "center" });
+  }
   function lms() {
+    if (LMSV === "schedule" && DATA.schedule) return lmsSchedule();
     const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
     const theory = days.filter(d => d.kind === "theory"), present = theory.filter(d => d.status === "present").length;
     const theoryHrs = { theory: 60, ...((A.hours) || {}) }.theory, done = theory.length ? Math.round(present * theoryHrs / theory.length * 10) / 10 : 0;
@@ -510,13 +527,14 @@
       ["Modules", "book"], ["Slides", "slides"], ["Quizzes", "quiz"],
       ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
       ["Grades", "grad"], ["Reviewers", "review"], ["Resources", "folder"],
-      ["Program Schedule", "cal", "calendar", "Your class days"], ["Learning Videos", "play"], ["Members", "people"],
+      DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], ["Learning Videos", "play"], ["Members", "people"],
     ];
     const tile = ([t, ic, go, live]) => go
-      ? `<button type="button" class="lms-tile" data-go="${go}">${svg(ic)}<b>${esc(t)}</b>${live ? `<small>${esc(live)}</small>` : ""}</button>`
+      ? `<button type="button" class="lms-tile" ${go.startsWith("lms:") ? `data-lmsv="${go.slice(4)}"` : `data-go="${go}"`}>${svg(ic)}<b>${esc(t)}</b>${live ? `<small>${esc(live)}</small>` : ""}</button>`
       : `<div class="lms-tile off" aria-disabled="true">${svg(ic)}<b>${esc(t)}</b><small>Coming soon</small></div>`;
     pane(`${todayCard}<div class="card"><h2>Learning Management System</h2><p class="muted">Your class materials, quizzes, grades and attendance in one place.</p>
       <div class="lms-tiles">${tiles.map(tile).join("")}</div></div>`);
+    document.querySelectorAll("[data-lmsv]").forEach(b => b.onclick = () => { LMSV = b.dataset.lmsv; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); });
   }
 
   // The Student Handbook unlocks once the registration payment is confirmed. The server only sends the link then.
