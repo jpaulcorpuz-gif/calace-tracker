@@ -3451,7 +3451,7 @@ function attCellEditor(td) {
   const r = ATTN.recs.find(x => x.student_id === sid && x.day === day && x.kind === kind);
   const pop = document.createElement("div"); pop.className = "att-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Attendance for " + s.first_name);
   pop.innerHTML = `<b>${esc(s.first_name + " " + s.last_name)}</b><small>${esc(fmtDate(day) + " · " + ATT_KINDS[kind])}</small>
-    <div class="att-seg"><button type="button" data-p="present" aria-checked="${r && r.status === "present"}">Present</button><button type="button" data-p="absent" aria-checked="${r && r.status === "absent"}">Absent</button></div>
+    <div class="att-seg" role="radiogroup" aria-label="Attendance"><button type="button" role="radio" data-p="present" aria-checked="${!!(r && r.status === "present")}">Present</button><button type="button" role="radio" data-p="absent" aria-checked="${!!(r && r.status === "absent")}">Absent</button></div>
     <input class="att-note" placeholder="Note (optional)" value="${esc((r && r.note) || "")}" aria-label="Note">
     <div class="att-pop-acts"><button class="primary sm" type="button" data-p="save">Save</button><button class="ghost sm" type="button" data-p="x">Cancel</button></div>`;
   document.body.appendChild(pop);
