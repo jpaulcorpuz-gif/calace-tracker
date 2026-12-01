@@ -740,3 +740,4 @@ button.sm{height:30px;padding:0 10px;font-size:12.5px}
 tr.bn-void td{color:var(--muted);text-decoration:line-through}
 tr.bn-void td small{text-decoration:none}
 @media (max-width:600px){.bn-row .bn-label{min-width:100%}}
+.bn-head button .ic,.bill-set button .ic,.drawer .db button .ic,.bt-acts button .ic{width:16px;height:16px;flex:none;vertical-align:-3px;margin-right:4px}
