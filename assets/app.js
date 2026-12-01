@@ -342,6 +342,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "student_promotions" }, p => benefitChange("stuPromos", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "referrals" }, p => benefitChange("referrals", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "refunds" }, p => benefitChange("refunds", p))
+    .on("postgres_changes", { event: "*", schema: "public", table: "unmatched_transactions" }, p => benefitChange("unmatched", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
       refreshDocs();
@@ -3425,17 +3426,17 @@ function billPayments() {
   const collected = S.payments.filter(p => { const d = payDay(p); return d && d >= a && d <= b; }).reduce((t, p) => t + num(p.amount), 0);
   const outstanding = accts.reduce((t, x) => t + x.balance, 0), overdue = accts.reduce((t, x) => t + x.overdue, 0), overdueN = accts.filter(x => x.overdue > 0).length;
   const pendingN = S.payAll.filter(p => p.status === "pending").length, refundsN = (S.refunds || []).filter(r => ["pending_review", "pending_approval", "approved", "failed"].includes(r.status)).length;
-  const views = [["accounts", "Student Accounts"], ["transactions", "Transactions"], ["pending", "Pending Verification", pendingN], ["unmatched", "Unmatched Transactions"], ["refunds", "Refunds", refundsN]];
+  const views = [["accounts", "Student Accounts"], ["transactions", "Transactions"], ["pending", "Pending Verification", pendingN], ["unmatched", "Unmatched Transactions", (S.unmatched || []).filter(u => u.status === "open").length], ["refunds", "Refunds", refundsN]];
   const edit = can("payments", 2);
   return `<div class="bill-cards">
       <div class="bill-card"><span>Total collected <select id="b-per" aria-label="Period">${[["month", "This month"], ["last", "Last month"], ["year", "This year"], ["all", "All time"]].map(([k, l]) => `<option value="${k}"${BILL.per === k ? " selected" : ""}>${l}</option>`).join("")}</select></span><b class="num">${money2(collected)}</b><small>Confirmed payments only</small></div>
       <div class="bill-card"><span>Outstanding balance</span><b class="num">${money2(outstanding)}</b><small>${enrolled.length} enrolled ${enrolled.length === 1 ? "student" : "students"}</small></div>
       <div class="bill-card${overdue > 0 ? " warn" : ""}"><span>Overdue payments</span><b class="num">${money2(overdue)}</b><small>${overdueN ? overdueN + (overdueN === 1 ? " student is" : " students are") + " past a due date" : "Nothing past due"}</small></div></div>
     <div class="bill-bar"><div class="bill-views" role="tablist">${views.map(([k, l, n]) => `<button type="button" role="tab" data-bview="${k}" aria-selected="${BILL.view === k}">${l}${n ? ` <i class="cm-badge">${n}</i>` : ""}</button>`).join("")}</div>
-      ${edit ? `<span class="bill-btns"><button class="ghost" type="button" id="b-request">Request Payment</button><button class="primary" type="button" id="b-record">${icon("plus")} Record Payment</button></span>` : ""}</div>
+      ${edit ? `<span class="bill-btns"><button class="ghost" type="button" id="b-term">Charge on terminal</button><button class="ghost" type="button" id="b-request">Request Payment</button><button class="primary" type="button" id="b-record">${icon("plus")} Record Payment</button></span>` : ""}</div>
     <div class="bill-tools"><div class="cm-search">${icon("search")}<input id="b-q" type="search" placeholder="Search student, Student ID, program or start date" value="${esc(BILL.q)}" aria-label="Search billing"></div>
       ${BILL.view === "accounts" ? `<select id="b-who" aria-label="Which students">${[["enrolled", "Enrolled students"], ["unpaid", "Sign-ups with no payment"], ["out", "Withdrawn or dropped"], ["all", "Everyone"]].map(([k, l]) => `<option value="${k}"${BILL.who === k ? " selected" : ""}>${l}</option>`).join("")}</select>` : ""}</div>
-    <div class="ov-tablewrap bill-wrap">${BILL.view === "accounts" ? billAccounts() : BILL.view === "unmatched" ? `<div class="empty bill-empty"><h3>No unmatched transactions</h3><p>Card terminal payments that can't be matched to a student will land here for staff to assign, once the office terminal is connected (part 6).</p></div>` : BILL.view === "refunds" ? refundsView() : billTxns(BILL.view)}</div>`;
+    <div class="ov-tablewrap bill-wrap">${BILL.view === "accounts" ? billAccounts() : BILL.view === "unmatched" ? unmatchedView() : BILL.view === "refunds" ? refundsView() : billTxns(BILL.view)}</div>`;
 }
 function billAccounts() {
   const q = BILL.q.trim().toLowerCase();
@@ -3502,6 +3503,8 @@ function wireBilling() {
   if (BILL.tab === "settings") wireBillSettings();
   if (BILL.tab === "promotions") wirePromos(w);
   if ($("rf-new")) $("rf-new").onclick = () => openRefund(null, null);
+  if ($("b-term")) $("b-term").onclick = () => openTerminal(null);
+  if (BILL.view === "unmatched" && BILL.tab === "payments") wireUnmatched(w);
   wireRefundLinks(w);
 }
 
@@ -3596,7 +3599,7 @@ function refreshBillTab() {
       ${BILL.editSched ? `<p class="small-note">Changing a date here only affects ${esc(s.first_name)}. The plan's default dates and amounts stay the same.</p>` : ""}</section>
     ${benefitsSection(s)}
     ${refundSection(s)}
-    ${edit ? `<section id="bt-rec" class="bt-acts"><button class="primary" type="button" id="bt-record">${icon("plus")} Record Payment</button><button class="ghost" type="button" id="bt-req">Request Payment</button><button class="ghost" type="button" id="bt-inv">Create Invoice</button><button class="ghost" type="button" id="bt-soa">Statement of Account</button></section>` : ""}
+    ${edit ? `<section id="bt-rec" class="bt-acts"><button class="primary" type="button" id="bt-record">${icon("plus")} Record Payment</button><button class="ghost" type="button" id="bt-req">Request Payment</button><button class="ghost" type="button" id="bt-inv">Create Invoice</button><button class="ghost" type="button" id="bt-term">Charge on terminal</button><button class="ghost" type="button" id="bt-soa">Statement of Account</button></section>` : ""}
     ${(S.requests || []).some(r => r.student_id === s.id) ? `<section><h3>Payment links</h3>${requestsTable(S.requests.filter(r => r.student_id === s.id).sort((x, y) => y.id - x.id))}</section>` : ""}
     <section><h3>Invoices, receipts &amp; statements</h3>${docsTable(S.docs.filter(d => d.student_id === s.id).sort((x, y) => y.id - x.id), { kind: true, student: false, empty: "No documents yet", emptyText: "Receipts are issued when payments are confirmed." })}</section>
     <section><h3>Payment history</h3>${rows.length ? `<table class="ledger-table"><thead><tr><th>Paid on</th><th>Description</th><th class="num">Amount</th><th>Method</th><th>Reference</th><th>Status</th></tr></thead><tbody>
@@ -3611,6 +3614,7 @@ function refreshBillTab() {
   if ($("bt-record")) $("bt-record").onclick = () => { $("bt-rec").innerHTML = recordPayForm(s, true); wireRecordPay(s, () => refreshBillTab()); $("rp-amt").focus(); };
   if ($("bt-inv")) $("bt-inv").onclick = () => { $("bt-rec").innerHTML = openInvoiceForm(s, true); wireInvoiceForm(s, () => refreshBillTab()); };
   if ($("bt-soa")) $("bt-soa").onclick = () => issueStatement(s);
+  if ($("bt-term")) $("bt-term").onclick = () => openTerminal(s);
   if ($("bt-req")) $("bt-req").onclick = () => { $("bt-rec").innerHTML = requestForm(s, true); wireRequestForm(s, () => refreshBillTab()); };
   wireDocActs(box); wireRequests(box); wireBenefits(s, box); wireRefundSection(s, box);
 }
@@ -3627,7 +3631,8 @@ const REF_ST = { pending: ["due", "Pending"], qualified: ["go", "Qualified"], re
 const ADJ_KIND = { charge: "Charge", discount: "Discount", credit: "Credit" };
 S.promos = []; S.stuPromos = []; S.adjust = []; S.referrals = [];
 async function loadBenefits() {
-  const [a, b, c, d, e] = await Promise.all([sb.from("promotions").select("*").order("id"), sb.from("student_promotions").select("*").order("id"), sb.from("billing_adjustments").select("*").order("id"), sb.from("referrals").select("*").order("id"), sb.from("refunds").select("*").order("id")]);
+  const [a, b, c, d, e, g] = await Promise.all([sb.from("promotions").select("*").order("id"), sb.from("student_promotions").select("*").order("id"), sb.from("billing_adjustments").select("*").order("id"), sb.from("referrals").select("*").order("id"), sb.from("refunds").select("*").order("id"), sb.from("unmatched_transactions").select("*").order("id")]);
+  S.unmatched = g.data || []; S.unmatchedMissing = !!g.error;
   S.refunds = e.data || []; S.refundsMissing = !!e.error;
   S.benefitsMissing = !!(a.error || b.error || c.error || d.error);
   S.promos = a.data || []; S.stuPromos = b.data || []; S.adjust = c.data || []; S.referrals = d.data || [];
@@ -4125,6 +4130,171 @@ async function finalizeRefund(r, s, before, withdraw) {
   catch (e) { toast("The refund is saved, but the document couldn't be issued: " + errText(e)); }
 }
 
+/* ---------------- Office terminal, Unmatched Transactions, reminders (Billing part 6) ---------------- */
+S.unmatched = S.unmatched || [];
+function termCfg() { return { provider: "stripe", reader_id: "", location: "", auto_import: true, ...(billCfg().terminal || {}) }; }
+function termReady() { const t = termCfg(); return (billCfg().methods || {}).terminal !== false && t.provider === "stripe" && !!t.reader_id; }
+// Charge on the office terminal: the amount goes to the reader, the student taps or inserts the card, and the payment is
+// recorded automatically (with its Official Receipt) when Stripe confirms it.
+function openTerminal(s0) {
+  let s = s0 || null, pi = null, timer = null;
+  const stop = () => { if (timer) clearInterval(timer); timer = null; };
+  const draw = (state, msg) => {
+    const a = s ? acctOf(s) : null, next = a && a.next;
+    $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+      <div class="dh"><div><h2 id="dh-title">Charge on office terminal</h2><p>The student pays on the card reader. Card details never touch the tracker.</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+      <div class="db">
+      ${!termReady() ? `<p class="warn-note">The terminal isn't set up yet. Add the reader under Billing &amp; Payments → Settings → Office terminal. Until then, take the payment on the device and use <b>Record Payment → Office terminal</b>.</p>` : ""}
+      ${state === "form" ? `
+        ${s ? `<p class="rp-who"><b>${esc(s.first_name + " " + s.last_name)}</b> · Balance ${money2(a.balance)}</p>` : `<div class="f w"><label for="tm-stu">Student</label><input id="tm-stu" list="tm-list" placeholder="Start typing a name or Student ID" autocomplete="off"><datalist id="tm-list">${S.students.filter(x => !x.withdrawn && !x.dropped).slice().sort((p, q) => p.last_name.localeCompare(q.last_name)).map(x => `<option value="${esc(x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : ""))}">`).join("")}</datalist></div>`}
+        ${s ? `<div class="fg">${sel("tm-what", "For", next ? next.k : "custom", (a.sch.filter(x => x.open > 0).map(x => [x.k, `${x.label} (${money2(x.open)})`])).concat([["full", `Full balance (${money2(a.balance)})`], ["custom", "Other amount"]]))}
+          ${field("tm-amt", "Amount", next ? next.open : a.balance || "", "number")}${field("tm-desc", "Description", next ? next.label : "Payment toward balance", "text", "w")}</div>
+          <p class="small-note">Reader: <b>${esc(termCfg().reader_id || "not set")}</b>${termCfg().location ? " · " + esc(termCfg().location) : ""}</p>
+          <div class="actions"><button class="primary" type="button" id="tm-send"${termReady() ? "" : " disabled"}>Send to terminal</button><span class="err" id="tm-err" hidden></span></div>` : ""}`
+      : `<div class="tm-state ${state}"><b>${state === "waiting" ? "Waiting for the card…" : state === "paid" ? "Paid" : "Not completed"}</b><p>${esc(msg || "")}</p></div>
+        <div class="actions">${state === "waiting" ? `<button class="ghost" type="button" id="tm-cancel">Cancel on the terminal</button>${termCfg().reader_id.startsWith("tmr_") ? `<button class="ghost" type="button" id="tm-sim">Simulate a tap (Sandbox)</button>` : ""}` : `<button class="primary" type="button" data-close="1">Done</button>${state !== "paid" ? `<button class="ghost" type="button" id="tm-again">Try again</button>` : ""}`}</div>`}
+      </div></div>`;
+    $("layer").querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", stop));
+    if ($("tm-stu")) $("tm-stu").onchange = () => { const v = $("tm-stu").value.trim().toLowerCase(), y = S.students.find(z => (z.last_name + ", " + z.first_name + (z.student_code ? " · " + z.student_code : "")).toLowerCase() === v); if (y) { s = y; draw("form"); } };
+    if ($("tm-what")) $("tm-what").onchange = () => { const k = $("tm-what").value, x = a.sch.find(y => y.k === k); if (x) { $("tm-amt").value = x.open; $("tm-desc").value = x.label; } else if (k === "full") { $("tm-amt").value = a.balance; $("tm-desc").value = "Full balance"; } };
+    if ($("tm-send")) $("tm-send").onclick = async () => {
+      const amt = r2(num($("tm-amt").value)), err = $("tm-err"), k = $("tm-what").value;
+      if (!(amt > 0)) { err.hidden = false; err.textContent = "Enter the amount."; return; }
+      if (amt > a.balance + 0.005) { err.hidden = false; err.textContent = `That's more than ${s.first_name}'s balance of ${money2(a.balance)}.`; return; }
+      $("tm-send").disabled = true; $("tm-send").textContent = "Sending…";
+      try {
+        const out = await billCall("terminal-charge", { student_id: s.id, amount: amt, description: $("tm-desc").value.trim(), stages: a.sch.some(x => x.k === k) ? [k] : [] });
+        pi = out.pi; draw("waiting", `${money2(amt)} is on the reader for ${s.first_name}. Ask them to tap, insert or swipe their card.`);
+        timer = setInterval(async () => {
+          try { const st = await billCall("terminal-status?pi=" + pi);
+            if (st.status === "succeeded") { stop(); draw("paid", `${money2(amt)} received from ${s.first_name}. It's recorded with an Official Receipt as soon as Stripe confirms it (usually a few seconds).`); }
+            else if (st.status === "canceled") { stop(); draw("failed", "The payment was cancelled."); }
+            else if (st.error) { stop(); draw("failed", st.error); }
+          } catch (e) { /* keep waiting */ }
+        }, 2500);
+      } catch (e) { $("tm-send").disabled = false; $("tm-send").textContent = "Send to terminal"; err.hidden = false; err.textContent = errText(e); }
+    };
+    if ($("tm-cancel")) $("tm-cancel").onclick = async () => { stop(); try { await billCall("terminal-cancel", { pi }); } catch (e) {} draw("failed", "Cancelled on the terminal. Nothing was charged."); };
+    if ($("tm-sim")) $("tm-sim").onclick = async () => { try { await billCall("terminal-simulate", {}); toast("Simulated a test card tap."); } catch (e) { toast(errText(e)); } };
+    if ($("tm-again")) $("tm-again").onclick = () => draw("form");
+  };
+  draw("form");
+}
+
+// Payments → Unmatched Transactions: card payments with no student attached. Staff who can verify payments assign them.
+function unmatchedView() {
+  if (S.unmatchedMissing) return `<div class="empty bill-empty"><h3>Run the part 6 SQL</h3><p>Unmatched Transactions need the database change for Billing part 6.</p></div>`;
+  const q = BILL.q.trim().toLowerCase(), verify = canFlag("verify_payments") && can("payments", 2), edit = can("payments", 2);
+  const list = S.unmatched.filter(u => !q || [u.external_id, u.description, u.card, String(u.amount)].filter(Boolean).join(" ").toLowerCase().includes(q))
+    .sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || String(b.paid_at || b.created_at).localeCompare(String(a.paid_at || a.created_at)));
+  return `<div class="bn-head" style="padding:12px 4px 0"><h3 style="margin:0">Transactions without a student</h3><span class="bill-btns">${edit ? `<button class="ghost" type="button" id="um-import">Check Stripe for new payments</button><button class="ghost" type="button" id="um-add">${icon("plus")} Add transaction</button>` : ""}</span></div>
+    <div id="um-form"></div>
+    ${list.length ? `<table class="ledger-table bill-table"><thead><tr><th>Transaction</th><th>Date</th><th class="num">Amount</th><th>Details</th><th>Status</th><th></th></tr></thead><tbody>
+      ${list.map(u => { const s = u.student_id && S.students.find(x => x.id === u.student_id), sug = u.suggested_student_id && S.students.find(x => x.id === u.suggested_student_id);
+        return `<tr><td><b>${esc(u.external_id)}</b><small>${esc(u.provider === "stripe" ? (u.raw && u.raw.terminal ? "Stripe Terminal" : "Stripe") : u.provider)}</small></td><td>${esc(fmtDate(String(u.paid_at || u.created_at).slice(0, 10)))}</td><td class="num">${money2(u.amount)}</td>
+          <td>${esc(u.description || "")}${sug && u.status === "open" ? `<small>Looks like ${esc(sug.first_name + " " + sug.last_name)}</small>` : ""}${u.note ? `<small>${esc(u.note)}</small>` : ""}</td>
+          <td>${u.status === "assigned" ? `<span class="pill ok">Assigned</span>${s ? `<small>${esc(s.last_name + ", " + s.first_name)}</small>` : ""}` : u.status === "ignored" ? `<span class="pill off">Ignored</span>` : `<span class="pill due">Needs a student</span>`}</td>
+          <td class="bill-acts">${u.status === "open" && verify ? `<button class="primary sm" type="button" data-umassign="${u.id}">Assign</button><button class="lnk" type="button" data-umignore="${u.id}">Ignore</button>` : ""}</td></tr>`; }).join("")}</tbody></table>`
+      : `<div class="empty bill-empty"><h3>No unmatched transactions</h3><p>Card payments taken directly on the terminal or in Stripe without a student land here to be assigned. Each one is imported only once.</p></div>`}
+    ${!verify && list.some(u => u.status === "open") ? `<p class="small-note">Someone who can verify payments assigns these.</p>` : ""}`;
+}
+function wireUnmatched(w) {
+  if ($("um-import")) $("um-import").onclick = async () => { const b = $("um-import"); b.disabled = true; b.textContent = "Checking…"; try { const r = await billCall("unmatched-import", {}); toast(r.added ? `${r.added} new payment${r.added === 1 ? "" : "s"} added to Unmatched Transactions.` : `Checked ${r.checked} recent card payments: nothing new.`); await loadBenefits(); } catch (e) { toast(errText(e)); b.disabled = false; b.textContent = "Check Stripe for new payments"; } };
+  if ($("um-add")) $("um-add").onclick = () => {
+    $("um-form").innerHTML = `<div class="rp-form inline"><div class="fg">${sel("um-prov", "Provider", termCfg().provider === "stripe" ? "other" : termCfg().provider, [["square", "Square"], ["clover", "Clover"], ["stripe", "Stripe"], ["other", "Other"]])}${field("um-id", "Transaction ID", "", "text")}${field("um-amt", "Amount", "", "number")}${field("um-date", "Date", ISO_TODAY, "date")}${field("um-desc", "Description / card", "", "text", "w")}</div>
+      <div class="actions"><button class="primary" type="button" id="um-save">Add</button><button class="ghost" type="button" id="um-x">Cancel</button></div></div>`;
+    $("um-x").onclick = () => renderBilling();
+    $("um-save").onclick = async () => {
+      const row = { provider: $("um-prov").value, external_id: $("um-id").value.trim(), amount: r2(num($("um-amt").value)), paid_at: ($("um-date").value || ISO_TODAY) + "T12:00:00Z", description: $("um-desc").value.trim() || null };
+      if (!row.external_id || !(row.amount > 0)) { toast("Enter the transaction ID and amount."); return; }
+      const { data, error } = await sb.from("unmatched_transactions").insert(row).select().single();
+      if (error) { toast(/duplicate/i.test(error.message) ? "That transaction is already here." : errText(error)); return; }
+      upsertLocal(S.unmatched, data); renderBilling(); toast("Transaction added. Assign it to a student when you know who paid.");
+    };
+  };
+  w.querySelectorAll("[data-umignore]").forEach(b => b.onclick = async () => { const u = S.unmatched.find(x => x.id === +b.dataset.umignore), why = prompt("Ignore this transaction? Add the reason (for example: not a student payment)."); if (!why || !why.trim()) return;
+    const { data, error } = await sb.from("unmatched_transactions").update({ status: "ignored", note: why.trim(), assigned_by: S.me.email, assigned_at: new Date().toISOString() }).eq("id", u.id).select().single(); if (error) { toast(errText(error)); return; } upsertLocal(S.unmatched, data); renderBilling(); });
+  w.querySelectorAll("[data-umassign]").forEach(b => b.onclick = () => assignUnmatched(S.unmatched.find(x => x.id === +b.dataset.umassign)));
+}
+function assignUnmatched(u) {
+  let s = u.suggested_student_id ? S.students.find(x => x.id === u.suggested_student_id) : null;
+  const draw = () => {
+    const sch = s ? schedOf(s).filter(x => x.open > 0) : [];
+    $("layer").innerHTML = `<div class="scrim" data-close="1"></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+      <div class="dh"><div><h2 id="dh-title">Assign ${money2(u.amount)}</h2><p>${esc(u.external_id)} · ${esc(fmtDate(String(u.paid_at || u.created_at).slice(0, 10)))}${u.description ? " · " + esc(u.description) : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+      <div class="db"><div class="f w"><label for="ua-stu">Student</label><input id="ua-stu" list="ua-list" value="${s ? esc(s.last_name + ", " + s.first_name + (s.student_code ? " · " + s.student_code : "")) : ""}" placeholder="Search student name or ID" autocomplete="off"><datalist id="ua-list">${S.students.slice().sort((p, q) => p.last_name.localeCompare(q.last_name)).map(x => `<option value="${esc(x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : ""))}">`).join("")}</datalist></div>
+      ${s ? `<p class="rp-who">Balance ${money2(acctOf(s).balance)}</p><div class="fg">${sel("ua-stage", "Installment", (sch[0] || { k: "final" }).k, (sch.length ? sch : schedOf(s)).map(x => [x.k, `${x.label} (${money2(x.open)} open)`]))}${field("ua-desc", "Payment description", (sch[0] || {}).label || "Payment", "text", "w")}</div>
+        <p class="small-note">The payment is recorded as confirmed on the transaction's date, with an Official Receipt. The same transaction can't be recorded twice.</p>
+        <div class="actions"><button class="primary" type="button" id="ua-save">Assign &amp; Reconcile Payment</button><span class="err" id="ua-err" hidden></span></div>` : ""}</div></div>`;
+    $("ua-stu").onchange = () => { const v = $("ua-stu").value.trim().toLowerCase(), y = S.students.find(z => (z.last_name + ", " + z.first_name + (z.student_code ? " · " + z.student_code : "")).toLowerCase() === v); if (y) { s = y; draw(); } };
+    if ($("ua-save")) $("ua-save").onclick = async () => {
+      const b = $("ua-save"), err = $("ua-err"); b.disabled = true;
+      try {
+        const terminal = u.provider !== "stripe" || (u.raw && u.raw.terminal);
+        const [pay] = await addPayments([{ student_id: s.id, stage: $("ua-stage").value, amount: num(u.amount), method: terminal ? "terminal" : "stripe", paid_on: String(u.paid_at || u.created_at).slice(0, 10),
+          reference: u.external_id, description: $("ua-desc").value.trim() || null, note: `Reconciled from Unmatched Transactions (${u.provider})`, source: "manual", status: "confirmed", ...(u.provider === "stripe" ? { stripe_event_id: u.external_id } : {}) }]);
+        const { data, error } = await sb.from("unmatched_transactions").update({ status: "assigned", student_id: s.id, payment_id: pay.id, assigned_by: S.me.email, assigned_at: new Date().toISOString() }).eq("id", u.id).select().single();
+        if (error) throw error; upsertLocal(S.unmatched, data);
+        if (pay.status === "confirmed") issueReceipt(pay, true).then(r => r && toast(`Official Receipt ${r.number} issued.`));
+        closeDrawer(); renderBilling(); toast(`${money2(u.amount)} assigned to ${s.first_name} ${s.last_name}.`);
+      } catch (e) { b.disabled = false; err.hidden = false; err.textContent = /duplicate/i.test(String(e.message || e)) ? "This transaction is already recorded in the ledger." : errText(e); }
+    };
+  };
+  draw();
+}
+
+// Settings → Office terminal and Permissions & Notifications.
+function terminalSettings(dis) {
+  const t = termCfg();
+  return `<h3>Office terminal <small id="tm-status">${t.reader_id ? "Not checked yet" : "Not set up"}</small></h3>
+    <div class="fg">${sel("bs-tprov", "Terminal provider", t.provider, [["stripe", "Stripe Terminal"], ["square", "Square"], ["clover", "Clover"], ["other", "Other"]])}${field("bs-treader", "Reader ID (Stripe: tmr_…)", t.reader_id || "", "text")}${field("bs-tloc", "Location", t.location || "", "text")}</div>
+    <div class="checks"><label class="chk"><input type="checkbox" id="bs-timport"${t.auto_import !== false ? " checked" : ""}${dis}>Put terminal payments without a student in Unmatched Transactions (staff only)</label></div>
+    ${dis ? "" : `<div class="actions"><button class="ghost" type="button" id="bs-ttest">Test connection</button></div>`}
+    <p class="small-note">Stripe Terminal readers (for example the WisePOS E or S700) take payments sent from the tracker. Other providers: take the payment on the device and record it with Record Payment → Office terminal, or add it under Unmatched Transactions. Merchant surcharges stay off until they're legally and processor compliant; debit and prepaid cards are never surcharged.</p>`;
+}
+function remindersSettings(dis) {
+  const R = { enabled: false, offsets: [-7, -3, 0, 3], email: true, sms: false, ...(billCfg().reminders || {}) };
+  const offs = [[-7, "7 days before"], [-3, "3 days before"], [0, "On the due date"], [3, "3 days after"], [7, "7 days after"]];
+  return `<section class="ov-sec bill-set"><h2>Permissions &amp; Notifications</h2>
+    <h3>Payment reminders <small>Sent at 8:00 AM Pacific. Never for paid, verifying, withdrawn or dropped accounts, and never twice for the same installment and timing.</small></h3>
+    <div class="checks"><label class="chk"><input type="checkbox" id="rm-on"${R.enabled ? " checked" : ""}${dis}><b>Send automatic payment reminders</b></label></div>
+    <div class="checks">${offs.map(([o, l]) => `<label class="chk"><input type="checkbox" class="rm-off" value="${o}"${R.offsets.map(Number).includes(o) ? " checked" : ""}${dis}>${l}</label>`).join("")}</div>
+    <div class="checks"><label class="chk"><input type="checkbox" id="rm-email"${R.email !== false ? " checked" : ""}${dis}>Email (from the connected Gmail account)</label><label class="chk"><input type="checkbox" id="rm-sms"${R.sms ? " checked" : ""}${dis}>Text message (Quo)</label></div>
+    <div class="actions"><button class="ghost" type="button" id="rm-preview">Who gets a reminder today?</button>${isAdmin() ? `<button class="ghost" type="button" id="rm-send">Send today's reminders now</button>` : ""}</div>
+    <div id="rm-out"></div>
+    <h3>Who can do what</h3><div id="rm-perms"><p class="small-note">Loading…</p></div>
+    <p class="small-note">Change these under <b>Staff &amp; permissions</b>. Staff with "edit" payment access view billing, request and record payments; "Can verify payments" also confirms and reconciles; "Can approve and send refunds" handles refunds; admins also adjust pricing and billing settings.</p></section>`;
+}
+function wirePart6Settings() {
+  if ($("bs-ttest")) $("bs-ttest").onclick = async () => { const el = $("tm-status"); el.textContent = "Checking…"; el.className = "";
+    try { const r = await billCall("terminal-test", {}); el.textContent = `${r.status === "online" ? "Online" : r.status || "Unknown"} · ${r.label || r.device || ""}${r.simulated ? " (simulated reader)" : ""}`; el.className = r.status === "online" ? "ok-text" : "red"; }
+    catch (e) { el.textContent = errText(e); el.className = "red"; } };
+  const preview = async send => {
+    const out = $("rm-out"); out.innerHTML = `<p class="small-note">${send ? "Sending…" : "Checking…"}</p>`;
+    try {
+      const r = await billCall("reminders-run", send ? { send: true } : {});
+      if (send) { out.innerHTML = `<p class="small-note">${r.sent} sent${r.failed ? `, ${r.failed} failed` : ""} today. Already-sent reminders aren't repeated.</p>`; loadReminderLog(); return; }
+      out.innerHTML = r.total ? `<table class="ledger-table"><thead><tr><th>Student</th><th>Installment</th><th class="num">Amount</th><th>Due</th><th>When</th><th>How</th></tr></thead><tbody>${r.preview.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.label)}</td><td class="num">${money2(x.amount)}</td><td>${esc(fmtDate(x.due))}</td><td>${x.offset < 0 ? -x.offset + " days before" : x.offset === 0 ? "Due today" : x.offset + " days late"}</td><td>${esc(x.channels.join(", ") || "No email or phone")}</td></tr>`).join("")}</tbody></table>${r.total > r.preview.length ? `<p class="small-note">And ${r.total - r.preview.length} more.</p>` : ""}${r.enabled ? "" : `<p class="small-note">Automatic reminders are off, so these won't go out unless you turn them on (or send them now).</p>`}`
+        : `<p class="small-note">Nobody is due a reminder today (${esc(fmtDate(r.date))}).</p>`;
+    } catch (e) { out.innerHTML = `<p class="red">${esc(errText(e))}</p>`; }
+  };
+  if ($("rm-preview")) $("rm-preview").onclick = () => preview(false);
+  if ($("rm-send")) $("rm-send").onclick = () => { if (confirm("Send today's payment reminders now? Students who already got this reminder won't get it again.")) preview(true); };
+  loadReminderLog();
+  sb.from("staff").select("email, full_name, role, active, permissions").eq("active", true).order("full_name").then(({ data }) => {
+    const el = $("rm-perms"); if (!el) return; if (!data) { el.innerHTML = ""; return; }
+    const yes = v => v ? "✓" : "–";
+    el.innerHTML = `<table class="ledger-table"><thead><tr><th>Staff</th><th>Payments</th><th>Verify &amp; reconcile</th><th>Promotions &amp; pricing</th><th>Refunds</th><th>Billing settings</th></tr></thead><tbody>${data.map(m => { const p = permsOf(m); return `<tr><td>${esc(m.full_name || m.email)}${m.role === "admin" ? " <small>Admin</small>" : ""}</td><td>${["No access", "View", "Edit"][num(p.payments)] || "No access"}</td><td>${yes(p.verify_payments)}</td><td>${yes(p.manage_promotions)}</td><td>${yes(p.approve_refunds)}</td><td>${yes(m.role === "admin")}</td></tr>`; }).join("")}</tbody></table>`;
+  });
+}
+async function loadReminderLog() {
+  const box = $("rm-out"); if (!box || box.innerHTML) return;
+  const { data, error } = await sb.from("billing_reminders").select("*").order("sent_at", { ascending: false }).limit(25);
+  if (error || !data || !data.length || !$("rm-out") || $("rm-out").innerHTML) return;
+  $("rm-out").innerHTML = `<p class="small-note">Recent reminders</p><table class="ledger-table"><thead><tr><th>Sent</th><th>Student</th><th>Installment</th><th>How</th><th>Status</th></tr></thead><tbody>${data.map(r => { const s = S.students.find(x => x.id === r.student_id); return `<tr><td>${esc(fmtDate(String(r.sent_at).slice(0, 10)))}</td><td>${s ? esc(s.last_name + ", " + s.first_name) : ""}</td><td>${esc(INST_NAMES[r.stage] || r.stage)} · ${r.offset_days < 0 ? -r.offset_days + " days before" : r.offset_days === 0 ? "due date" : r.offset_days + " days after"}</td><td>${esc(r.channel === "sms" ? "Text" : "Email")}</td><td>${r.status === "failed" ? `<span class="red">Failed</span><small>${esc(r.detail || "")}</small>` : "Sent"}</td></tr>`; }).join("")}</tbody></table>`;
+}
+
 /* Settings: Programs & Pricing, and Payment Methods. Admins change them; everyone else can read them. */
 function billSettings() {
   const cfg = billCfg(), plans = S.settings.pay_plans || {}, admin = isAdmin(), dis = admin ? "" : " disabled";
@@ -4154,15 +4324,17 @@ function billSettings() {
       <div class="f"><label for="bs-min">Smallest custom amount a student can pay</label><input id="bs-min" type="number" step="1" min="1" value="${esc(num(cfg.min_custom) || 50)}"></div></div>
     <div class="checks"><label class="chk"><input type="checkbox" id="bs-custom"${cfg.allow_custom !== false ? " checked" : ""}>Students can pay a custom amount (not only the next installment or the full balance)</label></div>
     <p class="small-note">The secret key and webhook secret go only in Supabase (Edge Functions → Secrets: <code>STRIPE_SECRET_KEY</code>, <code>STRIPE_WEBHOOK_SECRET</code>). In Stripe, add a webhook endpoint for <code>payment_intent.succeeded</code> at <code>${esc(CFG.supabaseUrl)}/functions/v1/billing/webhook</code>. Test everything in the Sandbox before switching to live keys.</p>
-    <p class="small-note">Card surcharges stay off. The office terminal is connected in part 6.</p>
+    ${terminalSettings(dis)}
   </section>
   <section class="ov-sec bill-set"><h2>Refund Policy</h2>${(() => { const rp = refundPolicy(); return `<div class="fg">${field("rpol-name", "Policy name", rp.name, "text", "w")}${field("rpol-eff", "Effective date", rp.effective || "", "date")}${field("rpol-hours", "Program hours", rp.hours, "number")}${field("rpol-rate", "Hourly deduction", rp.rate, "number")}${field("rpol-reg", "Registration (deducted after Day 1)", rp.registration, "number")}${field("rpol-sup", "Book &amp; uniform (only if used or damaged)", rp.supplies, "number")}</div>
     <div class="checks"><label class="chk"><input type="checkbox" id="rpol-est"${rp.estimator !== false ? " checked" : ""}${dis}>Student Portal refund estimator and Request Refund Review</label><label class="chk"><input type="checkbox" id="rpol-custom"${rp.custom !== false ? " checked" : ""}${dis}>Allow a custom approved settlement (reason and approval required)</label></div>
     <p class="small-note">Each refund keeps the policy it was calculated with. Negative results are kept as an estimated balance owed and reviewed before any invoice; nothing is charged automatically.</p>`; })()}</section>
+  ${remindersSettings(dis)}
   ${billDocSettings()}
   ${admin ? `<div class="bill-save"><button class="primary" type="button" id="bs-save">Save billing settings</button><span class="err" id="bs-err" hidden></span></div>` : ""}`;
 }
 function wireBillSettings() {
+  wirePart6Settings();
   billCall("config").then(c => { const el = $("bs-stripe-st"); if (!el) return;
     const keyMode = c.server_mode, pkMode = c.publishable_key ? c.mode : null;
     el.textContent = !keyMode ? "Secret key not added in Supabase yet" : !c.publishable_key ? `Secret key added (${keyMode}). Add the publishable key below.` : keyMode !== pkMode ? `Keys don't match: secret key is ${keyMode}, publishable key is ${pkMode}` : !c.webhook ? `Keys added (${keyMode}). Add STRIPE_WEBHOOK_SECRET so payments are recorded.` : `Connected (${keyMode === "live" ? "Live" : "Sandbox"})`;
@@ -4176,6 +4348,8 @@ function wireBillSettings() {
     methods: Object.fromEntries(["stripe", "zelle", "cash", "check", "terminal"].map(k => [k, $("bs-m-" + k).checked])),
     zelle_email: $("bs-zelle").value.trim(), check_payee: $("bs-payee").value.trim(), office: $("bs-office").value.trim(),
     stripe_pk: $("bs-pk").value.trim() || null, allow_custom: $("bs-custom").checked, min_custom: num($("bs-min").value) || 50, referral_amount: num($("bs-ref").value) || 50,
+    terminal: { ...termCfg(), provider: $("bs-tprov").value, reader_id: $("bs-treader").value.trim(), location: $("bs-tloc").value.trim(), auto_import: $("bs-timport").checked },
+    reminders: { ...(billCfg().reminders || {}), enabled: $("rm-on").checked, offsets: [...document.querySelectorAll(".rm-off:checked")].map(i => +i.value), email: $("rm-email").checked, sms: $("rm-sms").checked },
     refund: { ...refundPolicy(), name: $("rpol-name").value.trim() || "Standard CNA Refund Policy", effective: $("rpol-eff").value || null, hours: num($("rpol-hours").value) || 160, rate: num($("rpol-rate").value) || 11.24, registration: num($("rpol-reg").value), supplies: num($("rpol-sup").value), estimator: $("rpol-est").checked, custom: $("rpol-custom").checked },
     ...(() => { const ds = readDocSettings(); return { prefixes: ds.prefixes, docs: { ...docCfg(), school: ds.school, auto_email: ds.auto_email } }; })() } });
   const keep = () => { const d = draft(); S.settings.pay_plans = d.plans; S.settings.billing = d.billing; };

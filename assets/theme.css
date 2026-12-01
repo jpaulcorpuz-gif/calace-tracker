@@ -755,3 +755,13 @@ tr.bn-void td small{text-decoration:none}
 .rf-sum span{color:var(--muted)}.rf-sum b{text-align:right}
 .rf-approve{border:1px solid var(--line);border-left:4px solid var(--teal);border-radius:12px;padding:12px 14px;margin:14px 0;background:var(--sheet)}
 .rf-approve h3{margin-top:0}
+
+/* Billing part 6: office terminal */
+.tm-state{border:1px solid var(--line);border-radius:14px;padding:22px;margin:8px 0 14px;text-align:center;background:var(--paper)}
+.tm-state b{display:block;font-size:20px;color:var(--navy)}
+.tm-state p{margin:6px 0 0;color:var(--muted)}
+.tm-state.waiting b::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--teal);margin-right:8px;animation:tmpulse 1.2s ease-in-out infinite}
+.tm-state.paid{border-color:var(--teal);background:var(--mint)}.tm-state.paid b{color:var(--teal)}
+.tm-state.failed b{color:#B23A3A}
+@keyframes tmpulse{0%,100%{opacity:.3}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.tm-state.waiting b::before{animation:none}}

@@ -13,6 +13,12 @@
 //   POST request { student_id, amount, description, stages, due_date, invoice_id }  create a payment link
 //   POST cancel-request { id }
 //   POST refund-stripe { refund_id, payment_id }   send an approved refund back to the original card (approvers only)
+//   POST terminal-charge { student_id, amount, description, stages }   send an amount to the office Stripe Terminal reader
+//   GET  terminal-status?pi=  POST terminal-cancel { pi }  POST terminal-test  POST terminal-simulate (Sandbox)
+//   POST unmatched-import            card payments in Stripe (last 30 days) not in the ledger → Unmatched Transactions
+//   POST reminders-run { send? }     preview today's payment reminders, or send them (admins)
+// Daily job (pg_cron, x-job-token)
+//   POST reminders-run               send today's payment reminders when they're turned on
 // Stripe
 //   POST webhook                     payment_intent.succeeded → payments (confirmed), link paid, Official Receipt, email to the student
 // Public
@@ -69,7 +75,7 @@ async function staffMe(req: Request) {
   const { data: st } = await db.from("staff").select("email, full_name, role, active, permissions").eq("email", email).maybeSingle();
   if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
   if (st.role !== "admin" && Number((st.permissions ?? {}).payments ?? 0) < 2) throw new HttpError(403, "You can't request payments. Ask an admin for payment access.");
-  return { email, name: st.full_name || email };
+  return { email, name: st.full_name || email, admin: st.role === "admin", perms: (st.permissions ?? {}) as Record<string, unknown> };
 }
 
 // ---------------------------------------------------------------- the account (same rules as the tracker)
@@ -85,7 +91,12 @@ async function account(s: Record<string, any>) {
     s.cohort_id ? db.from("cohorts").select("start_date, weekday_end, weekend_end").eq("id", s.cohort_id).maybeSingle() : Promise.resolve({ data: null }),
     db.from("payments").select("id, stage, amount, method, paid_on, created_at, status, reference, description, stripe_event_id, verified_by, created_by").eq("student_id", s.id).order("paid_on"),
     db.from("billing_adjustments").select("kind, label, amount, due_date, created_at").eq("student_id", s.id).eq("status", "active")]);   // empty until the part 4 SQL is run
-  const adjs = (adj ?? []) as { kind: string; label: string; amount: number; due_date: string | null; created_at: string }[];
+  return computeAccount(s, c, (pays ?? []) as Pay[], (adj ?? []) as Adj[], plans, billing);
+}
+type Pay = { id: number; stage: string; amount: number; method: string; paid_on: string | null; created_at: string; status: string | null; reference: string | null; description: string | null; stripe_event_id: string | null; verified_by: string | null; created_by: string | null };
+type Adj = { kind: string; label: string; amount: number; due_date: string | null; created_at: string };
+// The account math, on data already loaded (one student from account(), or every student at once for reminders).
+function computeAccount(s: Record<string, any>, c: Record<string, any> | null, pays: Pay[], adjs: Adj[], plans: Record<string, Record<string, number | string>>, billing: Record<string, any>) {
   const sumK = (k: string) => adjs.filter(x => x.kind === k).reduce((t, x) => t + Number(x.amount), 0);
   const charges = sumK("charge"), reductions = sumK("discount") + sumK("credit");
   const plan = plans[s.pay_plan] ?? {}, rules = (billing.due ?? {}) as Record<string, string>, own = (s.pay_due ?? {}) as Record<string, string>;
@@ -239,12 +250,13 @@ async function webhook(req: Request) {
   const ev = JSON.parse(raw);
   if (ev.type !== "payment_intent.succeeded") return new Response("ignored");
   const pi = ev.data.object, sid = pi.metadata?.student_id;
-  if (!sid) return new Response("not a CAL ACE student payment");
   const { data: done } = await db.from("payments").select("id").like("stripe_event_id", pi.id + "%").limit(1);
   if (done && done.length) return new Response("already recorded");   // Stripe retries: never record twice
+  // A card payment with no student attached (taken directly on the terminal or in Stripe): Unmatched Transactions.
+  if (!sid) { await addUnmatched(pi); return new Response("unmatched"); }
   const { data: s } = await db.from("students").select("*").eq("id", sid).maybeSingle();
   if (!s) return new Response("student gone");
-  const a = await account(s), amount = pi.amount_received / 100, paidOn = today();
+  const a = await account(s), amount = pi.amount_received / 100, paidOn = today(), onTerminal = isTerminal(pi);
   // Split the payment over the open installments: the link's installments first, then in order.
   const first = String(pi.metadata?.stages ?? "").split(",").filter(Boolean);
   const order = [...a.sch.filter(r => first.includes(r.k)), ...a.sch.filter(r => !first.includes(r.k))];
@@ -252,16 +264,16 @@ async function webhook(req: Request) {
   for (const r of order) { if (left <= 0) break; const take = Math.min(left, cents(r.open)); if (take <= 0) continue; rows.push({ stage: r.k, amount: take / 100 }); left -= take; }
   if (left > 0) rows.push({ stage: (order[order.length - 1] ?? { k: "final" }).k, amount: left / 100 });   // overpayment stays visible on the last installment
   const desc = pi.metadata?.source === "link" ? (await db.from("payment_requests").select("description").eq("id", Number(pi.metadata.request_id)).maybeSingle()).data?.description : null;
-  const ins = rows.map((r, i) => ({ student_id: s.id, stage: r.stage, amount: r.amount, method: "stripe", paid_on: paidOn, source: "stripe", status: "confirmed",
+  const ins = rows.map((r, i) => ({ student_id: s.id, stage: r.stage, amount: r.amount, method: onTerminal ? "terminal" : "stripe", paid_on: paidOn, source: "stripe", status: "confirmed",
     stripe_event_id: i === 0 ? pi.id : `${pi.id}:${i}`, reference: pi.latest_charge ?? pi.id, description: desc ?? NAMES[r.stage as string], verified_by: "Stripe", verified_at: new Date().toISOString(),
-    note: pi.metadata?.source === "link" ? "Paid with a payment link" : "Paid in the Student Portal" }));
+    note: onTerminal ? "Office card terminal" : pi.metadata?.source === "link" ? "Paid with a payment link" : "Paid in the Student Portal" }));
   const { data: saved, error } = await db.from("payments").insert(ins).select();
   if (error) { if (/duplicate/i.test(error.message)) return new Response("already recorded"); console.error(error); return new Response("error", { status: 500 }); }
   if (pi.metadata?.source === "link") await db.from("payment_requests").update({ status: "paid", paid_at: new Date().toISOString(), stripe_pi: pi.id }).eq("id", Number(pi.metadata.request_id));
   // Official Receipt for the payment, with the account as it is now.
   try {
     const after = await account(s), number = await nextNumber("receipt");
-    const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: "Stripe (online payment)" } };
+    const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: onTerminal ? "Card on the office terminal" : "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: onTerminal ? (pi.metadata?.by || "Office terminal") : "Stripe (online payment)" } };
     await db.from("billing_documents").insert({ kind: "receipt", number, student_id: s.id, payment_id: saved![0].id, amount, status: "issued", data, created_by: "Stripe" });
     if (s.email) await mailReceipt(s, number, amount, after.balance);
   } catch (e) { console.error("receipt", e); }
@@ -378,6 +390,161 @@ async function refundStripe(req: Request) {
   const { data: done } = await db.from("refunds").update({ status: "refunded", refund_payment_id: pay.id, stripe_refund_id: re.id, reference: re.id, processed_by: email, processed_at: new Date().toISOString() }).eq("id", r.id).select().single();
   return json(req, { refund: done, payment: pay, stripe_status: re.status });
 }
+// ---------------------------------------------------------------- office terminal (part 6)
+// Stripe Terminal, server-driven: staff choose the student and amount in the tracker, the amount appears on the reader,
+// the student taps or inserts the card. The payment is recorded by the webhook (payment_intent.succeeded) like any card payment.
+const isTerminal = (pi: Record<string, any>) => pi?.metadata?.source === "terminal" || (pi?.payment_method_types ?? []).includes("card_present");
+async function addUnmatched(pi: Record<string, any>) {
+  const { error } = await db.from("unmatched_transactions").upsert({ provider: "stripe", external_id: pi.id, amount: Number(pi.amount_received || pi.amount) / 100,
+    paid_at: new Date(Number(pi.created) * 1000).toISOString(), description: pi.description || (isTerminal(pi) ? "Office terminal payment" : "Stripe payment"),
+    suggested_student_id: pi.metadata?.student_id || null, raw: { status: pi.status, terminal: isTerminal(pi), charge: pi.latest_charge ?? null, receipt_email: pi.receipt_email ?? null }, created_by: "Stripe" },
+    { onConflict: "provider,external_id", ignoreDuplicates: true });
+  if (error) console.error("unmatched", error.message);
+}
+async function terminalCfg() {
+  const { billing } = await settings(), t = (billing.terminal ?? {}) as Record<string, string>;
+  if ((billing.methods ?? {}).terminal === false) throw new HttpError(409, "The office terminal is turned off under Billing & Payments → Settings.");
+  if ((t.provider || "stripe") !== "stripe") throw new HttpError(409, "The tracker can only send amounts to Stripe Terminal readers. Take the payment on the device, then use Record Payment → Office terminal.");
+  if (!t.reader_id) throw new HttpError(409, "Add the terminal's reader ID under Billing & Payments → Settings → Office terminal.");
+  return t;
+}
+async function terminalCharge(req: Request) {
+  const me = await staffMe(req), d = await req.json().catch(() => ({})), t = await terminalCfg();
+  const { data: s } = await db.from("students").select("*").eq("id", d.student_id).maybeSingle();
+  if (!s) throw new HttpError(404, "Student not found.");
+  const a = await account(s), amount = Math.round(Number(d.amount) * 100) / 100; checkAmount(a, amount);
+  const desc = String(d.description ?? "").trim().slice(0, 120) || "Payment toward balance";
+  const pi = await stripe("payment_intents", { amount: String(cents(amount)), currency: "usd", "payment_method_types[]": "card_present", capture_method: "automatic",
+    description: `CAL ACE: ${desc} (${s.first_name} ${s.last_name})`, "metadata[student_id]": s.id, "metadata[student]": `${s.first_name} ${s.last_name}`, "metadata[code]": s.student_code ?? "",
+    "metadata[source]": "terminal", "metadata[stages]": Array.isArray(d.stages) ? d.stages.join(",") : "", "metadata[by]": me.name }, `term-${s.id}-${cents(amount)}-${Math.floor(Date.now() / 60000)}`);
+  const rd = await stripe(`terminal/readers/${encodeURIComponent(t.reader_id)}/process_payment_intent`, { payment_intent: pi.id });
+  await db.from("activity_log").insert({ user_email: me.email, action: "Sent to office terminal", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${money(amount)} · ${desc}` });
+  return json(req, { pi: pi.id, reader: rd.action?.status ?? null, sandbox: STRIPE_KEY.startsWith("sk_test") });
+}
+async function terminalStatus(req: Request) {
+  await staffMe(req);
+  const id = new URL(req.url).searchParams.get("pi") ?? ""; if (!/^pi_[A-Za-z0-9]+$/.test(id)) throw new HttpError(400, "Missing payment.");
+  const pi = await stripe(`payment_intents/${id}`);
+  const { data: rec } = await db.from("payments").select("id").like("stripe_event_id", id + "%").limit(1);
+  return json(req, { status: pi.status, error: pi.last_payment_error?.message ?? null, recorded: !!(rec && rec.length) });
+}
+async function terminalCancel(req: Request) {
+  await staffMe(req); const t = await terminalCfg(), d = await req.json().catch(() => ({}));
+  try { await stripe(`terminal/readers/${encodeURIComponent(t.reader_id)}/cancel_action`, {}); } catch (_) { /* nothing on the reader */ }
+  if (/^pi_[A-Za-z0-9]+$/.test(String(d.pi ?? ""))) { try { await stripe(`payment_intents/${d.pi}/cancel`, {}); } catch (_) { /* already finished */ } }
+  return json(req, { ok: true });
+}
+async function terminalTest(req: Request) {
+  await staffMe(req); const t = await terminalCfg();
+  const r = await stripe(`terminal/readers/${encodeURIComponent(t.reader_id)}`);
+  return json(req, { label: r.label ?? null, device: r.device_type ?? null, status: r.status ?? null, serial: r.serial_number ?? null, sandbox: STRIPE_KEY.startsWith("sk_test"), simulated: String(r.device_type ?? "").startsWith("simulated") });
+}
+// Sandbox only: make a simulated reader "tap" a test card, to try the whole flow without hardware.
+async function terminalSimulate(req: Request) {
+  await staffMe(req); const t = await terminalCfg();
+  if (!STRIPE_KEY.startsWith("sk_test")) throw new HttpError(409, "Simulated taps only work in the Stripe Sandbox.");
+  await stripe(`test_helpers/terminal/readers/${encodeURIComponent(t.reader_id)}/present_payment_method`, {});
+  return json(req, { ok: true });
+}
+// Card payments in Stripe from the last 30 days that aren't in the ledger yet (taken directly on the terminal, or a missed webhook).
+async function unmatchedImport(req: Request) {
+  await staffMe(req);
+  const since = Math.floor(Date.now() / 1000) - 30 * 86400;
+  let after = "", checked = 0, added = 0;
+  for (let page = 0; page < 5; page++) {
+    const list = await stripe(`payment_intents?limit=100&created[gte]=${since}${after ? "&starting_after=" + after : ""}`);
+    const ok = (list.data ?? []).filter((p: Record<string, any>) => p.status === "succeeded");
+    checked += ok.length;
+    if (ok.length) {
+      const ids = ok.map((p: Record<string, any>) => p.id);
+      const [{ data: byEvent }, { data: byRef }, { data: have }] = await Promise.all([
+        db.from("payments").select("stripe_event_id").in("stripe_event_id", ids), db.from("payments").select("reference").in("reference", ids),
+        db.from("unmatched_transactions").select("external_id").eq("provider", "stripe").in("external_id", ids)]);
+      const known = new Set([...(byEvent ?? []).map(x => x.stripe_event_id), ...(byRef ?? []).map(x => x.reference), ...(have ?? []).map(x => x.external_id)]);
+      for (const p of ok) if (!known.has(p.id)) { await addUnmatched(p); added++; }
+    }
+    if (!list.has_more) break; after = list.data[list.data.length - 1].id;
+  }
+  return json(req, { checked, added });
+}
+
+// ---------------------------------------------------------------- payment reminders (part 6)
+// Runs every morning (pg_cron → this route with the job token), or from the tracker (admins) as a preview or "send now".
+// One reminder per installment, due date, timing and channel, ever (billing_reminders is unique on those).
+const QUO_KEY = Deno.env.get("QUO_API_KEY") ?? "";
+const e164 = (p: unknown) => { const d = String(p ?? "").replace(/\D/g, ""); return d.length === 10 ? "+1" + d : d.length === 11 && d[0] === "1" ? "+" + d : ""; };
+async function everyRow(table: string, select: string, filter?: (q: any) => any) {
+  const out: any[] = [];
+  for (let from = 0; from < 50000; from += 1000) {
+    let q = db.from(table).select(select).order("id").range(from, from + 999); if (filter) q = filter(q);
+    const { data, error } = await q; if (error) { console.error(table, error.message); break; }
+    out.push(...(data ?? [])); if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+async function gmailSend(to: string, subject: string, html: string) {
+  const g = await gmailToken(); if (!g) throw new Error("No Gmail sending account is connected.");
+  const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`, "MIME-Version: 1.0",
+    "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.value}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: b64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }) });
+  if (!r.ok) throw new Error("Gmail " + r.status);
+}
+async function quoSend(s: Record<string, any>, text: string) {
+  if (!QUO_KEY) throw new Error("Quo isn't connected.");
+  const { data: q } = await db.from("settings").select("value").eq("key", "quo").maybeSingle(), from = (q?.value ?? {}).phone_number_id, to = e164(s.phone);
+  if (!from) throw new Error("No Quo number chosen."); if (!to) throw new Error("No phone number.");
+  const r = await fetch("https://api.quo.com/messages", { method: "POST", headers: { Authorization: QUO_KEY, "Quo-Api-Version": "2026-03-30", "Content-Type": "application/json" }, body: JSON.stringify({ content: text, from, to: [to] }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Quo " + r.status);
+  const m = j.data ?? {};
+  await db.from("comm_events").upsert({ source: "quo", kind: "sms", direction: "outgoing", external_id: m.id, phone: to, student_id: s.id, who: `${s.first_name} ${s.last_name}`, preview: text.slice(0, 300),
+    status: m.status, occurred_at: m.createdAt ?? new Date().toISOString(), read_at: new Date().toISOString(), read_by: "reminders", data: { by: "Payment reminder" } }, { onConflict: "external_id" });
+}
+const longDate = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(a + "T12:00:00Z") - Date.parse(b + "T12:00:00Z")) / 86400000);
+function reminderText(s: Record<string, any>, r: { label: string; open: number; due: string }, off: number) {
+  const when = off < 0 ? `is due ${longDate(r.due)}` : off === 0 ? `is due today (${longDate(r.due)})` : `was due ${longDate(r.due)} and is now past due`;
+  return `Hi ${s.first_name}, this is CAL ACE Nursing Academy. Your ${r.label.toLowerCase()} of ${money(r.open)} ${when}. You can pay in your Student Portal: ${PORTAL} (Billing). Already paid? Thank you, please ignore this message.`;
+}
+async function remindersRun(req: Request) {
+  const tok = req.headers.get("x-job-token"), d = await req.json().catch(() => ({}));
+  let dry = false, by = "Automatic reminders";
+  if (tok) { const { data: ok } = await db.rpc("billing_job_ok", { p_token: tok }); if (!ok) throw new HttpError(401, "Not allowed."); }
+  else { const me = await staffMe(req); dry = d.send !== true; if (!dry && !me.admin) throw new HttpError(403, "Only admins can send reminders by hand."); by = me.email; }
+  const { plans, billing } = await settings(), R = (billing.reminders ?? {}) as Record<string, any>;
+  if (tok && !R.enabled) return json(req, { skipped: "Reminders are turned off." });
+  const offsets: number[] = (R.offsets ?? [-7, -3, 0, 3]).map(Number), t = today();
+  const [studs, cohorts, pays, adjs] = await Promise.all([
+    everyRow("students", "*", q => q.not("withdrawn", "is", true).not("dropped", "is", true)),
+    everyRow("cohorts", "id, start_date, weekday_end, weekend_end"),
+    everyRow("payments", "id, student_id, stage, amount, method, paid_on, created_at, status, reference, description, stripe_event_id, verified_by, created_by"),
+    everyRow("billing_adjustments", "id, student_id, kind, label, amount, due_date, created_at", q => q.eq("status", "active"))]);
+  const cById = new Map(cohorts.map(c => [c.id, c])), pBy = new Map<string, Pay[]>(), aBy = new Map<string, Adj[]>();
+  for (const p of pays) { if (!pBy.has(p.student_id)) pBy.set(p.student_id, []); pBy.get(p.student_id)!.push(p); }
+  for (const a of adjs) { if (!aBy.has(a.student_id)) aBy.set(a.student_id, []); aBy.get(a.student_id)!.push(a); }
+  const due: { s: Record<string, any>; r: { k: string; label: string; open: number; due: string }; off: number }[] = [];
+  for (const s of studs) {
+    const a = computeAccount(s, cById.get(s.cohort_id) ?? null, pBy.get(s.id) ?? [], aBy.get(s.id) ?? [], plans, billing);
+    if (a.balance <= 0) continue;
+    for (const r of a.sch) { if (r.open <= 0 || !r.due || r.status === "pending") continue; const off = dayDiff(t, r.due); if (offsets.includes(off)) due.push({ s, r: { k: r.k, label: r.label, open: r.open, due: r.due }, off }); }
+  }
+  const channels = (s: Record<string, any>) => [...(R.email !== false && s.email ? ["email"] : []), ...(R.sms && QUO_KEY && e164(s.phone) ? ["sms"] : [])];
+  if (dry) return json(req, { date: t, enabled: !!R.enabled, preview: due.slice(0, 300).map(x => ({ student_id: x.s.id, name: `${x.s.last_name}, ${x.s.first_name}`, label: x.r.label, amount: x.r.open, due: x.r.due, offset: x.off, channels: channels(x.s) })), total: due.length });
+  let sent = 0, failed = 0;
+  for (const x of due.slice(0, 300)) for (const ch of channels(x.s)) {
+    const { data: row, error } = await db.from("billing_reminders").insert({ student_id: x.s.id, stage: x.r.k, due_date: x.r.due, offset_days: x.off, channel: ch, amount: x.r.open }).select("id").maybeSingle();
+    if (error || !row) continue;   // already sent for this installment, date, timing and channel
+    const text = reminderText(x.s, x.r, x.off);
+    try {
+      if (ch === "email") await gmailSend(x.s.email, x.off > 0 ? `Past due: ${x.r.label} - CAL ACE Nursing Academy` : `Payment reminder: ${x.r.label} due ${longDate(x.r.due)}`,
+        `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>${text.replace(PORTAL, `<a href="${PORTAL}">${PORTAL}</a>`)}</p><p>CAL ACE Nursing Academy<br>(408) 256-0763</p></div>`);
+      else await quoSend(x.s, text);
+      sent++;
+    } catch (e) { failed++; await db.from("billing_reminders").update({ status: "failed", detail: String((e as Error).message).slice(0, 200) }).eq("id", row.id); }
+  }
+  if (sent || failed) await db.from("activity_log").insert({ user_email: by, action: "Payment reminders sent", details: `${sent} sent${failed ? `, ${failed} failed` : ""} (${t})` });
+  return json(req, { date: t, sent, failed, total: due.length });
+}
 async function docRoute(req: Request) {
   const s = await studentMe(req), id = Number(new URL(req.url).searchParams.get("id"));
   const { data: d } = await db.from("billing_documents").select("*").eq("id", id).eq("student_id", s.id).maybeSingle();
@@ -401,6 +568,7 @@ Deno.serve(async (req) => {
       case "account": return await accountRoute(req);
       case "doc": return await docRoute(req);
       case "link": return await linkInfo(req);
+      case "terminal-status": return await terminalStatus(req);
     }
     if (req.method === "POST") switch (route) {
       case "intent": return await intent(req);
@@ -409,6 +577,12 @@ Deno.serve(async (req) => {
       case "cancel-request": return await cancelRequest(req);
       case "refund-request": return await refundRequest(req);
       case "refund-stripe": return await refundStripe(req);
+      case "terminal-charge": return await terminalCharge(req);
+      case "terminal-cancel": return await terminalCancel(req);
+      case "terminal-test": return await terminalTest(req);
+      case "terminal-simulate": return await terminalSimulate(req);
+      case "unmatched-import": return await unmatchedImport(req);
+      case "reminders-run": return await remindersRun(req);
     }
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
