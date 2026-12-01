@@ -749,9 +749,9 @@ tr.bn-void td small{text-decoration:none}
 .rf-calc>div:last-child,.rf-sum>div:last-child{border-bottom:0}
 .rf-calc span small{display:block;color:var(--muted);font-size:12px}
 .rf-calc b.red{color:var(--hold)}
-.rf-total{margin:6px -14px -6px;padding:12px 14px!important;background:var(--navy);color:#fff;border-radius:0 0 11px 11px}
-.rf-total b{font-size:20px;color:#fff}.rf-total small{color:rgba(255,255,255,.75)!important}
-.rf-total.owe{background:var(--hold)}
+.rf-total{margin:6px -14px -6px;padding:12px 14px!important;background:var(--mint);color:var(--navy);border-top:1px solid var(--mint-line);border-radius:0 0 11px 11px}
+.rf-total span{font-weight:700}.rf-total b{font-size:20px;color:var(--navy)}.rf-total small{color:var(--muted)!important;font-weight:400}
+.rf-total.owe{background:var(--hold-soft);border-top-color:color-mix(in srgb,var(--hold) 25%,transparent)}.rf-total.owe b{color:var(--hold)}
 .rf-sum{border:1px solid var(--line);border-radius:12px;padding:4px 14px;margin:12px 0;background:var(--sheet)}
 .rf-sum span{color:var(--muted)}.rf-sum b{text-align:right}
 .rf-approve{border:1px solid var(--line);border-left:4px solid var(--teal);border-radius:12px;padding:12px 14px;margin:14px 0;background:var(--sheet)}
