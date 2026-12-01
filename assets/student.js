@@ -26,7 +26,15 @@
     pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     up: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
-    link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>'
+    link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+    book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    slides: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/>',
+    quiz: '<path d="M9 5h6M9 3h6a1 1 0 0 1 1 1v2H8V4a1 1 0 0 1 1-1z"/><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="M9 12h6M9 16h4"/>',
+    grad: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',
+    review: '<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
+    people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.8.3 5 2.6 5 5.8"/>'
   }[n] || "");
   const svg = (n, cls) => `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon(n)}</svg>`;
   function toast(msg) { let t = $("toast"); if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
@@ -124,17 +132,17 @@
     layout();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"]];
   function layout() {
     // Withdrawn or dropped students don't get the Attendance tab.
-    const tabs = TABS.filter(([k]) => k !== "attendance" || !(DATA && DATA.student && DATA.student.withdrawn));
+    const tabs = TABS.filter(([k]) => (k !== "attendance" && k !== "lms") || !(DATA && DATA.student && DATA.student.withdrawn));
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
     app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
-    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical })[TAB]();
+    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms })[TAB]();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
   function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -482,6 +490,33 @@
       try { const r = await api("checkin", { method: "POST", body: "{}" }); DATA = await api("me"); attendance(); if (r.zoom) window.open(r.zoom, "_blank", "noopener"); }
       catch (e) { b.disabled = false; b.innerHTML = svg("check") + "Check in"; err.hidden = false; err.textContent = e.message; }
     };
+  }
+
+  // ---------------------------------------------------------------- LMS
+  // One place for everything academic. Today's online class sits on top (check in, then join on Zoom);
+  // tools that aren't open yet are shown greyed out as "Coming soon".
+  function lms() {
+    const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
+    const theory = days.filter(d => d.kind === "theory"), present = theory.filter(d => d.status === "present").length;
+    const theoryHrs = { theory: 60, ...((A.hours) || {}) }.theory, done = theory.length ? Math.round(present * theoryHrs / theory.length * 10) / 10 : 0;
+    const todayCard = !A.enabled || !T ? "" : `<div class="card lms-today"><h2>Today's online class</h2>
+      <p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
+      ${T.status === "absent" ? `<p class="note">CAL ACE marked you absent for today. Text us at (408) 256-1347 if that's a mistake.</p>`
+        : T.checked_in && T.zoom ? `<a class="btn zoom big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("play")}Join Zoom</a>`
+        : T.checked_in ? `<p class="okc"><b>You're checked in.</b> The Zoom link isn't posted yet.</p>`
+        : `<button class="btn primary big" type="button" data-go="attendance">${svg("check")}Check in for today</button>`}</div>`;
+    // [title, icon, tab it opens (null = coming soon), live line]
+    const tiles = [
+      ["Modules", "book"], ["Slides", "slides"], ["Quizzes", "quiz"],
+      ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
+      ["Grades", "grad"], ["Reviewers", "review"], ["Resources", "folder"],
+      ["Program Schedule", "cal", "calendar", "Your class days"], ["Learning Videos", "play"], ["Members", "people"],
+    ];
+    const tile = ([t, ic, go, live]) => go
+      ? `<button type="button" class="lms-tile" data-go="${go}">${svg(ic)}<b>${esc(t)}</b>${live ? `<small>${esc(live)}</small>` : ""}</button>`
+      : `<div class="lms-tile off" aria-disabled="true">${svg(ic)}<b>${esc(t)}</b><small>Coming soon</small></div>`;
+    pane(`${todayCard}<div class="card"><h2>Learning Management System</h2><p class="muted">Your class materials, quizzes, grades and attendance in one place.</p>
+      <div class="lms-tiles">${tiles.map(tile).join("")}</div></div>`);
   }
 
   // The Student Handbook unlocks once the registration payment is confirmed. The server only sends the link then.

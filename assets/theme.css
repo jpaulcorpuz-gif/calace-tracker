@@ -903,3 +903,30 @@ tr.bn-void td small{text-decoration:none}
 .ask-actions button{padding:9px 16px;font-size:14px}
 .ask-actions .primary.ask-danger{background:var(--hold);color:#fff}
 .ask-actions .primary.ask-danger:hover{filter:brightness(.92)}
+
+/* ---- LMS (Tools > Learning Management System) ---- */
+.lms-page{max-width:1040px}
+.lms-bar{margin-bottom:6px}
+.lms-now{margin:0 0 18px;color:var(--muted);font-size:14px}
+.lms-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media (max-width:720px){.lms-grid{grid-template-columns:1fr}}
+.lms-card{display:flex;align-items:center;gap:14px;text-align:left;width:100%;background:var(--sheet);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:var(--card-shadow);font:inherit;color:var(--ink)}
+button.lms-card{cursor:pointer;transition:border-color .15s,transform .15s}
+button.lms-card:hover{border-color:var(--teal);transform:translateY(-1px)}
+button.lms-card:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.lms-ic{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--mint);color:var(--teal-deep)}
+.lms-ic .ic{width:22px;height:22px}
+.lms-tx{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.lms-tx b{font-size:16px;color:var(--teal-deep)}
+.lms-tx small{font-size:14px;color:var(--muted)}
+.lms-tx em{font-style:normal;font-size:12px;font-weight:700;color:var(--navy);margin-top:4px}
+.lms-go{flex:none;width:18px;height:18px;color:var(--muted)}
+.lms-card.off .lms-ic{background:var(--paper);color:var(--muted)}
+.lms-card.off .lms-tx b{color:var(--ink)}
+.lms-card.off .pill{flex:none}
+.lms-foot{margin:22px 0 0}
+.lms-foot .lnk{font-weight:800;color:var(--teal-deep);text-decoration:none}
+.lms-foot .lnk:hover{text-decoration:underline}
+.lms-crumb{background:none;border:0;padding:0;font:inherit;color:var(--muted);cursor:pointer}
+.lms-crumb:hover{color:var(--teal-deep);text-decoration:underline}
+.lms-sep{margin:0 10px;color:var(--muted)}

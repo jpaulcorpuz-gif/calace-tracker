@@ -230,3 +230,19 @@ main{flex:1}
 .att-sum b{display:block;font-size:22px}.att-sum small{color:var(--muted);font-size:12px}
 .att-sum .bad b{color:var(--bad)}
 .att-tbl td small{display:inline}
+
+/* ---- LMS tab ---- */
+.lms-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+@media (max-width:560px){.lms-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.lms-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:104px;padding:14px 10px;text-align:center;background:var(--sheet);border:1px solid var(--line);border-radius:14px;font:inherit;color:var(--ink)}
+.lms-tile .ic{width:24px;height:24px;color:var(--accent)}
+.lms-tile b{font-size:14px;font-weight:700}
+.lms-tile small{font-size:12px;color:var(--muted)}
+button.lms-tile{cursor:pointer;transition:border-color .15s,transform .15s}
+button.lms-tile:hover{border-color:var(--accent);transform:translateY(-1px)}
+button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lms-tile.off{background:var(--paper);opacity:.75}
+.lms-tile.off .ic{color:var(--muted)}
+.lms-today .btn.big{display:inline-flex;align-items:center;gap:8px;margin-top:6px}
+.lms-today .btn.big .ic{width:18px;height:18px}
+.btn.zoom{background:#0B5CFF;color:#fff}.btn.zoom:hover{background:#0A4FDB}

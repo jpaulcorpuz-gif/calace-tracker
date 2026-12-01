@@ -83,6 +83,7 @@ function pageAllowed(p) {
   if (p === "comms") return can("cna") || can("leads") || can("training");
   if (p === "billing") return can("payments") || can("overview");
   if (p === "attendance") return can("training");
+  if (p === "lms") return can("training") || can("cna");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -154,7 +155,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -454,7 +455,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  if ($("nav-attend")) { $("nav-attend").setAttribute("aria-current", S.page === "attendance"); $("nav-attend-li").hidden = !pageAllowed("attendance"); }
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -501,12 +502,15 @@ function renderHeader() {
     portal: ["Student Portal", "The student dashboard and the announcements students see there."],
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
     attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
+    lms: ["Learning Management System", "Everything academic for one program and start date: materials, attendance, members, grades and messages."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
+    // Attendance lives inside the LMS: show the way back.
+    if (S.page === "attendance" && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>Attendance`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3356,6 +3360,73 @@ const ATTN = { cohort: null, track: "weekday", day: null, days: [], recs: [], ke
 const ATT_KINDS = { theory: "Theory", clin: "Clinical", makeup: "Make-up class", cmk: "Clinical make-up" };
 function attTrackOf(s) { return s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday"; }
 function attCfg() { return { zoom_url: "", checkin: true, ...(S.settings.attendance || {}) }; }
+
+/* ---------------- Learning Management System (Tools > LMS) ----------------
+   One Program / Start date / Schedule choice shared by every academic screen (kept on ATTN and remembered
+   in this browser). The LMS home shows the academic tools as cards; Attendance opens inside it. */
+try { const v = JSON.parse(localStorage.getItem("calace.lms") || "null"); if (v && typeof v === "object") { ATTN.program = v.program || null; ATTN.cohort = v.cohort || null; ATTN.track = v.track || "weekday"; } } catch (e) {}
+const LMS_PROGRAMS = [["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"]];
+const lmsEnds = c => [c.weekday_end, c.weekend_end].filter(Boolean).sort().pop() || c.start_date;
+// Start dates for the chosen program, in the same order as Class Configuration: running and upcoming first
+// (soonest first), then finished (newest first); archived ones only while students are still on them.
+function lmsCohorts() {
+  if (!LMS_PROGRAMS.some(([k]) => k === ATTN.program)) ATTN.program = S.program === "in_person" ? "in_person" : "hybrid";
+  const mine = S.cohorts.filter(c => c.program === ATTN.program && (!c.archived || S.students.some(s => s.cohort_id === c.id && !s.dropped)));
+  const upcoming = mine.filter(c => lmsEnds(c) >= ISO_TODAY).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const done = mine.filter(c => lmsEnds(c) < ISO_TODAY).sort((a, b) => b.start_date.localeCompare(a.start_date));
+  if (!mine.some(c => c.id === ATTN.cohort)) { const running = upcoming.filter(c => c.start_date <= ISO_TODAY); ATTN.cohort = ((running[running.length - 1]) || upcoming[0] || done[0] || {}).id || null; }
+  if (ATTN.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
+  return { mine, upcoming, done, coh: S.cohorts.find(c => c.id === ATTN.cohort) || null };
+}
+// Paid, active students on a start date and schedule (the people the academic tools are for).
+function lmsRoster(cohortId) {
+  const paid = paidIds();
+  return S.students.filter(s => s.cohort_id === cohortId && paid.has(s.id) && !s.withdrawn && !s.dropped && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track));
+}
+function lmsPicker() {
+  const { mine, upcoming, done } = lmsCohorts();
+  const copt = c => { const n = lmsRoster(c.id).length; return `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.start_date <= ISO_TODAY && lmsEnds(c) >= ISO_TODAY ? " (in progress)" : ""} · ${n} ${n === 1 ? "student" : "students"}</option>`; };
+  return `<div class="f"><label for="at-prog">Program</label><select id="at-prog">${LMS_PROGRAMS.map(([k, l]) => `<option value="${k}"${ATTN.program === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="f"><label for="at-coh">Start date</label><select id="at-coh">${upcoming.length ? `<optgroup label="Running and upcoming">${upcoming.map(copt).join("")}</optgroup>` : ""}${done.length ? `<optgroup label="Finished">${done.map(copt).join("")}</optgroup>` : ""}${mine.length ? "" : `<option value="">No start dates</option>`}</select></div>
+    ${ATTN.program === "hybrid" ? `<div class="f"><label for="at-trk">Schedule</label><select id="at-trk">${[["weekday", "Weekday"], ["weekend", "Weekend"]].map(([k, l]) => `<option value="${k}"${ATTN.track === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}`;
+}
+function wireLmsPicker(rerender) {
+  const keep = () => { try { localStorage.setItem("calace.lms", JSON.stringify({ program: ATTN.program, cohort: ATTN.cohort, track: ATTN.track })); } catch (e) {} rerender(); };
+  if ($("at-prog")) $("at-prog").onchange = e => { ATTN.program = e.target.value; ATTN.cohort = null; keep(); };
+  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value || null; keep(); };
+  if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; keep(); };
+}
+// The LMS home: the shared picker and one card per academic tool. Cards for tools that aren't built yet say so.
+function renderLms() {
+  const w = $("wrap"); if (!w || S.page !== "lms") return;
+  const { coh } = lmsCohorts(), roster = coh ? lmsRoster(coh.id) : [];
+  const sched = ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday";
+  const nStu = `${roster.length} ${roster.length === 1 ? "student" : "students"}`;
+  const nAnn = (S.announcements || []).filter(a => (!a.ends_on || a.ends_on >= ISO_TODAY) && a.starts_on <= ISO_TODAY).length;
+  // [key, title, what it holds, icon, page it opens (null = not built yet), live line]
+  const cards = [
+    ["materials", "Program Materials", "Modules, slides, quizzes, reviewers", "book", null],
+    ["attendance", "Attendance", "Theory, clinicals, make-up, Zoom", "attend", pageAllowed("attendance") ? "attendance" : null, coh ? nStu : ""],
+    ["members", "Members", "Students and instructors", "users", null, coh ? nStu : ""],
+    ["grades", "Grades", "Gradebook and attempts", "award", null],
+    ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", null],
+    ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
+    ["chat", "Chat", "Messaging and shared media", "chat", null],
+    ["inbox", "Inbox", "Official school email", "inbox", null],
+  ];
+  const card = ([k, t, d, ic, page, live]) => page
+    ? `<button type="button" class="lms-card" data-page="${page}" data-lms="${k}"><span class="lms-ic">${icon(ic)}</span><span class="lms-tx"><b>${esc(t)}</b><small>${esc(d)}</small>${live ? `<em>${esc(live)}</em>` : ""}</span>${icon("arrow", "ic lms-go")}</button>`
+    : `<div class="lms-card off" data-lms="${k}" aria-disabled="true"><span class="lms-ic">${icon(ic)}</span><span class="lms-tx"><b>${esc(t)}</b><small>${esc(d)}</small>${live ? `<em>${esc(live)}</em>` : ""}</span><span class="pill off">Coming soon</span></div>`;
+  w.innerHTML = `<div class="lms-page">
+    <div class="att-bar lms-bar">${lmsPicker()}</div>
+    ${coh ? `<p class="lms-now">${esc(lab(PROGRAMS, ATTN.program))} · ${esc(sched)} · started ${esc(fmtDate(coh.start_date))}${lmsEnds(coh) ? ` · ends ${esc(fmtDate(lmsEnds(coh)))}` : ""}</p>` : `<p class="lms-now">No start dates for this program yet. Add one in Class Configuration.</p>`}
+    <div class="lms-grid">${cards.map(card).join("")}</div>
+    <p class="lms-foot"><a class="lnk" href="${esc(PORTAL_URL)}" target="_blank" rel="noopener">Open Student Portal ›</a></p>
+  </div>`;
+  wireLmsPicker(renderLms);
+  // Announcements live on the Student Portal page; load them once so the card can show a count.
+  if (!S.announcements && pageAllowed("portal")) sb.from("announcements").select("*").order("pinned", { ascending: false }).order("starts_on", { ascending: false }).then(({ data, error }) => { if (!S.announcements) S.announcements = error ? [] : data; if (S.page === "lms") renderLms(); });
+}
 async function loadAttDays() {
   const key = `${ATTN.cohort}|${ATTN.track}`; if (ATTN.key === key) return; ATTN.key = key; ATTN.days = [];
   if (!ATTN.cohort) return;
@@ -3374,19 +3445,10 @@ async function renderAttendance() {
   const w = $("wrap"); if (!w || S.page !== "attendance") return;
   // Same start dates as Class Configuration and the student list: one program at a time, running and upcoming first
   // (soonest first), then finished ones (newest first); archived dates only if students are still on them.
-  if (!ATTN.program) ATTN.program = S.program === "in_person" ? "in_person" : "hybrid";
-  const ends = c => [c.weekday_end, c.weekend_end].filter(Boolean).sort().pop() || c.start_date;
-  const mine = S.cohorts.filter(c => c.program === ATTN.program && (!c.archived || S.students.some(s => s.cohort_id === c.id && !s.dropped)));
-  const upcoming = mine.filter(c => ends(c) >= ISO_TODAY).sort((a, b) => a.start_date.localeCompare(b.start_date));
-  const done = mine.filter(c => ends(c) < ISO_TODAY).sort((a, b) => b.start_date.localeCompare(a.start_date));
-  if (!mine.some(c => c.id === ATTN.cohort)) { const running = upcoming.filter(c => c.start_date <= ISO_TODAY); ATTN.cohort = ((running[running.length - 1]) || upcoming[0] || done[0] || {}).id || null; }
-  const coh = S.cohorts.find(c => c.id === ATTN.cohort);
-  if (ATTN.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
+  const { coh } = lmsCohorts();
   // Only paid students (any confirmed payment, like the student list's "Paid" filter), grouped by clinical facility.
   const paid = paidIds();
-  const nOn = c => S.students.filter(s => s.cohort_id === c.id && paid.has(s.id) && !s.withdrawn && !s.dropped && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track)).length;
   const siteName = s => { const x = siteOf(s); return x ? (x.short_name || x.name) : ""; };
-  const copt = c => `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.start_date <= ISO_TODAY && ends(c) >= ISO_TODAY ? " (in progress)" : ""} · ${nOn(c)} ${nOn(c) === 1 ? "student" : "students"}</option>`;
   if (!w.querySelector(".att-sheet")) w.innerHTML = `<div class="att-page"><p class="small-note">Loading…</p></div>`;
   await loadAttDays(); await loadAttRecs();
   if (S.page !== "attendance") return;
@@ -3414,9 +3476,7 @@ async function renderAttendance() {
   w.innerHTML = `<div class="att-page">
     ${ATTN.missing ? `<p class="warn-note">Run the attendance SQL in Supabase to turn attendance on.</p>` : ""}
     <div class="att-bar">
-      <div class="f"><label for="at-prog">Program</label><select id="at-prog">${[["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"]].map(([k, l]) => `<option value="${k}"${ATTN.program === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="f"><label for="at-coh">Start date</label><select id="at-coh">${upcoming.length ? `<optgroup label="Running and upcoming">${upcoming.map(copt).join("")}</optgroup>` : ""}${done.length ? `<optgroup label="Finished">${done.map(copt).join("")}</optgroup>` : ""}${mine.length ? "" : `<option value="">No start dates</option>`}</select></div>
-      ${ATTN.program === "hybrid" ? `<div class="f"><label for="at-trk">Schedule</label><select id="at-trk">${[["weekday", "Weekday"], ["weekend", "Weekend"]].map(([k, l]) => `<option value="${k}"${ATTN.track === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
+      ${lmsPicker()}
       <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${edit ? "" : " disabled"}>${edit ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
     </div>
     ${ATTN.days.length ? `<div class="att-pick"><div class="tabs" role="group" aria-label="Class type">${kindTabs.map(([g, l]) => `<button type="button" data-atkind="${g}" aria-pressed="${ATTN.kind === g}">${l}</button>`).join("")}</div>
@@ -3471,9 +3531,7 @@ function attCellEditor(td) {
 }
 function wireAttendance(roster) {
   const w = $("wrap");
-  if ($("at-prog")) $("at-prog").onchange = e => { ATTN.program = e.target.value; ATTN.cohort = null; renderAttendance(); };
-  if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value || null; renderAttendance(); };
-  if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; renderAttendance(); };
+  wireLmsPicker(renderAttendance);
   w.querySelectorAll("[data-atkind]").forEach(b => b.onclick = () => { if (ATTN.kind === b.dataset.atkind) return; ATTN.kind = b.dataset.atkind; renderAttendance(); });
   w.querySelectorAll("[data-bstu]").forEach(b => b.onclick = () => openDrawer(b.dataset.bstu, "profile"));
   if ($("at-zsave")) $("at-zsave").onclick = async () => {
@@ -4820,7 +4878,7 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -5581,7 +5639,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
