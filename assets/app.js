@@ -5559,8 +5559,8 @@ function applyCrosshair() {
   xh.textContent = xcol < 0 ? "" :
     `.grid tbody td:nth-child(${xcol}){background:var(--xcol)}
      .grid tbody tr:hover td:nth-child(${xcol}){background:var(--xhit)}
-     .grid thead tr.c th:nth-child(${xcol}){box-shadow:inset 0 -3px 0 var(--ceil)}
-     .grid thead tr.c th:nth-child(${xcol}) span{color:var(--ceil);font-weight:700}`;
+     .grid thead tr.c th:nth-child(${xcol}){box-shadow:inset 0 -3px 0 var(--navy)}
+     .grid thead tr.c th:nth-child(${xcol}) span{color:var(--navy);font-weight:700}`;
 }
 $("wrap").addEventListener("mouseover", e => {
   const td = e.target.closest(".grid tbody td.cell, .grid thead tr.c th.rot");
