@@ -3389,7 +3389,14 @@ async function renderAttendance() {
   await loadAttDays(); await loadAttRecs();
   if (S.page !== "attendance") return;
   const edit = can("training", 2), cfg = attCfg();
-  const day = ATTN.days.filter(d => d.day === ATTN.day), kinds = day.map(d => d.kind);
+  // Theory | Clinicals (| Make-up when the calendar has make-up days), then a date within that kind.
+  const grpOf = k => k === "theory" ? "theory" : k === "clin" ? "clin" : "makeup";
+  const kindTabs = [["theory", "Theory"], ["clin", "Clinicals"], ["makeup", "Make-up"]].filter(([g]) => g !== "makeup" || ATTN.days.some(d => grpOf(d.kind) === "makeup"));
+  if (!ATTN.kind) { const td = ATTN.days.find(d => d.day === ISO_TODAY); ATTN.kind = td ? grpOf(td.kind) : "theory"; }
+  if (!kindTabs.some(([g]) => g === ATTN.kind)) ATTN.kind = "theory";
+  const kDays = ATTN.days.filter(d => grpOf(d.kind) === ATTN.kind);
+  if (!kDays.some(d => d.day === ATTN.day)) { const pastK = kDays.filter(d => d.day <= ISO_TODAY); ATTN.day = (kDays.find(d => d.day === ISO_TODAY) || pastK[pastK.length - 1] || kDays[0] || {}).day || null; await loadAttRecs(); }
+  const day = kDays.filter(d => d.day === ATTN.day), kinds = day.map(d => d.kind);
   const roster = S.students.filter(s => s.cohort_id === ATTN.cohort && attTrackOf(s) === ATTN.track && !s.dropped && paid.has(s.id))
     .sort((a, b) => (!siteName(a)) - (!siteName(b)) || siteName(a).localeCompare(siteName(b)) || a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
   const groups = []; roster.forEach(s => { const k = siteName(s) || "No clinical facility yet", g = groups[groups.length - 1]; if (g && g.name === k) g.list.push(s); else groups.push({ name: k, list: [s] }); });
@@ -3407,7 +3414,9 @@ async function renderAttendance() {
       ${ATTN.program === "hybrid" ? `<div class="f"><label for="at-trk">Schedule</label><select id="at-trk">${[["weekday", "Weekday"], ["weekend", "Weekend"]].map(([k, l]) => `<option value="${k}"${ATTN.track === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
       <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${edit ? "" : " disabled"}>${edit ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
     </div>
-    ${ATTN.days.length ? `<div class="att-days" role="tablist" aria-label="Class days">${ATTN.days.map(d => `<button type="button" role="tab" data-atday="${d.day}" aria-selected="${d.day === ATTN.day}" class="k-${d.kind}${d.day === ISO_TODAY ? " is-today" : ""}"><b>${esc(new Date(d.day + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</b><small>${esc(ATT_KINDS[d.kind])}</small></button>`).join("")}</div>`
+    ${ATTN.days.length ? `<div class="att-pick"><div class="tabs" role="group" aria-label="Class type">${kindTabs.map(([g, l]) => `<button type="button" data-atkind="${g}" aria-pressed="${ATTN.kind === g}">${l}</button>`).join("")}</div>
+        ${kDays.length ? `<div class="f att-date"><label for="at-day" class="sr-only">Class day</label><select id="at-day">${kDays.map((d, i) => `<option value="${d.day}"${d.day === ATTN.day ? " selected" : ""}>${esc(fmtDate(d.day))}${d.day === ISO_TODAY ? " · Today" : ""} · Day ${i + 1} of ${kDays.length}${ATTN.kind === "makeup" ? " · " + esc(ATT_KINDS[d.kind]) : d.label ? " · " + esc(d.label) : ""}</option>`).join("")}</select></div>
+          <span class="att-steps"><button class="ghost sm" type="button" data-atstep="-1"${kDays[0].day === ATTN.day ? " disabled" : ""} aria-label="Previous class day">‹</button><button class="ghost sm" type="button" data-atstep="1"${kDays[kDays.length - 1].day === ATTN.day ? " disabled" : ""} aria-label="Next class day">›</button></span>` : `<span class="small-note">No ${esc(kindTabs.find(([g]) => g === ATTN.kind)[1].toLowerCase())} days on this schedule.</span>`}</div>`
       : `<div class="empty bill-empty"><h3>No class days</h3><p>This start date has no theory or clinical days for this schedule in the class calendar.</p></div>`}
     ${ATTN.day ? `<div class="att-head"><h2>${esc(longDay2(ATTN.day))} · ${esc(kinds.map(k => ATT_KINDS[k]).join(" + "))}${isToday ? ' <span class="pill go">Today</span>' : ""}</h2>
         <div class="att-counts"><span class="pill ok">${counts.present} present</span><span class="pill hold">${counts.absent} absent</span>${counts.none ? `<span class="pill off">${counts.none} ${kindNow === "theory" && !past ? "not checked in yet" : "not marked"}</span>` : ""}</div>
@@ -3437,8 +3446,9 @@ function wireAttendance(roster, kind) {
   if ($("at-prog")) $("at-prog").onchange = e => { ATTN.program = e.target.value; ATTN.cohort = null; ATTN.day = null; renderAttendance(); };
   if ($("at-coh")) $("at-coh").onchange = e => { ATTN.cohort = +e.target.value || null; ATTN.day = null; renderAttendance(); };
   if ($("at-trk")) $("at-trk").onchange = e => { ATTN.track = e.target.value; ATTN.day = null; renderAttendance(); };
-  w.querySelectorAll("[data-atday]").forEach(b => b.onclick = () => { ATTN.day = b.dataset.atday; renderAttendance(); });
-  const sel = w.querySelector('[data-atday][aria-selected="true"]'); if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: "nearest", inline: "center" });
+  w.querySelectorAll("[data-atkind]").forEach(b => b.onclick = () => { if (ATTN.kind === b.dataset.atkind) return; ATTN.kind = b.dataset.atkind; ATTN.day = null; renderAttendance(); });
+  if ($("at-day")) $("at-day").onchange = e => { ATTN.day = e.target.value; renderAttendance(); };
+  w.querySelectorAll("[data-atstep]").forEach(b => b.onclick = () => { const o = [...$("at-day").options], i = o.findIndex(x => x.selected) + +b.dataset.atstep; if (o[i]) { ATTN.day = o[i].value; renderAttendance(); } });
   w.querySelectorAll("[data-bstu]").forEach(b => b.onclick = () => openDrawer(b.dataset.bstu, "profile"));
   if ($("at-zsave")) $("at-zsave").onclick = async () => {
     const url = $("at-zoom").value.trim();

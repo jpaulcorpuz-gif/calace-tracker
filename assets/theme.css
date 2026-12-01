@@ -808,3 +808,8 @@ tr.bn-void td small{text-decoration:none}
 .att-note{width:100%;min-width:140px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:13px}
 .att-table tr.att-grp th{background:var(--paper);color:var(--navy);font-size:13px;text-align:left;padding:9px 10px;border-top:1px solid var(--line)}
 .att-table tr.att-grp th small{display:inline;margin-left:8px;color:var(--muted);font-weight:500}
+.att-pick{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:4px 0 12px}
+.att-pick .tabs{margin:0}
+.att-pick .att-date{margin:0;min-width:240px}
+.att-steps{display:inline-flex;gap:4px}.att-steps button{min-width:34px;font-size:16px;line-height:1}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
