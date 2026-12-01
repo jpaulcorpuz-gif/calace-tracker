@@ -1259,7 +1259,7 @@ function emailValues(s) {
 // Fill {fields}. In HTML, values are escaped; with no student (a group email) fields are left as written.
 // {minor_waiver_section}: a whole block that appears only for students under 18 on their start date (empty for everyone else).
 const MINOR_WAIVER_URL = "https://pdf.ac/wDbZB9Ak7";
-const MINOR_WAIVER_HTML = `<div style="background:#FFF6DB;border-left:4px solid #E9A23B;border-radius:6px;padding:12px 16px;margin:20px 0">
+const MINOR_WAIVER_HTML = `<div style="background:#FFF6DB;border-left:4px solid #E9A23B;border-radius:8px;padding:12px 16px;margin:20px 0">
 <p style="margin:0 0 8px;font-weight:700;color:#8A5A00">4. Minor Waiver (students under 18)</p>
 <p style="margin:0"><b>Sign the Minor Waiver form:</b> <a href="${MINOR_WAIVER_URL}"><b>${MINOR_WAIVER_URL}</b></a></p></div>`;
 // {classroom_section}: the class's Google Classroom link and code, or a note that the instructor will share them.
@@ -1269,7 +1269,7 @@ function classroomHtml(s, html) {
   const rows = link || code
     ? `<p style="margin:0">Classroom link: ${link ? `<a href="${esc(link)}"><b>${esc(link)}</b></a>` : "<b>to follow</b>"}<br>Class code: <b style="font-size:16px;letter-spacing:1px">${esc(code || "to follow")}</b></p>`
     : `<p style="margin:0">Your class's Google Classroom link and class code will be shared by your instructor before your first day.</p>`;
-  return `<div style="background:#E8F0FE;border-left:4px solid #1A73E8;border-radius:6px;padding:12px 16px;margin:16px 0">
+  return `<div style="background:#E8F0FE;border-left:4px solid #1A73E8;border-radius:8px;padding:12px 16px;margin:16px 0">
 <p style="margin:0 0 8px;font-weight:700;color:#174EA6">YOUR GOOGLE CLASSROOM</p>${rows}</div>`;
 }
 function fillEmail(text, s, html) {
