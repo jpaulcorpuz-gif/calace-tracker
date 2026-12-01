@@ -844,3 +844,9 @@ tr.bn-void td small{text-decoration:none}
 .att-pop{position:absolute;z-index:60;background:var(--sheet);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 30px rgba(16,29,48,.18);padding:12px;display:grid;gap:8px;width:230px}
 .att-pop small{color:var(--muted);margin-top:-6px}.att-pop .att-seg{display:flex}.att-pop .att-seg button{flex:1}
 .att-pop-acts{display:flex;gap:6px}
+/* Same fixed column widths in every facility block, so the dates line up from one table to the next. */
+.att-grid{table-layout:fixed}
+.att-grid col.w-id{width:110px}.att-grid col.w-ln{width:150px}.att-grid col.w-fn{width:140px}.att-grid col.w-d{width:58px}.att-grid col.w-tot{width:72px}
+.att-grid .c-id{left:0;min-width:0}.att-grid .c-ln{left:110px;min-width:0}.att-grid .c-fn{left:260px;min-width:0}
+.att-grid td.c-id,.att-grid td.c-ln,.att-grid td.c-fn{overflow:hidden;text-overflow:ellipsis}
+.att-grid th.att-d,.att-c{min-width:0}

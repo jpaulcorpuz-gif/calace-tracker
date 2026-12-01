@@ -3397,7 +3397,7 @@ async function renderAttendance() {
   if (!ATTN.kind) { const td = ATTN.days.find(d => d.day === ISO_TODAY); ATTN.kind = td ? grpOf(td.kind) : "theory"; }
   if (!kindTabs.some(([g]) => g === ATTN.kind)) ATTN.kind = "theory";
   const cols = ATTN.days.filter(d => grpOf(d.kind) === ATTN.kind);
-  const roster = S.students.filter(s => s.cohort_id === ATTN.cohort && attTrackOf(s) === ATTN.track && !s.dropped && paid.has(s.id))
+  const roster = S.students.filter(s => s.cohort_id === ATTN.cohort && attTrackOf(s) === ATTN.track && !s.dropped && !s.withdrawn && paid.has(s.id))
     .sort((a, b) => (!siteName(a)) - (!siteName(b)) || siteName(a).localeCompare(siteName(b)) || a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
   const groups = []; roster.forEach(s => { const k = siteName(s) || "No clinical facility yet", g = groups[groups.length - 1]; if (g && g.name === k) g.list.push(s); else groups.push({ name: k, site: siteOf(s), list: [s] }); });
   const rec = (s, d) => ATTN.recs.find(r => r.student_id === s.id && r.day === d.day && r.kind === d.kind);
@@ -3423,13 +3423,13 @@ async function renderAttendance() {
         <span class="att-legend"><i class="att-c present">✓</i> Present <i class="att-c absent">A</i> Absent <i class="att-c absent auto">A</i> No check-in <i class="att-c today"></i> Today${edit ? " · Click a cell to change it" : ""}</span></div>`
       : `<div class="empty bill-empty"><h3>No class days</h3><p>This start date has no theory or clinical days for this schedule in the class calendar.</p></div>`}
     ${cols.length && groups.length ? groups.map(g => `<div class="att-sheet">
-      <div class="ov-tablewrap att-scroll"><table class="att-grid">
+      <div class="ov-tablewrap att-scroll"><table class="att-grid" style="width:max(100%, ${400 + cols.length * 58 + 72}px)"><colgroup><col class="w-id"><col class="w-ln"><col class="w-fn">${cols.map(() => `<col class="w-d">`).join("")}<col class="w-tot"></colgroup>
         <thead>
           <tr><th class="att-title" colspan="3">${esc(month)} - ${esc(g.name === "No clinical facility yet" ? "" : g.name + " ")}${esc(sched)}</th><th class="att-banner" colspan="${cols.length + 1}">${banner}</th></tr>
           <tr><th class="att-site" colspan="3">Clinical Site: ${esc(g.site ? (g.site.name || g.site.short_name) : "Not assigned yet")}</th><th class="att-banner-sub" colspan="${cols.length + 1}">${g.list.length} ${g.list.length === 1 ? "student" : "students"}</th></tr>
           <tr class="att-cols"><th class="c-id">Student ID</th><th class="c-ln">Last Name</th><th class="c-fn">First Name</th>${cols.map(d => `<th class="att-d${d.day === ISO_TODAY ? " today" : ""}" title="${esc(fmtDate(d.day) + " · " + ATT_KINDS[d.kind] + (d.label ? " · " + d.label : ""))}"${edit && d.day <= ISO_TODAY ? ` data-atcol="${d.day}|${d.kind}" role="button" tabindex="0"` : ""}>${md(d.day)}</th>`).join("")}<th class="att-tot">Present</th></tr>
         </thead>
-        <tbody>${g.list.map(s => `<tr><td class="c-id">${esc(s.student_code || "")}</td><td class="c-ln"><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name)}</button></td><td class="c-fn">${esc(s.first_name)}${s.withdrawn ? " <small>(withdrawn)</small>" : ""}</td>${cols.map(d => cell(s, d)).join("")}<td class="att-tot">${total(s)}</td></tr>`).join("")}</tbody>
+        <tbody>${g.list.map(s => `<tr><td class="c-id">${esc(s.student_code || "")}</td><td class="c-ln"><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name)}</button></td><td class="c-fn">${esc(s.first_name)}</td>${cols.map(d => cell(s, d)).join("")}<td class="att-tot">${total(s)}</td></tr>`).join("")}</tbody>
       </table></div></div>`).join("")
       : cols.length ? `<div class="empty bill-empty"><h3>No paid students</h3><p>No paid students on this start date and schedule yet.</p></div>` : ATTN.days.length ? `<p class="small-note">No ${esc(kindTabs.find(([g]) => g === ATTN.kind)[1].toLowerCase())} days on this schedule.</p>` : ""}
     ${edit && cols.length && groups.length ? `<p class="small-note">Theory: students check in from the Student Portal; a past class with no check-in shows A. Clinicals: click a cell, or click a date to mark everyone on it. Hover a cell for who marked it and any note.</p>` : ""}
