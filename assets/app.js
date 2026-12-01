@@ -343,6 +343,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "referrals" }, p => benefitChange("referrals", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "refunds" }, p => benefitChange("refunds", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "unmatched_transactions" }, p => benefitChange("unmatched", p))
+    .on("postgres_changes", { event: "*", schema: "public", table: "billing_documents" }, p => { if (p.eventType === "DELETE") removeLocal(S.docs, p.old.id); else upsertLocal(S.docs, p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
       refreshDocs();
@@ -4427,7 +4428,14 @@ async function issueReceipt(p, quiet) {
     if (docCfg().auto_email && s.email) { try { await sendDoc(d, true); } catch (e) { toast("Receipt " + d.number + " was issued but couldn't be emailed: " + e.message); } }
     else if (!quiet) toast(`Official Receipt ${d.number} issued.`, null);
     return d;
-  } catch (e) { if (!quiet) toast("Couldn't issue the receipt: " + errText(e)); return null; }
+  } catch (e) {
+    if (/billing_documents_one_receipt|duplicate/i.test(String(e.message || e))) {   // already issued (for example by Stripe): use that one
+      await loadDocs(); const have2 = S.docs.find(d => d.kind === "receipt" && d.payment_id === p.id && d.status !== "void");
+      if (have2 && !quiet) toast(`Official Receipt ${have2.number} was already issued for this payment. Use Send to email it.`);
+      return have2 || null;
+    }
+    if (!quiet) toast("Couldn't issue the receipt: " + errText(e)); return null;
+  }
 }
 
 /* ---- PDF ---- */

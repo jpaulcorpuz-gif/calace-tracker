@@ -274,8 +274,17 @@ async function webhook(req: Request) {
   try {
     const after = await account(s), number = await nextNumber("receipt");
     const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: onTerminal ? "Card on the office terminal" : "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: onTerminal ? (pi.metadata?.by || "Office terminal") : "Stripe (online payment)" } };
-    await db.from("billing_documents").insert({ kind: "receipt", number, student_id: s.id, payment_id: saved![0].id, amount, status: "issued", data, created_by: "Stripe" });
-    if (s.email) await mailReceipt(s, number, amount, after.balance);
+    const { data: doc, error: de } = await db.from("billing_documents").insert({ kind: "receipt", number, student_id: s.id, payment_id: saved![0].id, amount, status: "issued", data, created_by: "Stripe" }).select().single();
+    if (de) throw de;
+    if (s.email) {
+      try {
+        await mailReceipt(s, doc, after.balance);
+        await db.from("billing_documents").update({ sent_at: new Date().toISOString(), sent_to: s.email }).eq("id", doc.id);
+      } catch (e) {
+        console.error("receipt email", (e as Error).message);
+        await db.from("activity_log").insert({ user_email: "Stripe", action: "Receipt email failed", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${number}: ${(e as Error).message}`.slice(0, 300) });
+      }
+    }
   } catch (e) { console.error("receipt", e); }
   return new Response("ok");
 }
@@ -287,17 +296,35 @@ async function gmailToken() {
   if (!c?.refresh_token) return null;
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: c.refresh_token, grant_type: "refresh_token" }) });
-  const j = await r.json(); return r.ok ? { value: j.access_token as string, account: c.account_email as string } : null;
+  const j = await r.json(); if (!r.ok) console.error("gmail token", r.status, j?.error); return r.ok ? { value: j.access_token as string, account: c.account_email as string } : null;
 }
 const b64 = (s: string) => { const b = new TextEncoder().encode(s); let x = ""; for (const c of b) x += String.fromCharCode(c); return btoa(x); };
-async function mailReceipt(s: Record<string, any>, number: string, amount: number, balance: number) {
-  const g = await gmailToken(); if (!g) return;
-  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>Hi ${s.first_name},</p><p>Thank you! We received your card payment of <b>${money(amount)}</b>.</p>
-    <p>Official Receipt: <b>${number}</b><br>Remaining balance: <b>${money(balance)}</b></p><p>You can view and download your receipt in your <a href="${PORTAL}">Student Portal</a> under Billing.</p><p>CAL ACE Nursing Academy</p></div>`;
-  const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${s.email}`, `Subject: =?UTF-8?B?${b64(`Payment received: Official Receipt ${number}`)}?=`, "MIME-Version: 1.0",
-    "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
+// The receipt PDF, drawn by the same code the tracker and the Student Portal use (billdocs.js, deployed next to this file).
+let docsLib: { pdf: (d: unknown, cfg: unknown) => Promise<Uint8Array> } | null = null;
+async function docPdf(doc: Record<string, any>) {
+  if (!docsLib) {
+    const lib = await import("npm:pdf-lib@1.17.1");
+    (globalThis as any).window = globalThis; (globalThis as any).PDFLib = lib;
+    await import("./billdocs.js");
+    docsLib = (globalThis as any).CalaceDocs;
+  }
+  const { billing } = await settings(), d = billing.docs ?? {};
+  return await docsLib!.pdf(doc, { logo_url: d.logo_url ?? null, letterhead_url: d.letterhead_url ?? null, base: "https://jpaulcorpuz-gif.github.io/calace-tracker/" });
+}
+const bytesB64 = (u: Uint8Array) => { let x = ""; for (let i = 0; i < u.length; i += 0x8000) x += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(x); };
+// Email the Official Receipt (PDF attached) from the CAL ACE mailbox. Throws if it couldn't be sent.
+async function mailReceipt(s: Record<string, any>, doc: Record<string, any>, balance: number) {
+  const g = await gmailToken(); if (!g) throw new Error("No Gmail sending account is connected (or its sign-in expired).");
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>Hi ${s.first_name},</p><p>Thank you! We received your card payment of <b>${money(Number(doc.amount))}</b>.</p>
+    <p>Your Official Receipt <b>${doc.number}</b> is attached.<br>Remaining balance: <b>${money(balance)}</b></p><p>You can also view it any time in your <a href="${PORTAL}">Student Portal</a> under Billing.</p><p>CAL ACE Nursing Academy</p></div>`;
+  let pdf = ""; try { pdf = bytesB64(await docPdf(doc)).replace(/.{76}/g, "$&\r\n"); } catch (e) { console.error("receipt pdf", (e as Error).message); }
+  const bd = "calace" + crypto.randomUUID().replace(/-/g, "");
+  const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${s.email}`, `Subject: =?UTF-8?B?${b64(`Payment received: Official Receipt ${doc.number}`)}?=`, "MIME-Version: 1.0",
+    `Content-Type: multipart/mixed; boundary="${bd}"`, "", `--${bd}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html),
+    ...(pdf ? [`--${bd}`, `Content-Type: application/pdf; name="${doc.number}.pdf"`, `Content-Disposition: attachment; filename="${doc.number}.pdf"`, "Content-Transfer-Encoding: base64", "", pdf] : []), `--${bd}--`].join("\r\n");
   const enc = b64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: enc }) });
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: enc }) });
+  if (!r.ok) throw new Error(`Gmail refused the email (${r.status}): ${(await r.text()).slice(0, 160)}`);
 }
 
 // ---------------------------------------------------------------- the student's billing page
