@@ -14,6 +14,7 @@
 //   POST quiz_save { attempt, answers }     save answers while working (the page saves as the student goes)
 //   POST quiz_submit { attempt, answers }   grade it here; returns the score and the official score
 //   POST quiz_review { id }   the student's attempts with correct answers, once the quiz allows it
+//   POST zoom_join { session }   the student's personal Zoom link for the morning (am) or evening (pm) theory session
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -139,6 +140,7 @@ async function dashboard(req: Request) {
     db.from("materials").select("*").in("program", [s.program, "all"]).eq("archived", false).order("sort").order("id")]);
   const quizzes = s.withdrawn || s.dropped ? [] : await quizSummary(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
   const members = await membersFor(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
+  const zoomOn = s.withdrawn || s.dropped ? null : await zoomSessions(s, track);
   const { data: annEnds } = await db.from("announcements").select("id, ends_on");
   const endsOf = new Map((annEnds ?? []).map(a => [a.id, a.ends_on]));
 
@@ -199,7 +201,9 @@ async function dashboard(req: Request) {
     announcements: annList,
     handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
-      today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn ? (String(cfgA.zoom_url || "") || null) : null } : null },
+      today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn && !zoomOn ? (String(cfgA.zoom_url || "") || null) : null } : null,
+      // Zoom attendance: AM and PM sessions with personal join links (POST zoom_join); replaces check-in for this start date.
+      zoom: zoomOn ? { sessions: (["am", "pm"] as const).filter(x => zoomOn.includes(x)).map(x => ({ session: x, label: x === "am" ? "Morning session" : "Evening session", time: x === "am" ? "9:00 AM - 1:00 PM PT" : "5:00 PM - 9:00 PM PT" })) } : null },
     schedule: prog && prog.version > 0 && Array.isArray(prog.published) && !s.withdrawn && !s.dropped
       ? { version: prog.version, published_at: prog.published_at, items: prog.published } : null,
     // Only what's published (or scheduled and due) and meant for this student. Uploaded files open through POST material.
@@ -321,12 +325,52 @@ async function receipt(req: Request) {
 // ---------------------------------------------------------------- class check-in
 // On a theory (or make-up) day the student checks in any time that day (Pacific time) and gets the class Zoom link.
 // Clinical days are marked by staff in the tracker.
+// ---------------------------------------------------------------- Zoom attendance
+// When Zoom attendance is on and the student's start date has meetings, theory class is joined with a personal link
+// (so Zoom's report knows who they are) and hours come from Zoom, not check-in. Returns the sessions available, or null.
+async function zoomSessions(s: Record<string, unknown>, track: string): Promise<string[] | null> {
+  if (!s.cohort_id || s.program !== "hybrid") return null;
+  const [{ data: cfg }, { data: ms }] = await Promise.all([
+    db.from("settings").select("value").eq("key", "zoom").maybeSingle(),
+    db.from("zoom_meetings").select("session").eq("cohort_id", s.cohort_id).eq("track", track).eq("status", "active")]);
+  if (!(cfg?.value as Record<string, unknown> | null)?.enabled || !ms?.length) return null;
+  return ms.map(m => String(m.session));
+}
+let ztok: { value: string; exp: number } | null = null;
+async function zoomToken() {
+  const id = Deno.env.get("ZOOM_ACCOUNT_ID") ?? "", ci = Deno.env.get("ZOOM_CLIENT_ID") ?? "", cs = Deno.env.get("ZOOM_CLIENT_SECRET") ?? "";
+  if (!id || !ci || !cs) throw new HttpError(503, "Zoom isn't connected yet. Text us at (408) 256-1347.");
+  if (ztok && ztok.exp > Date.now() + 60_000) return ztok.value;
+  const r = await fetch(`https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${encodeURIComponent(id)}`, { method: "POST", headers: { Authorization: "Basic " + btoa(`${ci}:${cs}`) } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new HttpError(502, "We couldn't reach Zoom. Please try again in a minute.");
+  ztok = { value: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 }; return ztok.value;
+}
+// The student's personal join link for a session (made with Zoom the first time they ask, if staff haven't already).
+async function zoomJoin(req: Request) {
+  const s = await me(req), d = await req.json().catch(() => ({}));
+  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
+  const track = s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday", sess = d.session === "pm" ? "pm" : "am";
+  if (!(await zoomSessions(s, track))) throw new HttpError(409, "Zoom classes aren't set up for your start date yet. Text us at (408) 256-1347.");
+  const { data: m } = await db.from("zoom_meetings").select("*").eq("cohort_id", s.cohort_id).eq("track", track).eq("session", sess).eq("status", "active").maybeSingle();
+  if (!m) throw new HttpError(404, "That session isn't set up yet. Text us at (408) 256-1347.");
+  const { data: have } = await db.from("zoom_registrants").select("join_url").eq("meeting_id", m.id).eq("student_id", s.id).maybeSingle();
+  if (have?.join_url) return json(req, { url: have.join_url });
+  if (!s.email) throw new HttpError(409, "We need your email on file to make your Zoom link. Text us at (408) 256-1347.");
+  const r = await fetch(`https://api.zoom.us/v2/meetings/${m.zoom_id}/registrants`, { method: "POST", headers: { Authorization: "Bearer " + await zoomToken(), "Content-Type": "application/json" },
+    body: JSON.stringify({ email: s.email, first_name: s.first_name, last_name: s.last_name }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.join_url) { console.error("zoom register", r.status, j?.message); throw new HttpError(502, "We couldn't make your Zoom link. Please try again in a minute."); }
+  await db.from("zoom_registrants").upsert({ meeting_id: m.id, student_id: s.id, registrant_id: String(j.registrant_id ?? j.id), join_url: j.join_url }, { onConflict: "meeting_id,student_id" });
+  return json(req, { url: j.join_url });
+}
+
 async function checkin(req: Request) {
   const s = await me(req), t = today();
   if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
   if (!s.cohort_id) throw new HttpError(400, "You don't have a start date yet. Text us at (408) 256-1347.");
   const { data: cfg } = await db.from("settings").select("value").eq("key", "attendance").maybeSingle(), c = (cfg?.value ?? {}) as Record<string, unknown>;
   if (c.checkin === false) throw new HttpError(409, "Check-in is turned off right now. Text us at (408) 256-1347.");
+  if (await zoomSessions(s, s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday")) throw new HttpError(409, "Your class attendance is tracked through Zoom. Use the Join Zoom button for your session.");
   const track = s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
   const { data: d } = await db.from("class_days").select("day, kind").eq("cohort_id", s.cohort_id).eq("track", track).eq("day", t).in("kind", ["theory", "makeup"]);
   if (!d || !d.length) throw new HttpError(409, "There's no online class on your schedule today.");
@@ -584,6 +628,7 @@ Deno.serve(async (req) => {
     if (route === "quiz_save" && req.method === "POST") return await quizSave(req);
     if (route === "quiz_submit" && req.method === "POST") return await quizSubmit(req);
     if (route === "quiz_review" && req.method === "POST") return await quizReview(req);
+    if (route === "zoom_join" && req.method === "POST") return await zoomJoin(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;

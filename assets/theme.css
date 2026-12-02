@@ -986,7 +986,7 @@ button.lms-card:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .ws-tpls td{padding:10px 8px;border-bottom:1px solid var(--line-soft)}
 .ws-tpls td small{color:var(--muted)}
 .ws-tpls tr[role="button"]{cursor:pointer}.ws-tpls tr[role="button"]:hover td{background:var(--mint)}
-@media (max-width:720px){.ws-items .ws-inst,.ws-items .ws-code{display:none}.ws-tpls th:nth-child(3),.ws-tpls td:nth-child(3){display:none}}
+@media (max-width:720px){.ws-items .ws-inst,.ws-items .ws-code{display:none}.ws-tpls.tpl-list th:nth-child(3),.ws-tpls.tpl-list td:nth-child(3){display:none}}
 
 /* ---- LMS Part 3: Program Materials ---- */
 .mat-page{max-width:1040px}
@@ -1076,3 +1076,12 @@ button.lms-card:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .mem-tbl td{vertical-align:middle}
 .mem-pick{width:100%;margin-top:6px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:14px;padding:4px}
 .gr-name input[type=checkbox]{vertical-align:middle;margin-right:4px;accent-color:var(--teal)}
+
+/* ---- LMS Part 6: Zoom attendance ---- */
+.att-c.unverified{position:relative}
+.att-c.unverified::after{content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--due)}
+i.att-c.unverified{display:inline-grid}
+.att-zk{margin-top:12px}
+.zk-acts{margin-top:12px}
+.zv-tbl td{vertical-align:middle}
+.zv-tbl .pill{margin:1px 2px}

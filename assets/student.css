@@ -308,3 +308,10 @@ button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px
 .mem-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
 .mem-grid li{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;font-size:14px}
 .mem-av{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--soft);color:var(--ink-green);font-weight:800;font-size:13px}
+
+/* ---- Zoom theory class ---- */
+.zm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:10px}
+.zm-s{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:4px}
+.zm-s b{font-size:15px}.zm-s span{color:var(--muted);font-size:14px;margin-bottom:6px}
+.zm-s .btn{width:100%}
+.zm-note{color:var(--ink-green);font-size:14px;margin:12px 0 0}

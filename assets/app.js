@@ -3561,7 +3561,7 @@ function wsTemplateList(edit) {
   const list = (WS.tpls || []).slice().sort((a, b) => (a.status === "archived") - (b.status === "archived") || a.name.localeCompare(b.name) || b.version - a.version);
   return `<div class="ws-card"><div class="ws-check-h"><div><h3>Curriculum Templates</h3><p class="small-note">Reusable, approved curriculum: items by theory day and clinical day. Approved templates are locked; make a new version to change one.</p></div>
       ${edit ? `<button class="primary" type="button" id="ws-newtpl">+ New template</button>` : ""}</div>
-    ${list.length ? `<table class="ws-tpls"><thead><tr><th>Template</th><th>Program</th><th>Schedule</th><th>Status</th><th>Theory</th><th>Clinical</th></tr></thead><tbody>${list.map(t => `<tr data-wstpl="${t.id}" tabindex="0" role="button"><td><b>${esc(t.name)}</b> <small>v${t.version}</small></td><td>${esc(lab(PROGRAMS, t.program))}</td><td>${esc(lab(WS_FORMATS, t.format))}</td><td><span class="pill ${WS_STATUS[t.status][1]}">${WS_STATUS[t.status][0]}</span></td><td>${tot(t, "theory")}</td><td>${tot(t, "clin")}</td></tr>`).join("")}</tbody></table>`
+    ${list.length ? `<table class="ws-tpls tpl-list"><thead><tr><th>Template</th><th>Program</th><th>Schedule</th><th>Status</th><th>Theory</th><th>Clinical</th></tr></thead><tbody>${list.map(t => `<tr data-wstpl="${t.id}" tabindex="0" role="button"><td><b>${esc(t.name)}</b> <small>v${t.version}</small></td><td>${esc(lab(PROGRAMS, t.program))}</td><td>${esc(lab(WS_FORMATS, t.format))}</td><td><span class="pill ${WS_STATUS[t.status][1]}">${WS_STATUS[t.status][0]}</span></td><td>${tot(t, "theory")}</td><td>${tot(t, "clin")}</td></tr>`).join("")}</tbody></table>`
       : `<p class="small-note">No templates yet.${edit ? " Make one, then add its items by hand or paste them from a spreadsheet." : ""}</p>`}</div>`;
 }
 function wsTemplateView(edit) {
@@ -4430,7 +4430,10 @@ async function renderAttendance() {
   const edit = can("training", 2), cfg = attCfg();
   // Theory | Clinicals (| Make-up when the calendar has make-up days).
   const grpOf = k => k === "theory" ? "theory" : k === "clin" ? "clin" : "makeup";
-  const kindTabs = [["theory", "Theory"], ["clin", "Clinicals"], ["makeup", "Make-up"]].filter(([g]) => g !== "makeup" || ATTN.days.some(d => grpOf(d.kind) === "makeup"));
+  // CNA Hybrid also gets the Zoom tabs: Sync Zoom, Review Exceptions, Verify Attendance.
+  const kindTabs = [["theory", "Theory"], ["clin", "Clinicals"], ["makeup", "Make-up"]].filter(([g]) => g !== "makeup" || ATTN.days.some(d => grpOf(d.kind) === "makeup"))
+    .concat(ATTN.program === "hybrid" ? [["zoom", "Sync Zoom"], ["review", "Review Exceptions"], ["verify", "Verify Attendance"]] : []);
+  const ZK = ["zoom", "review", "verify"].includes(ATTN.kind) && ATTN.program === "hybrid";
   if (!ATTN.kind) { const td = ATTN.days.find(d => d.day === ISO_TODAY); ATTN.kind = td ? grpOf(td.kind) : "theory"; }
   if (!kindTabs.some(([g]) => g === ATTN.kind)) ATTN.kind = "theory";
   const cols = ATTN.days.filter(d => grpOf(d.kind) === ATTN.kind);
@@ -4444,8 +4447,8 @@ async function renderAttendance() {
   const banner = ATTN.kind === "clin" ? "Clinical Attendance" : ATTN.kind === "makeup" ? "Make-up Attendance" : "Theory Attendance";
   const md = d => { const x = new Date(d + "T00:00:00"); return `${x.getMonth() + 1}/${x.getDate()}`; };
   const cell = (s, d) => {
-    const r = rec(s, d), st = statusOf(s, d), tip = [fmtDate(d.day), ATT_KINDS[d.kind], st === "present" ? "Present" : st === "absent" ? (r ? "Absent" : "Absent (no check-in)") : st === "open" ? "Today: not checked in yet" : "", r && r.source === "student" && r.checked_in_at ? "Checked in " + new Date(r.checked_in_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "", r && r.note ? "Note: " + r.note : "", r ? "By " + (r.source === "student" ? "student check-in" : r.marked_by) : ""].filter(Boolean).join(" · ");
-    return `<td class="att-c ${st}${r ? "" : " auto"}${d.day === ISO_TODAY ? " today" : ""}${r && r.note ? " noted" : ""}" title="${esc(tip)}"${edit ? ` data-atc="${esc(s.id)}|${d.day}|${d.kind}" tabindex="0" role="button" aria-label="${esc(s.first_name + " " + s.last_name + ": " + tip)}"` : ""}>${st === "present" ? "✓" : st === "absent" ? "A" : ""}</td>`;
+    const r = rec(s, d), st = statusOf(s, d), tip = [fmtDate(d.day), ATT_KINDS[d.kind], st === "present" ? "Present" : st === "absent" ? (r ? "Absent" : "Absent (no check-in)") : st === "open" ? "Today: not checked in yet" : "", r && r.source === "student" && r.checked_in_at ? "Checked in " + new Date(r.checked_in_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "", r && r.note ? "Note: " + r.note : "", r ? "By " + (r.source === "student" ? "student check-in" : r.source === "zoom" ? `Zoom: ${r.minutes || 0} min${r.session ? " in the " + (r.session === "am" ? "morning" : "evening") + " session" : ""}${(r.flags || []).length ? " (" + r.flags.map(f => ATT_FLAGS[f] || f).join(", ") + ")" : ""}` : r.marked_by) : "", r && r.verified_at ? "Verified by " + r.verified_by : r && r.source === "zoom" ? "Not verified yet" : ""].filter(Boolean).join(" · ");
+    return `<td class="att-c ${st}${r ? "" : " auto"}${r && r.source === "zoom" && !r.verified_at ? " unverified" : ""}${d.day === ISO_TODAY ? " today" : ""}${r && r.note ? " noted" : ""}" title="${esc(tip)}"${edit ? ` data-atc="${esc(s.id)}|${d.day}|${d.kind}" tabindex="0" role="button" aria-label="${esc(s.first_name + " " + s.last_name + ": " + tip)}"` : ""}>${st === "present" ? "✓" : st === "absent" ? "A" : ""}</td>`;
   };
   const total = s => { const due = cols.filter(d => d.day <= ISO_TODAY && (d.kind === "theory" || d.kind === "clin")); return `${due.filter(d => statusOf(s, d) === "present").length}/${due.length}`; };
   w.innerHTML = `<div class="att-page">
@@ -4455,9 +4458,9 @@ async function renderAttendance() {
       <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${edit ? "" : " disabled"}>${edit ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
     </div>
     ${ATTN.days.length ? `<div class="att-pick"><div class="tabs" role="group" aria-label="Class type">${kindTabs.map(([g, l]) => `<button type="button" data-atkind="${g}" aria-pressed="${ATTN.kind === g}">${l}</button>`).join("")}</div>
-        <span class="att-legend"><i class="att-c present">✓</i> Present <i class="att-c absent">A</i> Absent <i class="att-c absent auto">A</i> No check-in <i class="att-c today"></i> Today${edit ? " · Click a cell to change it" : ""}</span></div>`
+        ${ZK ? "" : `<span class="att-legend"><i class="att-c present">✓</i> Present <i class="att-c absent">A</i> Absent <i class="att-c absent auto">A</i> No check-in <i class="att-c present unverified">✓</i> From Zoom, not verified <i class="att-c today"></i> Today${edit ? " · Click a cell to change it" : ""}</span>`}</div>`
       : `<div class="empty bill-empty"><h3>No class days</h3><p>This start date has no theory or clinical days for this schedule in the class calendar.</p></div>`}
-    ${cols.length && groups.length ? groups.map(g => `<div class="att-sheet">
+    ${ZK ? `<div id="att-zk" class="att-zk"><p class="small-note">Loading…</p></div>` : cols.length && groups.length ? groups.map(g => `<div class="att-sheet">
       <div class="ov-tablewrap att-scroll"><table class="att-grid" style="width:max(100%, ${400 + cols.length * 58 + 72}px)"><colgroup><col class="w-id"><col class="w-ln"><col class="w-fn">${cols.map(() => `<col class="w-d">`).join("")}<col class="w-tot"></colgroup>
         <thead>
           <tr><th class="att-title" colspan="3">${esc(month)} - ${esc(g.name === "No clinical facility yet" ? "" : g.name + " ")}${esc(sched)}</th><th class="att-banner" colspan="${cols.length + 1}">${banner}</th></tr>
@@ -4470,7 +4473,122 @@ async function renderAttendance() {
     ${edit && cols.length && groups.length ? `<p class="small-note">Theory: students check in from the Student Portal; a past class with no check-in shows A. Clinicals: click a cell, or click a date to mark everyone on it. Hover a cell for who marked it and any note.</p>` : ""}
   </div>`;
   wireAttendance(roster);
+  if (ZK) return attZoom(ATTN.kind, edit);
   const t = w.querySelector(".att-d.today"); if (t) w.querySelectorAll(".att-scroll").forEach(sc => { const x = sc.querySelector(".att-d.today"); if (x) sc.scrollLeft = Math.max(0, x.offsetLeft - sc.clientWidth / 2); });
+}
+/* ---- Zoom attendance (CNA Hybrid theory): Sync Zoom, Review Exceptions, Verify Attendance ----
+   The zoom edge function makes the AM/PM meetings, gives each student a personal join link, pulls Zoom's reports
+   every night and works out each class day: a full session (3 h 45 min of a 4-hour session) is 4 hours; partial
+   sessions and attendees Zoom couldn't match come here for review. Instructors verify Zoom attendance. */
+const ATT_FLAGS = { late: "joined late", left_early: "left early", reconnected: "reconnected", partial: "not a full session", no_zoom: "not in the Zoom report" };
+async function zoomCall(path, body) {
+  const { data } = await sb.auth.getSession();
+  const res = await fetch(CFG.supabaseUrl + "/functions/v1/zoom/" + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session && data.session.access_token), apikey: CFG.supabaseKey }, body: JSON.stringify(body || {}) });
+  let j = {}; try { j = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(j.error || "The Zoom helper didn't answer (" + res.status + ").");
+  return j;
+}
+const zoomCfg = () => ({ enabled: false, host_email: "", full_minutes: 225, late_minutes: 10, ...((S.settings && S.settings.zoom) || {}) });
+async function attZoom(tab, edit) {
+  const box = $("att-zk"); if (!box) return;
+  const [mt, reg, pr] = await Promise.all([
+    sb.from("zoom_meetings").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).eq("status", "active"),
+    sb.from("zoom_registrants").select("meeting_id, student_id"),
+    sb.from("zoom_participation").select("*").eq("ignored", false).is("student_id", null)]);
+  if (S.page !== "attendance" || !$("att-zk")) return;
+  if (mt.error) { box.innerHTML = `<p class="warn-note">Run the Zoom attendance SQL in Supabase to turn this on.</p>`; return; }
+  const meetings = mt.data || [], roster = lmsRoster(ATTN.cohort), Z = zoomCfg(), mins = m => `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`;
+  const name = id => { const s = S.students.find(x => x.id === id); return s ? `${s.last_name}, ${s.first_name}` : "Unknown"; };
+  const done = async msg => { await loadAttRecs(); toast(msg); renderAttendance(); };
+  if (tab === "zoom") {
+    const regs = (reg.data || []).filter(r => meetings.some(m => m.id === r.meeting_id));
+    box.innerHTML = `<div class="ws-card"><div class="ws-check-h"><div><h3>Zoom connection</h3><p class="small-note">Zoom attendance is <b>${Z.enabled ? "on" : "off"}</b>. When it's on and a start date has meetings, students join with the blue Join Zoom buttons and their hours come from Zoom's reports instead of check-in. A full session is ${mins(Z.full_minutes)} of the 4 hours; AM and PM time never combine.</p></div>
+        <button class="ghost" type="button" id="zk-test">Test connection</button></div><div id="zk-conn"></div>
+        ${edit ? `<div class="fg"><label class="chk f w"><input type="checkbox" id="zk-on"${Z.enabled ? " checked" : ""}> Use Zoom for CNA Hybrid theory attendance</label>
+          <div class="f"><label for="zk-host">Zoom user who hosts the classes</label><input id="zk-host" type="email" list="zk-hosts" value="${esc(Z.host_email)}" placeholder="instructor@…"><datalist id="zk-hosts"></datalist></div>
+          <div class="f"><button class="primary" type="button" id="zk-save">Save</button></div></div>` : ""}</div>
+      <div class="ws-card"><div class="ws-check-h"><div><h3>Meetings for this start date</h3><p class="small-note">One recurring meeting for the morning session (9:00 AM - 1:00 PM) and one for the evening (5:00 PM - 9:00 PM), on this start date's theory and make-up days. Each student gets a personal link, so Zoom's report knows who they are.</p></div></div>
+        ${meetings.length ? `<table class="ws-tpls"><thead><tr><th>Session</th><th>Zoom meeting</th><th>Class days</th><th>Personal links</th><th>Last synced</th></tr></thead><tbody>${["am", "pm"].map(sess => { const m = meetings.find(x => x.session === sess); if (!m) return `<tr><td>${sess === "am" ? "Morning" : "Evening"}</td><td colspan="4" class="small-note">Not made yet</td></tr>`;
+          const n = regs.filter(r => r.meeting_id === m.id).length; return `<tr><td>${sess === "am" ? "Morning" : "Evening"}</td><td>${esc(m.zoom_id)}<br><small>host ${esc(m.host_email || "")}</small></td><td>${(m.occurrences || []).length}</td><td>${n} of ${roster.length}${n < roster.length ? ` <span class="pill due">${roster.length - n} missing</span>` : ""}</td><td>${m.last_synced_at ? esc(new Date(m.last_synced_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) : "Never"}</td></tr>`; }).join("")}</tbody></table>`
+          : `<p class="small-note">No Zoom meetings for this start date and schedule yet.</p>`}
+        ${edit ? `<div class="ws-acts zk-acts">${meetings.length < 2 ? `<button class="primary" type="button" id="zk-make">Create Zoom meetings</button>` : ""}${meetings.length ? `<button class="ghost" type="button" id="zk-reg">Give links to new students</button><button class="ghost" type="button" id="zk-sync">Sync Zoom now</button>` : ""}</div>` : ""}
+        <p class="small-note">Zoom is synced every night after the evening session. Sync now pulls every past class day of this start date.</p></div>`;
+    const busy = async (b, fn) => { const t = b.textContent; b.disabled = true; b.textContent = "Working…"; try { await fn(); } catch (e) { toast(e.message); } if (b.isConnected) { b.disabled = false; b.textContent = t; } };
+    $("zk-test").onclick = () => busy($("zk-test"), async () => {
+      const r = await zoomCall("test"), c = $("zk-conn");
+      c.innerHTML = r.connected ? `<p class="ws-good">Connected to Zoom. ${r.reports ? "Meeting reports are available." : `<b>Meeting reports aren't available</b> (${esc(r.reportProblem || "")}). They need a Pro or higher plan and the report scopes on the app.`}</p>`
+        : `<p class="ws-err">Not connected: ${esc(r.problem || "")}</p>`;
+      if (r.users && $("zk-hosts")) $("zk-hosts").innerHTML = r.users.map(u => `<option value="${esc(u.email)}">${esc(u.name)}${u.licensed ? "" : " (basic, 40-minute limit)"}</option>`).join("");
+    });
+    if (!edit) return;
+    $("zk-save").onclick = () => busy($("zk-save"), async () => {
+      const value = { ...Z, enabled: $("zk-on").checked, host_email: $("zk-host").value.trim() };
+      const { error } = await sb.from("settings").upsert({ key: "zoom", value, updated_at: new Date().toISOString() }); if (error) throw error;
+      S.settings.zoom = value; toast("Zoom settings saved."); renderAttendance();
+    });
+    if ($("zk-make")) $("zk-make").onclick = async () => {
+      const host = $("zk-host").value.trim() || Z.host_email; if (!host) { toast("Enter the Zoom user who hosts the classes first."); return; }
+      if (!(await askConfirm({ title: "Create the Zoom meetings?", text: `Two recurring meetings (morning and evening) are made in Zoom under ${host} for this start date's theory and make-up days, and every student gets a personal link.`, ok: "Create meetings" }))) return;
+      busy($("zk-make"), async () => { const r = await zoomCall("create", { cohort_id: ATTN.cohort, track: ATTN.track, host_email: host }); await done(`Meetings ready. ${r.registered} personal links made${r.failed.length ? `; ${r.failed.length} couldn't be made (${r.failed.slice(0, 2).join("; ")})` : ""}.`); });
+    };
+    if ($("zk-reg")) $("zk-reg").onclick = () => busy($("zk-reg"), async () => { const r = await zoomCall("register", { cohort_id: ATTN.cohort, track: ATTN.track }); await done(`${r.registered} new personal links${r.failed.length ? `; ${r.failed.length} couldn't be made (${r.failed.slice(0, 2).join("; ")})` : ""}.`); });
+    if ($("zk-sync")) $("zk-sync").onclick = () => busy($("zk-sync"), async () => { const r = await zoomCall("sync", { cohort_id: ATTN.cohort, track: ATTN.track }); await done(`Zoom synced: ${r.updated} attendance days updated.${r.errors.length ? " Problems: " + r.errors.join("; ") : ""}`); });
+    return;
+  }
+  const zrecs = ATTN.recs.filter(r => r.source === "zoom");
+  if (tab === "review") {
+    const unm = (pr.data || []).filter(p => meetings.some(m => m.id === p.meeting_id));
+    const people = new Map(); unm.forEach(p => { const k = `${p.day}|${p.session}|${(p.email || p.name || "").toLowerCase()}`; if (!people.has(k)) people.set(k, { ...p, rows: [] }); people.get(k).rows.push(p); });
+    const partial = zrecs.filter(r => (r.flags || []).includes("partial") && !r.verified_at).sort((a, b) => a.day.localeCompare(b.day));
+    const nozoom = zrecs.filter(r => (r.flags || []).includes("no_zoom") && !r.verified_at).sort((a, b) => a.day.localeCompare(b.day));
+    const opts = `<option value="">Match to…</option>` + roster.slice().sort((a, b) => a.last_name.localeCompare(b.last_name)).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</option>`).join("");
+    const segMin = p => Math.round((Date.parse(p.leave_time) - Date.parse(p.join_time)) / 60000);
+    const partRow = r => `<tr><td>${esc(fmtDate(r.day))}</td><td>${esc(name(r.student_id))}</td><td>${r.detail ? `AM ${mins(r.detail.am_minutes || 0)} · PM ${mins(r.detail.pm_minutes || 0)}` : esc(r.note || "")}</td>
+      <td>${edit ? `<button class="lnk" type="button" data-zkpres="${r.id}">Count as present</button> <button class="lnk" type="button" data-zkabs="${r.id}">Keep absent</button>` : ""}</td></tr>`;
+    box.innerHTML = `<div class="ws-card"><h3>Zoom attendees we couldn't match · ${people.size}</h3><p class="small-note">Someone joined without their personal link (or with another email). Match them to a student and their time counts; ignore anyone who isn't a student (an instructor or a guest). Display names alone are never matched.</p>
+        ${people.size ? `<table class="ws-tpls"><thead><tr><th>Day</th><th>Zoom name</th><th>Email</th><th>Time</th><th></th></tr></thead><tbody>${[...people.entries()].map(([k, p]) => `<tr><td>${esc(fmtDate(p.day))} ${p.session === "am" ? "AM" : "PM"}</td><td>${esc(p.name || "")}</td><td>${esc(p.email || "")}</td><td>${p.rows.reduce((a, x) => a + segMin(x), 0)} min</td>
+          <td>${edit ? `<select data-zkmatch="${esc(k)}" aria-label="Match ${esc(p.name || "")}">${opts}</select> <button class="lnk" type="button" data-zkign="${esc(k)}">Ignore</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="ws-good">Everyone in the Zoom reports is matched.</p>`}</div>
+      <div class="ws-card"><h3>Partial sessions · ${partial.length}</h3><p class="small-note">Zoom shows time in class but not one full session (AM and PM time don't combine). Decide each one; it's logged.</p>
+        ${partial.length ? `<table class="ws-tpls"><thead><tr><th>Day</th><th>Student</th><th>Zoom time</th><th></th></tr></thead><tbody>${partial.map(partRow).join("")}</tbody></table>` : `<p class="ws-good">No partial sessions to review.</p>`}</div>
+      <div class="ws-card"><h3>Not in the Zoom reports · ${nozoom.length}</h3><p class="small-note">Marked absent because Zoom has no time for them that day. If they attended some other way (a make-up, a phone call-in), count them as present with a note.</p>
+        ${nozoom.length ? `<table class="ws-tpls"><thead><tr><th>Day</th><th>Student</th><th>Zoom time</th><th></th></tr></thead><tbody>${nozoom.map(partRow).join("")}</tbody></table>` : `<p class="ws-good">Nothing to review.</p>`}</div>`;
+    if (!edit) return;
+    box.querySelectorAll("[data-zkmatch]").forEach(sl => sl.onchange = async () => {
+      if (!sl.value) return; const p = people.get(sl.dataset.zkmatch), ids = p.rows.map(x => x.id);
+      const { error } = await sb.from("zoom_participation").update({ student_id: sl.value, matched_by: "manual" }).in("id", ids); if (error) return toast(errText(error));
+      try { await zoomCall("recompute", { cohort_id: ATTN.cohort, track: ATTN.track, day: p.day }); } catch (e) { toast(e.message); }
+      await done(`Matched to ${name(sl.value)}. ${fmtDate(p.day)} was worked out again.`);
+    });
+    box.querySelectorAll("[data-zkign]").forEach(b => b.onclick = async () => {
+      const p = people.get(b.dataset.zkign); const { error } = await sb.from("zoom_participation").update({ ignored: true }).in("id", p.rows.map(x => x.id)); if (error) return toast(errText(error));
+      await done("Ignored.");
+    });
+    const decide = async (id, present) => {
+      const r = ATTN.recs.find(x => x.id === id), why = await askText({ title: present ? "Count as present?" : "Keep as absent?", text: `${name(r.student_id)}, ${fmtDate(r.day)}. Add the reason (kept with the record).`, ok: present ? "Count as present" : "Keep absent" }); if (!why) return;
+      const { error } = await sb.from("attendance").update({ status: present ? "present" : "absent", source: "staff", marked_by: S.me.email, credited_hours: present ? 4 : 0, note: why, verified_by: S.me.email, verified_at: new Date().toISOString() }).eq("id", id);
+      if (error) return toast(errText(error)); await done(present ? "Counted as present and verified." : "Kept as absent and verified.");
+    };
+    box.querySelectorAll("[data-zkpres]").forEach(b => b.onclick = () => decide(+b.dataset.zkpres, true));
+    box.querySelectorAll("[data-zkabs]").forEach(b => b.onclick = () => decide(+b.dataset.zkabs, false));
+    return;
+  }
+  // Verify Attendance: Zoom-based days waiting for an instructor's OK.
+  const todo = zrecs.filter(r => !r.verified_at).sort((a, b) => a.day.localeCompare(b.day) || name(a.student_id).localeCompare(name(b.student_id)));
+  const nDone = zrecs.length - todo.length;
+  box.innerHTML = `<div class="ws-card"><div class="ws-check-h"><div><h3>Waiting for verification · ${todo.length}</h3><p class="small-note">Zoom shows connection time, not engagement. Check each day against what you saw in class, then verify it. Verified days are what the official records (E276C) use. ${nDone} already verified.</p></div>
+      ${edit && todo.length ? `<div class="ws-acts"><button class="primary" type="button" id="zv-sel">Verify ticked</button></div>` : ""}</div>
+    ${todo.length ? `<table class="ws-tpls zv-tbl"><thead><tr>${edit ? `<th><input type="checkbox" id="zv-all" aria-label="Tick all"></th>` : ""}<th>Day</th><th>Student</th><th>Result</th><th>Zoom</th><th>Flags</th></tr></thead><tbody>${todo.map(r => `<tr>${edit ? `<td><input type="checkbox" data-zv="${r.id}"></td>` : ""}<td>${esc(fmtDate(r.day))}</td><td>${esc(name(r.student_id))}</td>
+      <td><span class="pill ${r.status === "present" ? "ok" : "hold"}">${r.status === "present" ? "Present · 4 h" : "Absent"}</span></td><td>${r.session ? (r.session === "am" ? "AM " : "PM ") : ""}${mins(r.minutes || 0)}</td><td>${(r.flags || []).map(f => `<span class="pill ${f === "partial" || f === "no_zoom" ? "hold" : "due"}">${esc(ATT_FLAGS[f] || f)}</span>`).join(" ")}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="ws-good">Nothing waiting. Every Zoom-based day is verified.</p>`}
+    <p class="small-note">To change a result instead, use the Theory tab (click the cell) or Review Exceptions.</p></div>`;
+  if (!edit || !todo.length) return;
+  $("zv-all").onchange = e => box.querySelectorAll("[data-zv]").forEach(c => c.checked = e.target.checked);
+  $("zv-sel").onclick = async () => {
+    const ids = [...box.querySelectorAll("[data-zv]:checked")].map(c => +c.dataset.zv); if (!ids.length) { toast("Tick the days to verify."); return; }
+    if (!(await askConfirm({ title: `Verify ${ids.length} ${ids.length === 1 ? "day" : "days"}?`, text: "You confirm these match what happened in class. It's logged with your name.", ok: "Verify" }))) return;
+    const { error } = await sb.from("attendance").update({ verified_by: S.me.email, verified_at: new Date().toISOString() }).in("id", ids); if (error) return toast(errText(error));
+    await done(`${ids.length} verified.`);
+  };
 }
 async function saveAtt(s, d, patch) {
   const prev = ATTN.recs.find(r => r.student_id === s.id && r.day === d.day && r.kind === d.kind);

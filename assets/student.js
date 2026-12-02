@@ -474,7 +474,7 @@
     const count = k => { const req = days.filter(d => d.kind === k), p = req.filter(d => d.status === "present").length, per = req.length ? HRS[k] / req.length : 0;
       return `<div><b>${hrs(p * per)}</b> of ${hrs(HRS[k])} hours<small>${k === "clin" ? "Clinical" : "Theory"} hours attended${req.length ? ` · ${p} of ${req.length} days` : ""}</small></div>`; };
     const absentN = past.filter(d => d.status === "absent").length;
-    const today = !A.enabled ? "" : T ? `<div class="card att-today">
+    const today = A.zoom ? zoomCard(A) : !A.enabled ? "" : T ? `<div class="card att-today">
         <h2>Today's class</h2><p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
         ${T.status === "absent" ? `<p class="note">CAL ACE marked you absent for today. Text us at (408) 256-1347 if that's a mistake.</p>`
           : T.checked_in ? `<p class="okc"><b>You're checked in.</b></p>${T.zoom ? `<a class="btn primary big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("link")}Join class on Zoom</a>` : `<p class="muted">The Zoom link isn't posted yet. Text us at (408) 256-1347.</p>`}`
@@ -485,6 +485,7 @@
         ${absentN ? `<p class="muted">Missed a class? Text us at (408) 256-1347 to book a make-up.</p>` : ""}
         ${days.length ? `<table class="tbl att-tbl"><thead><tr><th>Date</th><th>Class</th><th>Status</th></tr></thead><tbody>${days.slice().sort((a, b) => b.day.localeCompare(a.day)).filter(d => d.status !== "upcoming").concat(days.filter(d => d.status === "upcoming").slice(0, 5)).map(d => `<tr><td>${esc(shortDate(d.day))}</td><td>${esc(ATT_KIND[d.kind] || d.kind)}${d.label ? `<small class="muted"> · ${esc(d.label)}</small>` : ""}</td><td><span class="${ATT_ST[d.status][0]}">${ATT_ST[d.status][1]}</span>${d.self && d.at ? `<small class="muted"> · checked in ${esc(new Date(d.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }))}</small>` : ""}${d.note ? `<small class="muted"> · ${esc(d.note)}</small>` : ""}</td></tr>`).join("")}</tbody></table>`
           : `<p class="muted">Your class days appear here once you have a start date.</p>`}</div>`);
+    wireZoom();
     if ($("att-in")) $("att-in").onclick = async () => {
       const b = $("att-in"), err = $("att-err"); b.disabled = true; b.textContent = "Checking in…"; err.hidden = true;
       try { const r = await api("checkin", { method: "POST", body: "{}" }); DATA = await api("me"); attendance(); if (r.zoom) window.open(r.zoom, "_blank", "noopener"); }
@@ -646,7 +647,7 @@
     const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
     const theory = days.filter(d => d.kind === "theory"), present = theory.filter(d => d.status === "present").length;
     const theoryHrs = { theory: 60, ...((A.hours) || {}) }.theory, done = theory.length ? Math.round(present * theoryHrs / theory.length * 10) / 10 : 0;
-    const todayCard = !A.enabled || !T ? "" : `<div class="card lms-today"><h2>Today's online class</h2>
+    const todayCard = A.zoom ? zoomCard(A) : !A.enabled || !T ? "" : `<div class="card lms-today"><h2>Today's online class</h2>
       <p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
       ${T.status === "absent" ? `<p class="note">CAL ACE marked you absent for today. Text us at (408) 256-1347 if that's a mistake.</p>`
         : T.checked_in && T.zoom ? `<a class="btn zoom big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("play")}Join Zoom</a>`
@@ -666,7 +667,27 @@
       : `<div class="lms-tile off" aria-disabled="true">${svg(ic)}<b>${esc(t)}</b><small>${go === "" ? "Nothing posted yet" : "Coming soon"}</small></div>`;
     pane(`${todayCard}<div class="card"><h2>Learning Management System</h2><p class="muted">Your class materials, quizzes, grades and attendance in one place.</p>
       <div class="lms-tiles">${tiles.map(tile).join("")}</div></div>`);
+    wireZoom();
     document.querySelectorAll("[data-lmsv]").forEach(b => b.onclick = () => { LMSV = b.dataset.lmsv; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+  }
+
+  // Zoom theory class: a Morning and an Evening session, each with a blue Join Zoom button that opens the student's
+  // own registration link, so Zoom knows who attended. Clicking alone earns nothing; time in the session does.
+  function zoomCard(A) {
+    const Z = A.zoom, T = A.today, live = T && (T.kind === "theory" || T.kind === "makeup");
+    if (!live) return `<div class="card"><h2>Online class</h2><p class="muted">There's no online class on your schedule today. On class days, join here with your own Zoom link.</p></div>`;
+    return `<div class="card lms-today zm-card"><h2>Today's online class · Live theory</h2>
+      <div class="zm-grid">${Z.sessions.map(x => `<div class="zm-s"><b>${esc(x.label)}</b><span>${esc(x.time)}</span><button class="btn zoom big" type="button" data-zjoin="${x.session}">${svg("play")}Join Zoom</button></div>`).join("")}</div>
+      <p class="zm-note">Complete either full four-hour session. Attendance is tracked through Zoom, so stay connected for the whole session.</p>
+      ${T.status === "present" ? `<p class="okc"><b>Today counts as present.</b></p>` : ""}</div>`;
+  }
+  function wireZoom() {
+    document.querySelectorAll("[data-zjoin]").forEach(b => b.onclick = async () => {
+      const win = window.open("", "_blank"); b.disabled = true;   // open first so the browser allows it
+      try { const r = await api("zoom_join", { method: "POST", body: JSON.stringify({ session: b.dataset.zjoin }) }); if (win) win.location = r.url; else location.href = r.url; }
+      catch (e) { if (win) win.close(); toast(e.message); }
+      b.disabled = false;
+    });
   }
 
   // The Student Handbook unlocks once the registration payment is confirmed. The server only sends the link then.
