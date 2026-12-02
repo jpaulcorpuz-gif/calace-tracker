@@ -311,6 +311,15 @@ async function allRows(table, order = "id") {
     all = all.concat(data || []); if (!data || data.length < 1000) return { data: all, error: null };
   }
 }
+// The same for a filtered query: build() makes a fresh query each time (it must have an order), read in pages of 1,000.
+async function pagedRows(build) {
+  let all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) return { data: all, error };
+    all = all.concat(data || []); if (!data || data.length < 1000) return { data: all, error: null };
+  }
+}
 async function loadAll() {
   const res = await Promise.all([
     allRows("students"),
@@ -3503,18 +3512,20 @@ async function renderWorkspace() {
   const { coh } = lmsCohorts(), edit = can("training", 2);
   if (!WS.tpls) { w.innerHTML = `<div class="ws-page"><p class="small-note">Loading…</p></div>`; await wsLoadTemplates(); if (S.page !== "workspace") return; }
   await loadAttDays(); const sc = coh ? await wsLoadSchedule() : null; if (S.page !== "workspace") return;
-  const tabs = [["setup", "Setup"], ["schedule", "Program Schedule"], ["templates", "Curriculum Templates"], ["settings", "Settings"]];
+  const tabs = [["setup", "Setup"], ["schedule", "Program Schedule"], ["records", "Student Records"], ["templates", "Curriculum Templates"], ["settings", "Settings"]];
+  if (WS.tab === "records" && coh) { if (!RC.data || RC.key !== `${ATTN.cohort}|${ATTN.track}`) w.innerHTML = `<div class="ws-page"><p class="small-note">Loading…</p></div>`; await rcLoad(); if (S.page !== "workspace") return; }
   const body = WS.tab === "settings" ? lmsSettingsView(edit) : WS.tab === "templates" ? (WS.tplOpen ? wsTemplateView(edit) : wsTemplateList(edit)) : !coh ? `<div class="empty bill-empty"><h3>No start date</h3><p>Pick a program with start dates, or add one in Class Configuration.</p></div>`
-    : WS.tab === "schedule" ? wsScheduleView(sc, edit) : wsSetupView(sc, edit);
+    : WS.tab === "schedule" ? wsScheduleView(sc, edit) : WS.tab === "records" ? rcView(edit) : wsSetupView(sc, edit);
   w.innerHTML = `<div class="ws-page">
     ${WS.missing ? `<p class="warn-note">Run the Academic Workspace SQL in Supabase to turn on templates and schedules.</p>` : ""}
     ${WS.tab === "templates" || WS.tab === "settings" ? "" : `<div class="att-bar lms-bar">${lmsPicker()}</div>`}
     <div class="tabs ws-tabs" role="group" aria-label="Academic Workspace">${tabs.map(([k, l]) => `<button type="button" data-wstab="${k}" aria-pressed="${WS.tab === k}">${l}</button>`).join("")}</div>
     ${body}</div>`;
   wireLmsPicker(renderWorkspace);
-  w.querySelectorAll("[data-wstab]").forEach(b => b.onclick = () => { WS.tab = b.dataset.wstab; WS.tplOpen = null; renderWorkspace(); });
+  w.querySelectorAll("[data-wstab]").forEach(b => b.onclick = () => { WS.tab = b.dataset.wstab; WS.tplOpen = null; if (WS.tab === "records") RC.key = ""; renderWorkspace(); });
   w.querySelectorAll("[data-wskind]").forEach(b => b.onclick = () => { WS.kind = b.dataset.wskind; renderWorkspace(); });
   if (WS.tab === "settings") return wireLmsSettings(edit);
+  if (WS.tab === "records") return coh ? wireRecords(w, edit) : undefined;
   wireWorkspace(w, sc, edit);
 }
 // Setup: the start date's checklist.
@@ -3783,6 +3794,221 @@ function wsPrint(sc) {
       + its.map(i => `<tr><td></td><td>${i.module ? "Module " + i.module : ""}</td><td>${esc(i.item_code || "")}</td><td>${esc(i.topic)}</td><td>${esc(i.instructor || "")}</td><td class="h">${wsHrs(i.hours)}</td></tr>`).join(""); }).join("")}
   </tbody></table><p class="foot">Theory ${tot("theory")} hours · Clinical ${tot("clin")} hours${row.template_name ? ` · From ${esc(row.template_name)}` : ""} · Printed ${esc(fmtDate(ISO_TODAY))}</p></body></html>`;
   const win = window.open("", "_blank"); if (!win) { toast("Allow pop-ups for the tracker to preview the schedule."); return; }
+  win.document.open(); win.document.write(html); win.document.close();
+}
+
+/* ---------------- E276C Student Records (LMS > Academic Workspace > Student Records) ----------------
+   The CDPH 276C Individual Student Record, worked out from:
+   - the published Program Schedule: which topics were taught on which theory day, their hours and instructor (initials);
+   - theory attendance: a present make-up covers the earliest missed theory day before it; Zoom days count once verified;
+   - the official quiz scores (Test Scores column) and the overall grade (Final Grade: the average of the 17 module quizzes).
+   Ready = every theory hour attended, all 17 module quizzes and the final exam passed. Generate saves a copy of the form
+   (Pending signature); an instructor e-signs it and it locks (migration 49). Printed on images of the official form.
+   The tracker never stores Social Security numbers, so that box is left for writing by hand. */
+const RC = { show: "all", sel: new Set(), key: "", data: null, list: [], missing: false };
+const RC_SUBS = { 1: "ABCDE", 2: "ABCD", 3: "ABCDE", 4: "ABCDE", 5: "ABCD", 6: "ABC", 7: "ABC", 8: "ABCDEFGHI", 9: "ABCDEFG", 10: "ABCDEFGH", 11: "ABC", 12: "ABC", 13: ["A1", "A2", "B", "C", "D", "E", "F"], 14: "ABCDEFG", 15: "ABCDE", 16: "ABCDEF", 17: "A" };
+const rcSubs = m => [...(RC_SUBS[m] || "")];
+const RC_ST = { incomplete: ["Incomplete", "off"], ready: ["Ready", "go"], pending: ["Pending signature", "due"], final: ["Finalized", "ok"] };
+// The lettered rows of the form a schedule item covers: "1–5" → A–E, "4" → D, "B–F" → B–F, "A.1" → A1 (module 13).
+function rcLetters(mod, code) {
+  const c = String(code || "").replace(/\s/g, "").replace(/[–—]/g, "-").toUpperCase(), subs = rcSubs(mod);
+  if (mod === 13 && /^A\.?[12]$/.test(c)) return ["A" + c.slice(-1)];
+  const L = x => /^\d+$/.test(x) ? String.fromCharCode(64 + +x) : /^[A-Z]$/.test(x) ? x : null, out = [];
+  c.split(",").forEach(part => { const [a, b] = part.split("-"), x = L(a || ""), y = b ? L(b) : x; if (!x || !y) return; for (let k = x.charCodeAt(0); k <= y.charCodeAt(0); k++) out.push(String.fromCharCode(k)); });
+  return out.filter(l => subs.includes(l));
+}
+// An instructor's initials from the name typed in the schedule ("Maria L. Santos, RN" → "MS").
+const rcIni = n => { const w = String(n || "").split(",")[0].replace(/\b(RN|LVN|BSN|MSN|DSD|CNA|NP)\b\.?/gi, "").split(/[\s.]+/).filter(Boolean); return w.length ? (w[0][0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase() : ""; };
+// The same value written the same way whatever order Postgres keeps the keys in (to see if a saved record still matches).
+const rcStable = v => Array.isArray(v) ? "[" + v.map(rcStable).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + rcStable(v[k])).join(",") + "}" : JSON.stringify(v === undefined ? null : v);
+async function rcLoad(force) {
+  const key = `${ATTN.cohort}|${ATTN.track}`; if (!force && RC.key === key && RC.data) return;
+  if (!S.lmsMembers) await lmsMembersLoad();
+  if (!S.quizzes) await matLoad();
+  await loadAttRecs();
+  const roster = lmsRoster(ATTN.cohort).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)), ids = roster.map(s => s.id);
+  const [rec, att, sc] = await Promise.all([
+    sb.from("e276c_records").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track),
+    ids.length ? pagedRows(() => sb.from("quiz_attempts").select("id, quiz_id, student_id, attempt_no, score, adjusted_score, status").in("student_id", ids).order("id")) : Promise.resolve({ data: [] }),
+    sb.from("program_schedules").select("published, version").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle()]);
+  if (RC.key !== key) RC.sel.clear();
+  RC.key = key; RC.missing = !!rec.error;
+  RC.data = { roster, recs: rec.data || [], atts: att.data || [], items: ((sc.data && sc.data.published) || []).filter(i => i.kind === "theory") };
+}
+// Everything one student's E276C says, and what still stops it from being Ready.
+function rcCompute(s) {
+  const D = RC.data, coh = S.cohorts.find(c => c.id === ATTN.cohort), prog = ATTN.program, issues = [];
+  const ok = r => r.source !== "zoom" || !!r.verified_at;
+  const mine = ATTN.recs.filter(r => r.student_id === s.id && r.status === "present");
+  // The day each theory day's topics were completed: that day, or the make-up that covered it.
+  const done = {}, missed = [], unver = new Set();
+  ATTN.days.filter(d => d.kind === "theory").forEach(({ day }) => { const r = mine.find(x => x.day === day && x.kind === "theory"); if (r && ok(r)) done[day] = day; else { if (r) unver.add(day); missed.push(day); } });
+  mine.filter(r => r.kind === "makeup").sort((a, b) => a.day.localeCompare(b.day)).forEach(r => {
+    if (!ok(r)) { if (missed.some(d => d < r.day)) unver.add(r.day); return; }
+    const i = missed.findIndex(d => d < r.day); if (i >= 0) { unver.delete(missed[i]); done[missed[i]] = r.day; missed.splice(i, 1); }
+  });
+  const rows = {}, mods = {}; let need = 0, got = 0; const noInst = new Set();
+  D.items.forEach(it => {
+    const h = num(it.hours), m = +it.module || 0, when = done[it.day]; need += h;
+    const M = m ? (mods[m] = mods[m] || { need: 0, got: 0, d: "", i: "" }) : null; if (M) M.need += h;
+    if (!when) return;
+    got += h; if (!M) return; M.got += h;
+    const ini = rcIni(it.instructor); if (!ini) noInst.add(it.day);
+    if (when >= M.d) { M.d = when; M.i = ini; }
+    rcLetters(m, it.item_code).forEach(l => { const o = rows[m + l]; if (!o || when >= o.d) rows[m + l] = { d: when, i: ini }; });
+  });
+  const score = q => { if (!q || q.status !== "published") return null; const off = qzOfficial(D.atts.filter(a => a.student_id === s.id && a.quiz_id === q.id && a.status !== "voided")); return off ? qzTrunc(qzEff(off)) : null; };
+  const mq = MODULES.map((_, i) => score(qzFind(prog, i + 1, false))), passed = mq.filter(x => x != null && x >= QZ_PASS).length;
+  const fq = qzFind(prog, null, true), fs = score(fq), overall = mq.every(x => x != null) ? qzTrunc(mq.reduce((a, b) => a + b, 0) / 17) : null;
+  MODULES.forEach((_, i) => { const m = i + 1, M = mods[m], full = !!M && M.got > 0 && M.got >= M.need - 0.001;
+    rows["m" + m] = { h: M && M.got ? M.got : null, d: full ? M.d : "", i: full ? M.i : "", t: mq[i] }; });
+  const completion = mine.filter(ok).map(r => r.day).sort().pop() || "";
+  if (!D.items.length) issues.push("No published Program Schedule for this start date. Publish it in Program Schedule.");
+  else if (got < need - 0.001) { const gone = missed.filter(d => d <= ISO_TODAY && !unver.has(d));
+    issues.push(`${wsHrs(got)} of ${wsHrs(need)} theory hours attended${gone.length ? ` (missed: ${gone.slice(0, 3).map(d => fmtDate(d, false)).join(", ")}${gone.length > 3 ? "…" : ""})` : ""}.`); }
+  if (unver.size) issues.push(`${unver.size} Zoom ${unver.size === 1 ? "day isn't" : "days aren't"} verified yet (Attendance > Verify Attendance).`);
+  if (passed < 17) issues.push(`${passed} of 17 module quizzes passed.`);
+  if (!fq || fq.status !== "published") issues.push("There's no published final exam yet.");
+  else if (fs == null || fs < QZ_PASS) issues.push(fs == null ? "Final exam not taken yet." : `Final exam not passed (${qzPct(fs)}).`);
+  if (noInst.size) issues.push(`${noInst.size} theory ${noInst.size === 1 ? "day has" : "days have"} topics with no instructor in the Program Schedule, so there are no initials.`);
+  const data = { form: "CDPH 276C (11/18)", name: `${s.first_name} ${s.last_name}`.trim(), start: coh ? coh.start_date : "", completion, final_grade: overall, final_exam: fs, hours: got, program: prog, track: ATTN.track, rows };
+  return { s, data, issues, got, need, passed, fs, overall, ready: !issues.length };
+}
+function rcList() {
+  const D = RC.data;
+  return D.roster.map(s => { const c = rcCompute(s), rec = D.recs.find(r => r.student_id === s.id) || null;
+    return { ...c, rec, st: rec ? rec.status : c.ready ? "ready" : "incomplete", changed: !!rec && rcStable(rec.data) !== rcStable(c.data) }; });
+}
+function rcView(edit) {
+  if (RC.missing) return `<p class="warn-note">Run the Student Records SQL (E276C) in Supabase to turn this on.</p>`;
+  const list = RC.list = rcList(), n = k => list.filter(c => c.st === k).length;
+  const pick = list.filter(c => RC.show === "all" || c.st === RC.show), tick = list.filter(c => RC.sel.has(c.s.id));
+  const nReady = n("ready") + list.filter(c => c.st === "pending" && c.changed && c.ready).length, nSign = (tick.length ? tick : list).filter(c => c.st === "pending" && !c.changed).length;
+  const nPrint = (tick.length ? tick : pick).filter(c => c.rec).length, nRemind = (tick.length ? tick : pick).filter(c => c.st === "incomplete").length;
+  return `<div class="gr-stats rc-stats">${[["Incomplete", n("incomplete")], ["Ready", n("ready")], ["Pending signature", n("pending")], ["Finalized", n("final")]].map(([l, x]) => `<div class="gr-stat"><small>${l}</small><b>${x}</b></div>`).join("")}</div>
+    <div class="mat-tools"><div class="tabs" role="group" aria-label="Show">${[["all", `All · ${list.length}`], ...Object.entries(RC_ST).map(([k, [l]]) => [k, l])].map(([k, l]) => `<button type="button" data-rcshow="${k}" aria-pressed="${RC.show === k}">${l}</button>`).join("")}</div>
+      ${edit ? `<button class="primary" type="button" id="rc-gen"${nReady ? "" : " disabled"}>Generate all ready E276C${nReady ? ` (${nReady})` : ""}</button>
+        <button class="ghost" type="button" id="rc-sign"${nSign ? "" : " disabled"}>Sign${tick.length ? " ticked" : ""}${nSign ? ` (${nSign})` : ""}</button>
+        <button class="ghost" type="button" id="rc-remind"${nRemind ? "" : " disabled"}>Send reminders${nRemind ? ` (${nRemind})` : ""}</button>` : ""}
+      <button class="ghost" type="button" id="rc-print"${nPrint ? "" : " disabled"}>Print${nPrint ? ` (${nPrint})` : ""}</button></div>
+    <div class="ov-tablewrap gr-scroll"><table class="gr-grid rc-grid"><thead><tr><th class="gr-name">${edit ? `<input type="checkbox" id="rc-all" aria-label="Tick everyone shown"${pick.length && pick.every(c => RC.sel.has(c.s.id)) ? " checked" : ""}> ` : ""}Student</th><th>Theory hours</th><th>Module quizzes</th><th>Final exam</th><th>Final grade</th><th>Record status</th></tr></thead>
+      <tbody>${pick.map(c => `<tr><td class="gr-name">${edit ? `<input type="checkbox" data-rcsel="${esc(c.s.id)}" aria-label="Tick ${esc(c.s.first_name)}"${RC.sel.has(c.s.id) ? " checked" : ""}> ` : ""}<button class="doc__name" type="button" data-rcopen="${esc(c.s.id)}">${esc(c.s.last_name + ", " + c.s.first_name)}</button></td>
+        <td class="${c.got >= c.need - 0.001 && c.need ? "pass" : ""}">${wsHrs(c.got)} / ${wsHrs(c.need || WS_HRS.theory)}</td><td class="${c.passed === 17 ? "pass" : ""}">${c.passed} / 17</td>
+        <td class="${c.fs != null ? (c.fs >= QZ_PASS ? "pass" : "fail") : ""}">${qzPct(c.fs)}</td><td>${qzPct(c.overall)}</td>
+        <td><span class="pill ${RC_ST[c.st][1]}">${RC_ST[c.st][0]}</span>${c.changed ? ` <span class="pill hold" title="Attendance or grades changed after this record was ${c.st === "final" ? "signed" : "generated"}">Changed</span>` : ""}</td></tr>`).join("")
+        || `<tr><td colspan="6" class="small-note">${list.length ? "No students match." : "No paid students on this start date and schedule."}</td></tr>`}</tbody></table></div>
+    <p class="small-note">Click a name to review the record. Theory hours come from the published Program Schedule and attendance (a make-up covers the earliest missed day; Zoom days count once verified). Test scores are the official quiz scores; Final Grade is the average of the 17 module quizzes. Records are drafts until an instructor signs them. The Social Security number box is left blank to fill in by hand.</p>`;
+}
+function wireRecords(w, edit) {
+  const list = RC.list, again = async msg => { await rcLoad(true); if (msg) toast(msg); renderWorkspace(); };
+  const tick = () => list.filter(c => RC.sel.has(c.s.id)), pick = () => list.filter(c => RC.show === "all" || c.st === RC.show), scope = () => tick().length ? tick() : list;
+  w.querySelectorAll("[data-rcshow]").forEach(b => b.onclick = () => { RC.show = b.dataset.rcshow; renderWorkspace(); });
+  w.querySelectorAll("[data-rcsel]").forEach(x => x.onchange = () => { x.checked ? RC.sel.add(x.dataset.rcsel) : RC.sel.delete(x.dataset.rcsel); renderWorkspace(); });
+  if ($("rc-all")) $("rc-all").onchange = e => { pick().forEach(c => e.target.checked ? RC.sel.add(c.s.id) : RC.sel.delete(c.s.id)); renderWorkspace(); };
+  w.querySelectorAll("[data-rcopen]").forEach(b => b.onclick = () => rcDrawer(list.find(c => c.s.id === b.dataset.rcopen), edit));
+  if ($("rc-gen")) $("rc-gen").onclick = async () => {
+    const go = list.filter(c => c.ready && (c.st === "ready" || (c.st === "pending" && c.changed)));
+    if (!go.length || !(await askConfirm({ title: `Generate ${go.length} E276C ${go.length === 1 ? "record" : "records"}?`, text: "Each record is saved as it is now and waits for an instructor's signature. Nothing is final until it's signed.", ok: "Generate" }))) return;
+    const r = await rcSave(go); again(`${r.done} ${r.done === 1 ? "record" : "records"} ready to sign.${r.err ? " " + r.err : ""}`);
+  };
+  if ($("rc-sign")) $("rc-sign").onclick = async () => { const n = await rcSign(scope().filter(c => c.st === "pending" && !c.changed)); if (n !== null) again(`${n} ${n === 1 ? "record" : "records"} signed and locked.`); };
+  if ($("rc-remind")) $("rc-remind").onclick = () => { const inc = (tick().length ? tick() : pick()).filter(c => c.st === "incomplete").map(c => c.s); remindDrawer(inc, inc); };
+  if ($("rc-print")) $("rc-print").onclick = () => rcPrint((tick().length ? tick() : pick()).filter(c => c.rec).map(c => c.rec));
+}
+async function rcSave(cs) {
+  const rows = cs.map(c => ({ student_id: c.s.id, cohort_id: ATTN.cohort, track: ATTN.track, data: c.data }));
+  const { error } = await sb.from("e276c_records").upsert(rows, { onConflict: "student_id,cohort_id" });
+  return error ? { done: 0, err: errText(error) } : { done: rows.length };
+}
+// Instructor e-signature: the typed name, date and time go on every page and the record locks.
+async function rcSign(cs) {
+  if (!cs.length) return null;
+  const name = await askText({ title: cs.length === 1 ? `Sign ${cs[0].s.first_name} ${cs[0].s.last_name}'s E276C?` : `Sign ${cs.length} E276C records?`,
+    text: `By signing you confirm, as the instructor, that you reviewed the dates, hours, initials and scores${cs.length === 1 ? "" : " on each record"} and that they're correct.\nYour name, today's date and the time go on every page, and the record locks. Only an admin can unlock it, with a reason.`,
+    label: "Type your full name to sign", value: (S.me && S.me.full_name) || "", rows: 1, ok: "Sign", need: "Type your full name to sign." });
+  if (!name) return null;
+  let n = 0; const bad = [];
+  for (const c of cs) { const { error } = await sb.rpc("e276c_sign", { p_id: c.rec.id, p_name: name }); if (error) bad.push(`${c.s.first_name} ${c.s.last_name}: ${errText(error)}`); else n++; }
+  if (bad.length) toast(`${bad.length} not signed: ${bad.slice(0, 2).join("; ")}`);
+  return n;
+}
+function rcDrawer(c, edit) {
+  if (!c) return;
+  const r = c.rec, view = r ? r.data : c.data, st = RC_ST[c.st];   // a saved record shows what was saved
+  const when = x => x ? fmtDate(x) : "–";
+  const signedAt = r && r.signed_at ? new Date(r.signed_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " PT" : "";
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">E276C · ${esc(c.s.first_name + " " + c.s.last_name)}</h2><p><span class="pill ${st[1]}">${st[0]}</span>${r && r.status === "final" ? ` Signed by ${esc(r.signer_name)} · ${esc(signedAt)}` : r ? ` Generated ${esc(fmtDate(String(r.generated_at).slice(0, 10)))} by ${esc(r.generated_by)}` : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db">
+      ${c.issues.length ? `<section><h3>${c.st === "incomplete" ? "Not ready yet" : "Not ready any more"}</h3><ul class="rc-issues">${c.issues.map(t => `<li>${esc(t)}</li>`).join("")}</ul></section>` : ""}
+      ${c.changed ? `<p class="warn-note">Attendance or grades changed after this record was ${r.status === "final" ? "signed. The signed record below is what's on file; an admin can unlock it to update it" : "generated. Regenerate it before signing"}.</p>` : ""}
+      <section><div class="rc-sum">${[["Start date", when(view.start)], ["Completion date", when(view.completion)], ["Theory hours", wsHrs(view.hours)], ["Final exam", qzPct(view.final_exam)], ["Final grade", qzPct(view.final_grade)]].map(([l, v]) => `<div><small>${l}</small><b>${esc(v)}</b></div>`).join("")}</div></section>
+      <section><table class="ledger-table rc-mods"><thead><tr><th>Module</th><th>Hours</th><th>Completed</th><th>Initials</th><th>Test score</th></tr></thead><tbody>
+        ${MODULES.map((t, i) => { const x = view.rows["m" + (i + 1)] || {}, subs = rcSubs(i + 1).map(l => view.rows[(i + 1) + l]).filter(Boolean);
+          return `<tr><td>${i + 1}. ${esc(t)}<small class="rc-sub">${subs.length}/${rcSubs(i + 1).length} topics dated</small></td><td>${x.h != null ? wsHrs(x.h) : "–"}</td><td>${x.d ? esc(fmtDate(x.d, false)) : "–"}</td><td>${esc(x.i || "–")}</td><td class="${x.t != null ? (x.t >= QZ_PASS ? "pass" : "fail") : ""}">${qzPct(x.t)}</td></tr>`; }).join("")}
+      </tbody></table></section>
+      ${r && (r.history || []).length ? `<section><h3>History</h3><ul class="rc-issues">${r.history.map(h => `<li>Signed by ${esc(h.signer_name)} ${esc(fmtDate(String(h.signed_at).slice(0, 10)))}; unlocked by ${esc(h.unlocked_by)} ${esc(fmtDate(String(h.unlocked_at).slice(0, 10)))}: ${esc(h.reason)}</li>`).join("")}</ul></section>` : ""}
+      <p class="err" id="save-err" hidden></p>
+    </div>
+    <div class="df">
+      <button class="ghost" type="button" id="rc-prev">${r ? "Print or save as PDF" : "Preview the form"}</button>
+      ${edit && c.ready && (!r || (r.status === "pending" && c.changed)) ? `<button class="${r ? "ghost" : "primary"}" type="button" id="rc-one-gen">${r ? "Regenerate" : "Generate E276C"}</button>` : ""}
+      ${edit && r && r.status === "pending" && !c.ready ? `<button class="ghost" type="button" id="rc-one-del">Remove draft</button>` : ""}
+      ${edit && r && r.status === "pending" && !c.changed ? `<button class="primary" type="button" id="rc-one-sign">Sign</button>` : ""}
+      ${isAdmin() && r && r.status === "final" ? `<button class="ghost" type="button" id="rc-one-unlock">Unlock</button>` : ""}
+    </div></div>`;
+  const again = async msg => { closeDrawer(); await rcLoad(true); toast(msg); renderWorkspace(); };
+  const fail = e => { const er = $("save-err"); er.hidden = false; er.textContent = errText(e); };
+  $("rc-prev").onclick = () => rcPrint([r || { status: "preview", data: c.data }]);
+  if ($("rc-one-gen")) $("rc-one-gen").onclick = async () => { const x = await rcSave([c]); x.err ? fail(x.err) : again("Saved. It's waiting for an instructor's signature."); };
+  if ($("rc-one-del")) $("rc-one-del").onclick = async () => { if (!(await askConfirm({ title: "Remove this draft?", text: "The record isn't ready any more. You can generate it again once it is.", ok: "Remove" }))) return; const { error } = await sb.from("e276c_records").delete().eq("id", r.id); error ? fail(error) : again("Draft removed."); };
+  if ($("rc-one-sign")) $("rc-one-sign").onclick = async () => { const n = await rcSign([c]); if (n) again("Signed and locked."); };
+  if ($("rc-one-unlock")) $("rc-one-unlock").onclick = async () => {
+    const why = await askText({ title: "Unlock this signed E276C?", text: "It goes back to Pending signature and has to be signed again. The old signature and your reason are kept in its history.", label: "Reason", ok: "Unlock" });
+    if (!why) return; const { error } = await sb.rpc("e276c_unlock", { p_id: r.id, p_reason: why }); error ? fail(error) : again("Unlocked. Regenerate it if needed, then sign it again.");
+  };
+}
+// Print on the official form. Positions are in pixels of the 2125 x 2750 page images (250 per inch).
+const rcK = m => ["m" + m, ...rcSubs(m).map(l => m + l)];
+const RC_PAGES = [
+  { y: [1184, 1275, 1364, 1451, 1539, 1626, 1714, 1803, 1892, 1979, 2066, 2162], k: [...rcK(1), ...rcK(2)], x: [85, 249, 420, 593, 1853, 2055] },
+  { y: [402, 492, 581, 668, 755, 842, 929, 1026, 1115, 1202, 1289, 1376, 1464, 1552, 1641, 1729, 1816, 1903, 1991, 2080, 2167, 2255, 2344, 2432, 2519, 2607], k: [3, 4, 5, 6, 7].flatMap(rcK), x: [85, 250, 421, 593, 1853, 2055], top: [194, 287], tx: [80, 860, 1852, 2055] },
+  { y: [397, 487, 576, 663, 750, 837, 924, 1011, 1099, 1186, 1273, 1361, 1450, 1576, 1663, 1750, 1837, 1924, 2019, 2108, 2197, 2284, 2371, 2459, 2545], k: [...rcK(8), ...rcK(9), "m10", ..."ABCDE".split("").map(l => "10" + l)], x: [85, 250, 420, 593, 1852, 2055], top: [189, 281], tx: [80, 860, 1852, 2055] },
+  { y: [391, 478, 566, 654, 739, 826, 913, 997, 1083, 1169, 1256, 1341, 1426, 1513, 1600, 1851, 1987, 2123, 2227, 2332, 2435, 2540], k: ["", "10F", "10G", "10H", ...rcK(11), ...rcK(12), "m13", "", ...rcSubs(13).map(l => "13" + l)], x: [75, 261, 432, 603, 1841, 2055], top: [189, 279], tx: [75, 849, 1841, 2055] },
+  { y: [402, 492, 581, 668, 755, 843, 930, 1016, 1104, 1193, 1281, 1369, 1456, 1543, 1630, 1719, 1808, 1895, 1982, 2069, 2156, 2243, 2332, 2421], k: [14, 15, 16, 17].flatMap(rcK), x: [75, 261, 432, 603, 1841, 2055], top: [194, 287], tx: [75, 849, 1841, 2055] }];
+function rcPrint(recs) {
+  if (!recs.length) return;
+  const base = new URL("assets/forms/", location.href).href;
+  const md = x => { if (!x) return ""; const [y, m, d] = x.split("-"); return `${m}/${d}/${y}`; }, mdy = x => { const v = md(x); return v ? v.slice(0, 6) + v.slice(8) : ""; };
+  const box = (x0, y0, x1, y1, t, cls = "") => t == null || t === "" ? "" : `<span class="${cls}" style="left:${(x0 / 21.25).toFixed(3)}%;top:${(y0 / 27.5).toFixed(3)}%;width:${((x1 - x0) / 21.25).toFixed(3)}%;height:${((y1 - y0) / 27.5).toFixed(3)}%">${esc(t)}</span>`;
+  const val = (x0, y0, x1, y1, t, cls = "v") => box(x0, y0 + (y1 - y0) * 0.42, x1, y1, t, cls);
+  const pages = recs.map(r => {
+    const D = r.data, fin = r.status === "final", sig = fin ? `/s/ ${r.signer_name}` : "", name = fin ? r.signer_name : "";
+    const sday = fin ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(r.signed_at)) : "";
+    const pct = x => x == null ? "" : qzTrunc(x) + "%";
+    return RC_PAGES.map((P, pi) => {
+      let h = pi === 0
+        ? val(80, 434, 859, 531, D.name) + val(1476, 434, 1759, 531, md(D.start)) + val(1759, 434, 2060, 531, md(D.completion))
+          + val(80, 531, 859, 624, sig, "v sig") + val(859, 531, 1476, 624, name) + val(1476, 531, 1759, 624, md(sday)) + val(1759, 531, 2060, 624, pct(D.final_grade))
+        : val(P.tx[0], P.top[0], P.tx[1], P.top[1], D.name) + val(P.tx[1], P.top[0], P.tx[2], P.top[1], sig, "v sig") + val(P.tx[2], P.top[0], P.tx[3], P.top[1], md(sday));
+      P.k.forEach((k, i) => { const v = k && D.rows[k]; if (!v) return; const y0 = P.y[i], y1 = P.y[i + 1], x = P.x;
+        h += box(x[0], y0, x[1], y1, v.h != null ? wsHrs(v.h) : "") + box(x[1], y0, x[2], y1, mdy(v.d)) + box(x[2], y0, x[3], y1, v.i) + box(x[4], y0, x[5], y1, pct(v.t)); });
+      return `<div class="pg"><img src="${base}276c-${pi + 1}.png" alt="">${fin ? "" : `<div class="wm">${r.status === "preview" ? "PREVIEW" : "DRAFT"} · NOT SIGNED</div>`}${h}</div>`;
+    }).join("");
+  }).join("");
+  const one = recs.length === 1 ? recs[0].data.name : `${recs.length} students`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>E276C · ${esc(one)}</title><style>
+  @page{size:letter;margin:0}*{box-sizing:border-box}body{margin:0;background:#8a94a3;font-family:Arial,Helvetica,sans-serif}
+  .bar{position:sticky;top:0;z-index:2;background:#fff;padding:10px 14px;font:13px "Segoe UI",Arial,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+  .pg{position:relative;width:8.5in;height:11in;margin:14px auto;background:#fff;overflow:hidden;break-after:page}.pg:last-child{break-after:auto}
+  .pg img{position:absolute;left:0;top:0;width:100%;height:100%}
+  .pg span{position:absolute;display:flex;align-items:center;justify-content:center;font-size:10pt;color:#111;white-space:nowrap;overflow:hidden}
+  .pg span.v{justify-content:flex-start;padding-left:.08in;font-size:11pt}.pg span.sig{font-family:"Segoe Script","Lucida Handwriting","Brush Script MT",cursive;font-size:12pt;color:#0b2a6b}
+  .wm{position:absolute;left:-10%;right:-10%;top:46%;text-align:center;transform:rotate(-32deg);font:700 54pt Arial,sans-serif;color:rgba(190,20,20,.16);pointer-events:none}
+  @media print{body{background:#fff}.bar{display:none}.pg{margin:0}}</style></head><body>
+  <div class="bar"><button onclick="print()">Print or save as PDF</button> CDPH 276C · ${esc(one)} · Print at 100% (Actual size) on letter paper.${recs.some(r => r.status !== "final") ? " Unsigned records print as drafts." : ""}</div>${pages}</body></html>`;
+  const win = window.open("", "_blank"); if (!win) { toast("Allow pop-ups for the tracker to open the E276C."); return; }
   win.document.open(); win.document.write(html); win.document.close();
 }
 
@@ -4421,7 +4647,7 @@ async function loadAttDays() {
 }
 async function loadAttRecs() {
   if (!ATTN.cohort) { ATTN.recs = []; return; }
-  const { data, error } = await sb.from("attendance").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track);
+  const { data, error } = await pagedRows(() => sb.from("attendance").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).order("id"));   // 34 students x 31 days passes 1,000
   ATTN.recs = data || []; ATTN.missing = !!error;
 }
 // The attendance sheet: one block per clinical facility, students down the side, class days across the top
