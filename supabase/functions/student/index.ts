@@ -9,6 +9,7 @@
 //   POST upload   multipart: requirement, file   a requirement document into its Google Drive folder
 //   POST receipt  multipart: file, amount, method, paid_on, note   a payment receipt into the Payment receipts folder
 //   POST checkin              check in to today's online class (theory or make-up) and get the Zoom link
+//   POST material { id }      open a program material: a one-hour link to an uploaded file, or its web link
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -125,11 +126,13 @@ async function dashboard(req: Request) {
     s.cohort_id ? db.from("class_days").select("day, kind, label, detail").eq("cohort_id", s.cohort_id).eq("track", track).order("day") : Promise.resolve({ data: [] }),
     s.cohort_id && s.site_id && s.schedule ? db.from("classrooms").select("link, code").eq("cohort_id", s.cohort_id).eq("site_id", s.site_id).eq("schedule", s.schedule).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const [{ data: att }, { data: attCfg }, { data: prog }] = await Promise.all([
+  const [{ data: att }, { data: attCfg }, { data: prog }, { data: mats }] = await Promise.all([
     db.from("attendance").select("day, kind, status, source, checked_in_at, note").eq("student_id", s.id),   // empty until the attendance SQL is run
     db.from("settings").select("value").eq("key", "attendance").maybeSingle(),
     // The published Program Schedule for this start date and schedule (empty until the Academic Workspace SQL is run)
-    s.cohort_id ? db.from("program_schedules").select("version, published, published_at").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null })]);
+    s.cohort_id ? db.from("program_schedules").select("version, published, published_at").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null }),
+    // Program Materials for this student's program (empty until the Program Materials SQL is run)
+    db.from("materials").select("*").in("program", [s.program, "all"]).eq("archived", false).order("sort").order("id")]);
   const { data: annEnds } = await db.from("announcements").select("id, ends_on");
   const endsOf = new Map((annEnds ?? []).map(a => [a.id, a.ends_on]));
 
@@ -193,6 +196,9 @@ async function dashboard(req: Request) {
       today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn ? (String(cfgA.zoom_url || "") || null) : null } : null },
     schedule: prog && prog.version > 0 && Array.isArray(prog.published) && !s.withdrawn && !s.dropped
       ? { version: prog.version, published_at: prog.published_at, items: prog.published } : null,
+    // Only what's published (or scheduled and due) and meant for this student. Uploaded files open through POST material.
+    materials: s.withdrawn || s.dropped ? [] : (mats ?? []).filter(m => materialFor(m, s)).map(m => ({ id: m.id, section: m.section, module: m.module, topic: m.topic,
+      kind: m.kind, title: m.title, description: m.description, url: m.file_path ? null : m.url, file: m.file_path ? (m.file_name || "File") : null, size: m.file_size })),
     today: t,
   });
 }
@@ -327,6 +333,29 @@ async function checkin(req: Request) {
   return json(req, { ok: true, zoom: String(c.zoom_url || "") || null });
 }
 
+// ---------------------------------------------------------------- program materials
+// A material is for this student when it's published (or scheduled and its time has come), in their program
+// (or all programs), and meant for the whole program, their start date, or them by name.
+function materialFor(m: Record<string, unknown>, s: Record<string, unknown>) {
+  const live = m.status === "published" || (m.status === "scheduled" && !!m.publish_at && Date.parse(String(m.publish_at)) <= Date.now());
+  if (!live || m.archived || (m.program !== "all" && m.program !== s.program)) return false;
+  if (m.audience === "cohorts") return ((m.cohort_ids as number[]) ?? []).includes(Number(s.cohort_id));
+  if (m.audience === "students") return ((m.student_ids as string[]) ?? []).includes(String(s.id));
+  return true;
+}
+// Open an uploaded material: a link that works for one hour, only if the material is for this student.
+async function material(req: Request) {
+  const s = await me(req);
+  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
+  const { id } = await req.json().catch(() => ({}));
+  const { data: m } = await db.from("materials").select("*").eq("id", Number(id) || 0).maybeSingle();
+  if (!m || !materialFor(m, s)) throw new HttpError(404, "That material isn't available.");
+  if (!m.file_path) return json(req, { url: m.url });
+  const { data, error } = await db.storage.from("materials").createSignedUrl(m.file_path, 3600, { download: false });
+  if (error || !data) throw new HttpError(502, "We couldn't open that file. Please try again.");
+  return json(req, { url: data.signedUrl });
+}
+
 async function profile(req: Request) {
   const s = await me(req);
   const d = await req.json().catch(() => ({}));
@@ -388,6 +417,7 @@ Deno.serve(async (req) => {
     if (route === "upload" && req.method === "POST") return await upload(req);
     if (route === "receipt" && req.method === "POST") return await receipt(req);
     if (route === "checkin" && req.method === "POST") return await checkin(req);
+    if (route === "material" && req.method === "POST") return await material(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;

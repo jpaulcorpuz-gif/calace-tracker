@@ -511,8 +511,39 @@
     $("lms-back").onclick = () => { LMSV = ""; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); };
     const td = document.querySelector(".ps-day.today"); if (td && td.scrollIntoView) td.scrollIntoView({ block: "center" });
   }
+  // Program Materials lists: [title, which materials, note]
+  const MODULES = ["Introduction", "Patient Rights", "Interpersonal Skills", "Prevention and Management of Catastrophe and Unusual Occurrences", "Body Mechanics", "Medical and Surgical Asepsis", "Weights and Measures", "Patient Care Skills", "Patient Care Procedures", "Vital Signs", "Nutrition", "Emergency Procedures", "Long-Term Care Patient", "Rehabilitative Nursing", "Observation and Charting", "Death and Dying", "Abuse"];
+  const LMS_LISTS = {
+    modules: ["Modules", m => m.section === "module" || m.section === "final", ""],
+    slides: ["Slides", m => m.kind === "slides", ""],
+    videos: ["Learning Videos", m => m.kind === "video", ""],
+    reviewers: ["Reviewers", m => m.section === "reviewers", "Practice materials to help you study. They aren't graded and don't count toward your grade."],
+    resources: ["Resources", m => ["live", "general", "additional"].includes(m.section), ""],
+  };
+  const MAT_SEC = { live: "Live classes & Zoom", general: "Program resources", reviewers: "Reviewers", final: "Final examination", additional: "Additional resources" };
+  const MAT_KIND = { slides: ["Slides", "slides"], reading: ["Reading", "book"], video: ["Video", "play"], link: ["Link", "link"], file: ["File", "folder"] };
+  function lmsList(v) {
+    const [title, pick, note] = LMS_LISTS[v], all = (DATA.materials || []).filter(pick);
+    const groupOf = m => m.section === "module" ? `Module ${m.module}: ${MODULES[m.module - 1] || ""}` : MAT_SEC[m.section] || "";
+    const order = m => m.section === "module" ? m.module : m.section === "final" ? 100 : ["live", "general", "reviewers", "additional"].indexOf(m.section) - 10;
+    const groups = [...new Set(all.slice().sort((a, b) => order(a) - order(b)).map(groupOf))];
+    const host = u => { try { const h = new URL(u).hostname.replace(/^www\./, ""); return /youtu/.test(h) ? "YouTube" : /docs\.google|drive\.google/.test(h) ? "Google Drive" : h; } catch (e) { return ""; } };
+    const row = m => `<li><button type="button" class="mat-item" data-mid="${m.id}">${svg((MAT_KIND[m.kind] || MAT_KIND.link)[1])}<span><b>${esc(m.title)}</b><small>${esc((MAT_KIND[m.kind] || MAT_KIND.link)[0])}${m.topic ? " · " + esc(m.topic) : ""} · ${m.file ? esc(m.file) : esc(host(m.url))}</small>${m.description ? `<em>${esc(m.description)}</em>` : ""}</span></button></li>`;
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+      <div class="card"><h2>${esc(title)}</h2>${note ? `<p class="muted">${esc(note)}</p>` : ""}
+      ${groups.map(g => `<section class="mat-grp"><h3>${esc(g)}</h3><ul>${all.filter(m => groupOf(m) === g).map(row).join("")}</ul></section>`).join("") || `<p class="muted">Nothing posted yet.</p>`}</div>`);
+    $("lms-back").onclick = () => { LMSV = ""; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    document.querySelectorAll("[data-mid]").forEach(b => b.onclick = async () => {
+      const m = all.find(x => x.id === +b.dataset.mid); if (!m) return;
+      if (m.url) { window.open(m.url, "_blank", "noopener"); return; }
+      const win = window.open("", "_blank");   // open now so the browser doesn't block it while the link is made
+      try { const r = await api("material", { method: "POST", body: JSON.stringify({ id: m.id }) }); if (win) win.location = r.url; else window.open(r.url, "_blank", "noopener"); }
+      catch (e) { if (win) win.close(); toast(e.message); }
+    });
+  }
   function lms() {
     if (LMSV === "schedule" && DATA.schedule) return lmsSchedule();
+    if (LMS_LISTS[LMSV]) return lmsList(LMSV);
     const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
     const theory = days.filter(d => d.kind === "theory"), present = theory.filter(d => d.status === "present").length;
     const theoryHrs = { theory: 60, ...((A.hours) || {}) }.theory, done = theory.length ? Math.round(present * theoryHrs / theory.length * 10) / 10 : 0;
@@ -522,16 +553,17 @@
         : T.checked_in && T.zoom ? `<a class="btn zoom big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("play")}Join Zoom</a>`
         : T.checked_in ? `<p class="okc"><b>You're checked in.</b> The Zoom link isn't posted yet.</p>`
         : `<button class="btn primary big" type="button" data-go="attendance">${svg("check")}Check in for today</button>`}</div>`;
-    // [title, icon, tab it opens (null = coming soon), live line]
+    // [title, icon, tab it opens (null = coming soon, "" = nothing posted yet), live line]
+    const matTile = (t, ic, v) => { const n = (DATA.materials || []).filter(LMS_LISTS[v][1]).length; return [t, ic, n ? "lms:" + v : "", n ? `${n} ${n === 1 ? "item" : "items"}` : ""]; };
     const tiles = [
-      ["Modules", "book"], ["Slides", "slides"], ["Quizzes", "quiz"],
+      matTile("Modules", "book", "modules"), matTile("Slides", "slides", "slides"), ["Quizzes", "quiz"],
       ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
-      ["Grades", "grad"], ["Reviewers", "review"], ["Resources", "folder"],
-      DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], ["Learning Videos", "play"], ["Members", "people"],
+      ["Grades", "grad"], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
+      DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], matTile("Learning Videos", "play", "videos"), ["Members", "people"],
     ];
     const tile = ([t, ic, go, live]) => go
       ? `<button type="button" class="lms-tile" ${go.startsWith("lms:") ? `data-lmsv="${go.slice(4)}"` : `data-go="${go}"`}>${svg(ic)}<b>${esc(t)}</b>${live ? `<small>${esc(live)}</small>` : ""}</button>`
-      : `<div class="lms-tile off" aria-disabled="true">${svg(ic)}<b>${esc(t)}</b><small>Coming soon</small></div>`;
+      : `<div class="lms-tile off" aria-disabled="true">${svg(ic)}<b>${esc(t)}</b><small>${go === "" ? "Nothing posted yet" : "Coming soon"}</small></div>`;
     pane(`${todayCard}<div class="card"><h2>Learning Management System</h2><p class="muted">Your class materials, quizzes, grades and attendance in one place.</p>
       <div class="lms-tiles">${tiles.map(tile).join("")}</div></div>`);
     document.querySelectorAll("[data-lmsv]").forEach(b => b.onclick = () => { LMSV = b.dataset.lmsv; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); });

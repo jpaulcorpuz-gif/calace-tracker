@@ -85,6 +85,7 @@ function pageAllowed(p) {
   if (p === "attendance") return can("training");
   if (p === "lms") return can("training") || can("cna");
   if (p === "workspace") return can("training");
+  if (p === "materials") return can("training");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -156,7 +157,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -456,7 +457,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -505,6 +506,7 @@ function renderHeader() {
     attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
     lms: ["Learning Management System", "Everything academic for one program and start date: materials, attendance, members, grades and messages."],
     workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
+    materials: ["Program Materials", "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -512,7 +514,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3407,7 +3409,7 @@ function renderLms() {
   const nAnn = (S.announcements || []).filter(a => (!a.ends_on || a.ends_on >= ISO_TODAY) && a.starts_on <= ISO_TODAY).length;
   // [key, title, what it holds, icon, page it opens (null = not built yet), live line]
   const cards = [
-    ["materials", "Program Materials", "Modules, slides, quizzes, reviewers", "book", null],
+    ["materials", "Program Materials", "Modules, slides, quizzes, reviewers", "book", pageAllowed("materials") ? "materials" : null, S.materials ? `${S.materials.filter(m => !m.archived && (m.program === ATTN.program || m.program === "all")).length} materials` : ""],
     ["attendance", "Attendance", "Theory, clinicals, make-up, Zoom", "attend", pageAllowed("attendance") ? "attendance" : null, coh ? nStu : ""],
     ["members", "Members", "Students and instructors", "users", null, coh ? nStu : ""],
     ["grades", "Grades", "Gradebook and attempts", "award", null],
@@ -3763,6 +3765,168 @@ function wsPrint(sc) {
   </tbody></table><p class="foot">Theory ${tot("theory")} hours · Clinical ${tot("clin")} hours${row.template_name ? ` · From ${esc(row.template_name)}` : ""} · Printed ${esc(fmtDate(ISO_TODAY))}</p></body></html>`;
   const win = window.open("", "_blank"); if (!win) { toast("Allow pop-ups for the tracker to preview the schedule."); return; }
   win.document.open(); win.document.write(html); win.document.close();
+}
+
+/* ---------------- Program Materials (LMS) ----------------
+   Links (Google Drive, Slides, YouTube, any page) and uploaded files, by section and module, for a whole program,
+   chosen start dates or chosen students. Draft, published, or scheduled. Reviewers are practice only (never graded).
+   Uses the "Attendance & exams" (training) permission: view to see, edit to change. */
+ICONS.play = '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>';
+const MAT = { q: "", show: "all", open: new Set(["sec:module"]), missing: false };
+const MODULES = ["Introduction", "Patient Rights", "Interpersonal Skills", "Prevention and Management of Catastrophe and Unusual Occurrences", "Body Mechanics", "Medical and Surgical Asepsis", "Weights and Measures", "Patient Care Skills", "Patient Care Procedures", "Vital Signs", "Nutrition", "Emergency Procedures", "Long-Term Care Patient", "Rehabilitative Nursing", "Observation and Charting", "Death and Dying", "Abuse"];
+const MAT_SECTIONS = [["live", "Live Classes & Zoom"], ["general", "General Program Resources"], ["module", "Modules 1–17"], ["reviewers", "Reviewers"], ["final", "Final Examination"], ["additional", "Additional Resources"]];
+const MAT_KINDS = [["slides", "Presentation slides"], ["reading", "Reading material"], ["video", "Video"], ["link", "Link"], ["file", "File"]];
+const MAT_ICON = { slides: "laptop", reading: "book", video: "play", link: "link", file: "file" };
+const MAT_MAX = 25 * 1024 * 1024;
+const matLive = m => !m.archived && (m.status === "published" || (m.status === "scheduled" && new Date(m.publish_at) <= new Date()));
+const matWhen = iso => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const matStatus = m => m.status === "draft" ? ["Draft", "due"] : m.status === "scheduled" && !matLive(m) ? [`Shows ${matWhen(m.publish_at)}`, "go"] : ["Published", "ok"];
+const matHost = u => { try { const h = new URL(u).hostname.replace(/^www\./, ""); return /youtube\.com|youtu\.be/.test(h) ? "YouTube" : /docs\.google\.com/.test(h) ? (/\/presentation\//.test(u) ? "Google Slides" : /\/document\//.test(u) ? "Google Docs" : /\/spreadsheets\//.test(u) ? "Google Sheets" : "Google Docs") : /drive\.google\.com/.test(h) ? "Google Drive" : /zoom\.us/.test(h) ? "Zoom" : h; } catch (e) { return ""; } };
+const matSize = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+// Can students on this start date see it? (whole program, this start date, or any of its students)
+const matSees = (m, cohortId) => m.audience === "program" || (m.audience === "cohorts" && (m.cohort_ids || []).includes(cohortId))
+  || (m.audience === "students" && S.students.some(s => s.cohort_id === cohortId && (m.student_ids || []).includes(s.id)));
+const matAudience = m => m.audience === "program" ? (m.program === "all" ? "All programs" : "Whole program") : m.audience === "cohorts" ? `${(m.cohort_ids || []).length} ${(m.cohort_ids || []).length === 1 ? "start date" : "start dates"}` : `${(m.student_ids || []).length} ${(m.student_ids || []).length === 1 ? "student" : "students"}`;
+async function matLoad() { const { data, error } = await sb.from("materials").select("*").order("sort").order("id"); MAT.missing = !!error; S.materials = data || []; }
+async function matOpen(m) {
+  if (m.url && !m.file_path) { window.open(m.url, "_blank", "noopener"); return; }
+  const win = window.open("", "_blank");   // open first so the pop-up isn't blocked while the link is made
+  const { data, error } = await sb.storage.from("materials").createSignedUrl(m.file_path, 3600);
+  if (error || !data) { if (win) win.close(); toast(errText(error || new Error("Couldn't open the file."))); return; }
+  if (win) win.location = data.signedUrl; else window.open(data.signedUrl, "_blank", "noopener");
+}
+async function renderMaterials() {
+  const w = $("wrap"); if (!w || S.page !== "materials") return;
+  const { coh } = lmsCohorts(), edit = can("training", 2), prog = ATTN.program;
+  if (!S.materials) { w.innerHTML = `<div class="mat-page"><p class="small-note">Loading…</p></div>`; await matLoad(); if (S.page !== "materials") return; }
+  const q = MAT.q.trim().toLowerCase();
+  const mine = S.materials.filter(m => !m.archived && (m.program === prog || m.program === "all"));
+  const list = mine.filter(m => !q || [m.title, m.description, m.topic, m.file_name, m.url].some(x => String(x || "").toLowerCase().includes(q)))
+    .filter(m => MAT.show === "all" || (MAT.show === "live" ? matLive(m) : MAT.show === "draft" ? !matLive(m) : !!coh && matLive(m) && matSees(m, coh.id)));
+  const kOrder = k => MAT_KINDS.findIndex(x => x[0] === k);
+  const sorted = a => a.slice().sort((x, y) => (x.module || 0) - (y.module || 0) || String(x.topic || "").localeCompare(String(y.topic || "")) || kOrder(x.kind) - kOrder(y.kind) || x.sort - y.sort || x.id - y.id);
+  const row = m => { const [st, tone] = matStatus(m);
+    return `<li class="mat-row" data-mat="${m.id}"${edit ? ` tabindex="0" role="button"` : ""}><span class="mat-ic">${icon(MAT_ICON[m.kind] || "link")}</span>
+      <span class="mat-tx"><b>${esc(m.title)}</b><small>${esc(lab(MAT_KINDS, m.kind))} · ${m.file_path ? esc((m.file_name || "File") + (m.file_size ? " · " + matSize(m.file_size) : "")) : esc(matHost(m.url))} · ${esc(matAudience(m))}${m.program === "all" ? "" : ""}</small>${m.description ? `<small class="mat-desc">${esc(m.description)}</small>` : ""}</span>
+      <span class="pill ${tone}">${esc(st)}</span><button class="ghost mat-open" type="button" data-matopen="${m.id}">Open</button></li>`; };
+  const items = arr => arr.length ? `<ul class="mat-list">${sorted(arr).map(row).join("")}</ul>` : "";
+  const add = (sec, mod) => edit ? `<button class="lnk mat-add" type="button" data-matadd="${sec}"${mod ? ` data-matmod="${mod}"` : ""}>+ Add${mod ? ` to module ${mod}` : ""}</button>` : "";
+  const det = (key, head, body, n) => `<details class="mat-sec" data-open="${key}"${MAT.open.has(key) || q ? " open" : ""}><summary><span>${head}</span><span class="mat-n">${n}</span></summary><div class="mat-body">${body}</div></details>`;
+  const zoom = attCfg().zoom_url;
+  const secs = MAT_SECTIONS.map(([k, label]) => {
+    const inSec = list.filter(m => m.section === k);
+    if (k === "module") {
+      const mods = MODULES.map((name, i) => { const n = i + 1, arr = inSec.filter(m => m.module === n), topics = [...new Set(arr.map(m => m.topic).filter(Boolean))];
+        if (q && !arr.length) return "";
+        const body = (topics.length ? [null].concat(topics).map(tp => { const sub = arr.filter(m => (m.topic || null) === tp); return sub.length ? `${tp ? `<p class="mat-topic">${esc(tp)}</p>` : ""}${items(sub)}` : ""; }).join("") : items(arr)) || `<p class="small-note">Nothing here yet.</p>`;
+        return det("mod:" + n, `<b>Module ${n}</b> ${esc(name)}`, body + add("module", n), arr.length); }).join("");
+      return det("sec:module", `<b>${label}</b>`, mods || `<p class="small-note">No matches.</p>`, inSec.length);
+    }
+    const lead = k === "live" ? `<p class="mat-zoom">${icon("link")} Class Zoom link: ${zoom ? `<a href="${esc(zoom)}" target="_blank" rel="noopener">${esc(zoom)}</a>` : "not set"} <button class="lnk" type="button" data-page="attendance">Change it on Attendance</button></p>`
+      : k === "reviewers" ? `<p class="small-note">Practice only. Reviewers are never graded and don't count toward grades or the E276C.</p>` : "";
+    return det("sec:" + k, `<b>${label}</b>`, lead + (items(inSec) || `<p class="small-note">Nothing here yet.</p>`) + add(k), inSec.length);
+  }).join("");
+  const nLive = mine.filter(matLive).length, nDraft = mine.length - nLive;
+  w.innerHTML = `<div class="mat-page">
+    ${MAT.missing ? `<p class="warn-note">Run the Program Materials SQL in Supabase to turn on materials.</p>` : ""}
+    <div class="att-bar lms-bar">${lmsPicker()}</div>
+    <div class="mat-tools">${edit ? `<button class="primary" type="button" id="mat-new">+ Add material</button>` : ""}
+      <input type="search" id="mat-q" placeholder="Search materials" value="${esc(MAT.q)}" aria-label="Search materials">
+      <div class="tabs" role="group" aria-label="Show">${[["all", `All · ${mine.length}`], ["live", `Published · ${nLive}`], ["draft", `Not published · ${nDraft}`], ["sees", "What this start date sees"]].map(([k, l]) => `<button type="button" data-matshow="${k}" aria-pressed="${MAT.show === k}">${l}</button>`).join("")}</div></div>
+    ${secs}</div>`;
+  wireLmsPicker(renderMaterials);
+  w.querySelectorAll("details.mat-sec").forEach(d => d.addEventListener("toggle", () => { if (d.open) MAT.open.add(d.dataset.open); else MAT.open.delete(d.dataset.open); }));
+  w.querySelectorAll("[data-matshow]").forEach(b => b.onclick = () => { MAT.show = b.dataset.matshow; renderMaterials(); });
+  $("mat-q").oninput = e => { MAT.q = e.target.value; clearTimeout(MAT.t); MAT.t = setTimeout(() => { renderMaterials().then(() => { const i = $("mat-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 250); };
+  w.querySelectorAll("[data-matopen]").forEach(b => b.onclick = e => { e.stopPropagation(); matOpen(S.materials.find(m => m.id === +b.dataset.matopen)); });
+  if (!edit) return;
+  if ($("mat-new")) $("mat-new").onclick = () => matDrawer(null, { section: "module", module: 1 });
+  w.querySelectorAll("[data-matadd]").forEach(b => b.onclick = () => matDrawer(null, { section: b.dataset.matadd, module: b.dataset.matmod ? +b.dataset.matmod : null }));
+  w.querySelectorAll("[data-mat]").forEach(r => { const go = () => matDrawer(S.materials.find(m => m.id === +r.dataset.mat)); r.onclick = go; r.onkeydown = e => { if (e.key === "Enter" && e.target === r) go(); }; });
+}
+function matDrawer(m, d) {
+  const isNew = !m; m = m || { section: d.section, module: d.module, kind: d.section === "reviewers" ? "reading" : "slides", title: "", program: ATTN.program, audience: "program", cohort_ids: [], student_ids: [], status: "draft", sort: 0 };
+  const prog = m.program === "all" ? ATTN.program : m.program;
+  const cohorts = S.cohorts.filter(c => c.program === prog && (!c.archived || (m.cohort_ids || []).includes(c.id))).sort((a, b) => b.start_date.localeCompare(a.start_date));
+  const { coh } = lmsCohorts();
+  const studs = S.students.filter(s => (m.student_ids || []).includes(s.id) || (coh && s.cohort_id === coh.id && !s.withdrawn && !s.dropped)).sort((a, b) => a.last_name.localeCompare(b.last_name));
+  const topics = [...new Set((S.materials || []).filter(x => x.module === m.module && x.topic).map(x => x.topic))];
+  const dtLocal = iso => { const x = new Date(iso); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
+  const src = m.file_path ? "file" : "link";
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${isNew ? "Add material" : "Change material"}</h2><p>${isNew ? "A link or a file students open from their LMS" : esc(m.title)}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" id="matf" autocomplete="off"><section><div class="fg">
+      ${field("mt-title", "Title", m.title, "text", "w")}
+      ${sel("mt-sec", "Section", m.section, MAT_SECTIONS)}
+      ${sel("mt-mod", "Module", m.module || 1, MODULES.map((n, i) => [i + 1, `${i + 1}. ${n}`]))}
+      <div class="f" id="mt-topicf"><label for="mt-topic">Topic <small>(optional, groups items in the module)</small></label><input id="mt-topic" list="mt-topics" value="${esc(m.topic || "")}"><datalist id="mt-topics">${topics.map(t => `<option value="${esc(t)}">`).join("")}</datalist></div>
+      ${sel("mt-kind", "Type", m.kind, MAT_KINDS)}
+      <div class="f w"><span class="lbl">Where it is</span><div class="seg-mini mat-src" role="radiogroup"><label><input type="radio" name="mt-src" value="link"${src === "link" ? " checked" : ""}> A link</label><label><input type="radio" name="mt-src" value="file"${src === "file" ? " checked" : ""}> Upload a file</label></div></div>
+      <div class="f w" id="mt-linkf"><label for="mt-url">Link <small>(Google Drive, Slides, YouTube or any page; set Drive files to "Anyone with the link")</small></label><input id="mt-url" type="url" placeholder="https://" value="${esc(m.url || "")}"></div>
+      <div class="f w" id="mt-filef"><label for="mt-file">File <small>(up to 25 MB; for longer videos use YouTube or Drive)</small></label>${m.file_path ? `<p class="small-note">Now: ${esc(m.file_name || "file")}${m.file_size ? " · " + matSize(m.file_size) : ""}. Choose a file to replace it.</p>` : ""}<input id="mt-file" type="file"></div>
+      <div class="f w"><label for="mt-desc">Description <small>(optional, students see it)</small></label><textarea id="mt-desc" rows="2">${esc(m.description || "")}</textarea></div>
+      ${sel("mt-prog", "Program", m.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
+      ${sel("mt-aud", "Who sees it", m.audience, [["program", "Everyone in the program"], ["cohorts", "Chosen start dates"], ["students", "Chosen students"]])}
+      <div class="f w" id="mt-cohf"><span class="lbl">Start dates</span><div class="mat-checks">${cohorts.map(c => `<label><input type="checkbox" name="mt-coh" value="${c.id}"${(m.cohort_ids || []).includes(c.id) ? " checked" : ""}> ${esc(fmtDate(c.start_date))}</label>`).join("") || `<p class="small-note">No start dates.</p>`}</div></div>
+      <div class="f w" id="mt-stuf"><span class="lbl">Students <small>(on ${coh ? esc(fmtDate(coh.start_date)) : "the chosen start date"}; pick another start date at the top of the page to see others)</small></span><div class="mat-checks">${studs.map(s => `<label><input type="checkbox" name="mt-stu" value="${esc(s.id)}"${(m.student_ids || []).includes(s.id) ? " checked" : ""}> ${esc(s.last_name + ", " + s.first_name)}</label>`).join("") || `<p class="small-note">No students on this start date.</p>`}</div></div>
+      ${sel("mt-status", "Status", m.status, [["draft", "Draft: only staff see it"], ["published", "Published: students see it now"], ["scheduled", "Scheduled: students see it from a date"]])}
+      <div class="f" id="mt-whenf"><label for="mt-when">Show from</label><input id="mt-when" type="datetime-local" value="${m.publish_at ? dtLocal(m.publish_at) : ""}"></div>
+      ${field("mt-sort", "Order (lower first)", m.sort || 0, "number")}
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="mt-save">${isNew ? "Add material" : "Save changes"}</button><button class="ghost" type="button" data-close="1">Cancel</button>
+      ${!isNew && m.program !== "all" ? `<button class="ghost" type="button" id="mt-copy">Copy to ${esc(lab(LMS_PROGRAMS, m.program === "hybrid" ? "in_person" : "hybrid"))}</button>` : ""}
+      ${!isNew ? `<button class="danger" type="button" id="mt-del">Remove</button>` : ""}<span class="err" id="save-err" hidden></span></div></div>`;
+  const fail = msg => { const e = $("save-err"); e.hidden = false; e.textContent = msg; };
+  const srcVal = () => (document.querySelector('input[name="mt-src"]:checked') || {}).value;
+  const sync = () => { const s = $("mt-sec").value; $("mt-mod").closest(".f").hidden = s !== "module"; $("mt-topicf").hidden = s !== "module";
+    $("mt-linkf").hidden = srcVal() !== "link"; $("mt-filef").hidden = srcVal() !== "file";
+    $("mt-cohf").hidden = $("mt-aud").value !== "cohorts"; $("mt-stuf").hidden = $("mt-aud").value !== "students"; $("mt-whenf").hidden = $("mt-status").value !== "scheduled"; };
+  ["mt-sec", "mt-aud", "mt-status"].forEach(id => $(id).onchange = sync); document.querySelectorAll('input[name="mt-src"]').forEach(r => r.onchange = sync); sync();
+  $("mt-file").onchange = () => { const f = $("mt-file").files[0]; if (f && !$("mt-title").value.trim()) $("mt-title").value = f.name.replace(/\.[^.]+$/, ""); if (f && /^video\//.test(f.type)) $("mt-kind").value = "video"; else if (f && /\.(pptx?|key)$/i.test(f.name)) $("mt-kind").value = "slides"; else if (f && /\.(pdf|docx?|txt)$/i.test(f.name) && $("mt-kind").value === "slides") $("mt-kind").value = "reading"; };
+  const done = async msg => { closeDrawer(); await matLoad(); renderMaterials(); toast(msg); };
+  $("mt-save").onclick = async () => {
+    const row = { title: $("mt-title").value.trim(), section: $("mt-sec").value, kind: $("mt-kind").value, description: $("mt-desc").value.trim() || null, program: $("mt-prog").value,
+      audience: $("mt-aud").value, status: $("mt-status").value, sort: +$("mt-sort").value || 0 };
+    row.module = row.section === "module" ? +$("mt-mod").value : null; row.topic = row.section === "module" ? ($("mt-topic").value.trim() || null) : null;
+    row.cohort_ids = row.audience === "cohorts" ? [...document.querySelectorAll('input[name="mt-coh"]:checked')].map(x => +x.value) : [];
+    row.student_ids = row.audience === "students" ? [...document.querySelectorAll('input[name="mt-stu"]:checked')].map(x => x.value) : [];
+    row.publish_at = row.status === "scheduled" ? ($("mt-when").value ? new Date($("mt-when").value).toISOString() : null) : null;
+    if (!row.title) return fail("Give it a title students will recognize.");
+    if (row.audience === "cohorts" && !row.cohort_ids.length) return fail("Tick at least one start date.");
+    if (row.audience === "students" && !row.student_ids.length) return fail("Tick at least one student.");
+    if (row.status === "scheduled" && !row.publish_at) return fail("Choose when students start seeing it.");
+    const file = srcVal() === "file" ? $("mt-file").files[0] : null;
+    if (srcVal() === "link") { const u = $("mt-url").value.trim(); if (!/^https?:\/\/\S+$/i.test(u)) return fail("Paste the full link, starting with https://"); row.url = u; row.file_path = null; row.file_name = null; row.file_size = null; }
+    else if (!file && !m.file_path) return fail("Choose a file to upload.");
+    if (file && file.size > MAT_MAX) return fail(`That file is ${matSize(file.size)}. Files can be up to 25 MB; put longer videos on YouTube or Drive and add the link.`);
+    $("mt-save").disabled = true; $("mt-save").textContent = file ? "Uploading…" : "Saving…";
+    const oldPath = m.file_path;
+    try {
+      if (file) {
+        const path = `${row.program}/${crypto.randomUUID()}-${file.name.replace(/[^\w.\-]+/g, "_").slice(-80)}`;
+        const up = await sb.storage.from("materials").upload(path, file, { contentType: file.type || "application/octet-stream" }); if (up.error) throw up.error;
+        Object.assign(row, { file_path: path, file_name: file.name, file_size: file.size, url: null });
+      }
+      const { error } = isNew ? await sb.from("materials").insert(row) : await sb.from("materials").update(row).eq("id", m.id);
+      if (error) { if (file) await sb.storage.from("materials").remove([row.file_path]); throw error; }
+      if (oldPath && oldPath !== row.file_path) await sb.storage.from("materials").remove([oldPath]);
+      await done(isNew ? (row.status === "draft" ? "Added as a draft. Publish it when it's ready." : row.status === "scheduled" ? `Added. Students see it from ${matWhen(row.publish_at)}.` : "Added. Students can see it.") : "Saved.");
+    } catch (e) { $("mt-save").disabled = false; $("mt-save").textContent = isNew ? "Add material" : "Save changes"; fail(errText(e)); }
+  };
+  if ($("mt-copy")) $("mt-copy").onclick = async () => {
+    const to = m.program === "hybrid" ? "in_person" : "hybrid";
+    const { id, created_at, updated_at, created_by, updated_by, ...rest } = m;
+    const { error } = await sb.from("materials").insert({ ...rest, program: to, status: "draft", publish_at: null, audience: "program", cohort_ids: [], student_ids: [] });
+    if (error) return fail(errText(error)); await done(`Copied to ${lab(LMS_PROGRAMS, to)} as a draft.`);
+  };
+  if ($("mt-del")) $("mt-del").onclick = async () => {
+    if (!(await askConfirm({ title: `Remove ${m.title}?`, text: "Students stop seeing it right away." + (m.file_path ? " The uploaded file is deleted." : ""), ok: "Remove", danger: true }))) return;
+    const { error } = await sb.from("materials").update({ archived: true }).eq("id", m.id); if (error) return fail(errText(error));
+    if (m.file_path && !(S.materials || []).some(x => x.id !== m.id && x.file_path === m.file_path)) await sb.storage.from("materials").remove([m.file_path]);
+    await done("Removed.");
+  };
+  setTimeout(() => $("mt-title").focus(), 50);
 }
 async function loadAttDays() {
   const key = `${ATTN.cohort}|${ATTN.track}`; if (ATTN.key === key) return; ATTN.key = key; ATTN.days = [];
@@ -5215,7 +5379,7 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -5976,7 +6140,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
