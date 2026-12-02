@@ -138,6 +138,7 @@ async function dashboard(req: Request) {
     // Program Materials for this student's program (empty until the Program Materials SQL is run)
     db.from("materials").select("*").in("program", [s.program, "all"]).eq("archived", false).order("sort").order("id")]);
   const quizzes = s.withdrawn || s.dropped ? [] : await quizSummary(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
+  const members = await membersFor(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
   const { data: annEnds } = await db.from("announcements").select("id, ends_on");
   const endsOf = new Map((annEnds ?? []).map(a => [a.id, a.ends_on]));
 
@@ -204,7 +205,7 @@ async function dashboard(req: Request) {
     // Only what's published (or scheduled and due) and meant for this student. Uploaded files open through POST material.
     materials: s.withdrawn || s.dropped ? [] : (mats ?? []).filter(m => materialFor(m, s)).map(m => ({ id: m.id, section: m.section, module: m.module, topic: m.topic,
       kind: m.kind, title: m.title, description: m.description, url: m.file_path ? null : m.url, file: m.file_path ? (m.file_name || "File") : null, size: m.file_size })),
-    quizzes, quiz_pass: QZ_PASS,
+    quizzes, quiz_pass: QZ_PASS, members,
     today: t,
   });
 }
@@ -365,8 +366,8 @@ async function material(req: Request) {
 // ---------------------------------------------------------------- quizzes
 // Multiple choice, graded here; the answer key never goes to the browser before the student may review.
 // Scores stay unrounded; 79 or more passes. Official score: the higher of the first two attempts; if both fail,
-// the first later passing attempt. Deadline: 5 PM Pacific the day after the module's last theory day on the published
-// Program Schedule (final exam: the day after the last theory day), unless staff set another one.
+// the first later passing attempt. Deadline: the LMS settings' time, a set number of days after the module's last theory
+// day on the published Program Schedule (final exam: after the last theory day), unless staff set another one.
 const QZ_PASS = 79;
 type Att = { id: number; quiz_id: number; attempt_no: number; status: string; score: number | null; adjusted_score: number | null; submitted_at: string | null; started_at: string; late: boolean; due_at: string | null };
 const effScore = (a: Att) => Number(a.adjusted_score ?? a.score ?? 0);
@@ -382,25 +383,48 @@ function ptISO(day: string, hm: string) {
   let t = want; for (let i = 0; i < 2; i++) { const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map(x => [x.type, x.value])); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute); }
   return new Date(t).toISOString();
 }
-const nextDay = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd + 1)).toISOString().slice(0, 10); };
-function dueFor(q: Record<string, unknown>, items: Record<string, unknown>[], dls: Record<string, unknown>[], s: Record<string, unknown>, track: string) {
+type LmsCfg = { deadline_time: string; deadline_days: number; show_members: boolean };
+const addDaysISO = (d: string, n: number) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10); };
+async function lmsCfg(): Promise<LmsCfg> {
+  const { data } = await db.from("settings").select("value").eq("key", "lms").maybeSingle(), v = (data?.value ?? {}) as Record<string, unknown>;
+  return { deadline_time: String(v.deadline_time || "17:00"), deadline_days: v.deadline_days == null ? 1 : Number(v.deadline_days), show_members: v.show_members !== false };
+}
+function dueFor(q: Record<string, unknown>, items: Record<string, unknown>[], dls: Record<string, unknown>[], s: Record<string, unknown>, track: string, cfg: LmsCfg) {
   const ov = dls.find(o => o.quiz_id === q.id && o.student_id === s.id) ?? dls.find(o => o.quiz_id === q.id && !o.student_id && o.cohort_id === s.cohort_id && (!o.track || o.track === track));
   if (ov) return String(ov.due_at);
   const th = items.filter(i => i.kind === "theory" && (q.is_final || Number(i.module) === Number(q.module))).map(i => String(i.day)).sort();
-  return th.length ? ptISO(nextDay(th[th.length - 1]), "17:00") : null;
+  return th.length ? ptISO(addDaysISO(th[th.length - 1], cfg.deadline_days), cfg.deadline_time) : null;
 }
 async function quizContext(s: Record<string, unknown>, track: string) {
-  const [{ data: qs }, { data: dls }, { data: ps }] = await Promise.all([
+  const [{ data: qs }, { data: dls }, { data: ps }, cfg] = await Promise.all([
     db.from("quizzes").select("*").in("program", [String(s.program), "all"]).eq("status", "published").eq("archived", false),
     db.from("quiz_deadlines").select("*").or(`student_id.eq.${s.id}${s.cohort_id ? `,cohort_id.eq.${s.cohort_id}` : ""}`),
-    s.cohort_id ? db.from("program_schedules").select("published").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null })]);
+    s.cohort_id ? db.from("program_schedules").select("published").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null }),
+    lmsCfg()]);
   // A program-specific quiz wins over an "all programs" one for the same module.
   const list = (qs ?? []).filter(q => !(q.program === "all" && (qs ?? []).some(o => o.program !== "all" && o.is_final === q.is_final && o.module === q.module)));
-  return { list, dls: dls ?? [], items: ((ps?.published as Record<string, unknown>[]) ?? []) };
+  return { list, dls: dls ?? [], items: ((ps?.published as Record<string, unknown>[]) ?? []), cfg };
+}
+// Classmates (first name and last initial only) and instructors on the student's start date, when CAL ACE allows it.
+async function membersFor(s: Record<string, unknown>, track: string, items: Record<string, unknown>[]) {
+  const cfg = await lmsCfg();
+  if (!cfg.show_members || !s.cohort_id || s.withdrawn || s.dropped) return null;
+  const [{ data: studs }, { data: extra }] = await Promise.all([
+    db.from("students").select("id, first_name, last_name, program, schedule, withdrawn, dropped").eq("cohort_id", s.cohort_id),
+    db.from("lms_members").select("kind, student_id, name, track").eq("cohort_id", s.cohort_id).is("removed_at", null)]);
+  const same = (x: Record<string, unknown>) => !x.withdrawn && !x.dropped && (x.program === "in_person" ? "in_person" : x.schedule === "weekend" ? "weekend" : "weekday") === track;
+  const ids = (studs ?? []).filter(same).map(x => x.id);
+  const { data: pays } = ids.length ? await db.from("payments").select("student_id").in("student_id", ids).eq("status", "confirmed").gt("amount", 0) : { data: [] };
+  const paid = new Set((pays ?? []).map(p => p.student_id)), hand = (extra ?? []).filter(m => m.kind === "student" && (!m.track || m.track === track)).map(m => m.student_id);
+  const handRows = hand.length ? (await db.from("students").select("id, first_name, last_name, withdrawn, dropped").in("id", hand)).data ?? [] : [];
+  const people = [...(studs ?? []).filter(x => same(x) && paid.has(x.id)), ...handRows.filter(x => !x.withdrawn && !x.dropped)];
+  const seen = new Set<string>(), classmates = people.filter(x => x.id !== s.id && !seen.has(x.id) && seen.add(x.id)).map(x => `${x.first_name} ${String(x.last_name || "").slice(0, 1)}.`).sort();
+  const instructors = [...new Set([...items.map(i => i.instructor).filter(Boolean).map(String), ...(extra ?? []).filter(m => m.kind === "instructor" && (!m.track || m.track === track)).map(m => String(m.name))])].sort();
+  return { classmates, instructors };
 }
 const trackOf = (s: Record<string, unknown>) => s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
 async function quizSummary(s: Record<string, unknown>, track: string, _items: Record<string, unknown>[]) {
-  const { list, dls, items } = await quizContext(s, track);
+  const { list, dls, items, cfg } = await quizContext(s, track);
   if (!list.length) return [];
   const ids = list.map(q => q.id);
   const [{ data: atts }, { data: qq }] = await Promise.all([
@@ -408,7 +432,7 @@ async function quizSummary(s: Record<string, unknown>, track: string, _items: Re
     db.from("quiz_questions").select("quiz_id").in("quiz_id", ids)]);
   const now = Date.now();
   return list.sort((a, b) => Number(a.is_final) - Number(b.is_final) || (a.module ?? 0) - (b.module ?? 0)).map(q => {
-    const mine = ((atts ?? []) as Att[]).filter(a => a.quiz_id === q.id && a.status !== "voided"), off = officialOf(mine), due = dueFor(q, items, dls, s, track);
+    const mine = ((atts ?? []) as Att[]).filter(a => a.quiz_id === q.id && a.status !== "voided"), off = officialOf(mine), due = dueFor(q, items, dls, s, track, cfg);
     const review = q.show_answers === "now" ? !!off : q.show_answers === "after_due" ? !!off && !!due && Date.parse(due) < now : false;
     return { id: q.id, title: q.title, module: q.module, is_final: q.is_final, instructions: q.instructions, time_limit_min: q.time_limit_min,
       questions: (qq ?? []).filter(x => x.quiz_id === q.id).length, due_at: due, overdue: !off && !!due && Date.parse(due) < now,
@@ -436,8 +460,8 @@ async function quizStart(req: Request) {
   const snap = (q.shuffle ? shuffle(qs) : qs).map(x => { const order = q.shuffle ? shuffle(x.choices.map((_: string, i: number) => i)) : x.choices.map((_: string, i: number) => i);
     return { id: x.id, prompt: x.prompt, choices: order.map((i: number) => x.choices[i]), answer: order.indexOf(x.answer) }; });
   const { data: last } = await db.from("quiz_attempts").select("attempt_no").eq("quiz_id", q.id).eq("student_id", s.id).order("attempt_no", { ascending: false }).limit(1);
-  const { items, dls } = await quizContext(s, trackOf(s));
-  const { data: row, error } = await db.from("quiz_attempts").insert({ quiz_id: q.id, student_id: s.id, attempt_no: (last?.[0]?.attempt_no ?? 0) + 1, snapshot: snap, due_at: dueFor(q, items, dls, s, trackOf(s)) }).select().single();
+  const { items, dls, cfg } = await quizContext(s, trackOf(s));
+  const { data: row, error } = await db.from("quiz_attempts").insert({ quiz_id: q.id, student_id: s.id, attempt_no: (last?.[0]?.attempt_no ?? 0) + 1, snapshot: snap, due_at: dueFor(q, items, dls, s, trackOf(s), cfg) }).select().single();
   if (error) { console.error("quiz start", error.message); throw new HttpError(500, "We couldn't start the quiz. Please try again."); }
   return json(req, { attempt: row.id, attempt_no: row.attempt_no, title: q.title, instructions: q.instructions, time_limit_min: q.time_limit_min, started_at: row.started_at, questions: publicQuestions(snap), answers: {} });
 }

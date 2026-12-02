@@ -87,6 +87,7 @@ function pageAllowed(p) {
   if (p === "workspace") return can("training");
   if (p === "materials") return can("training");
   if (p === "grades") return can("training");
+  if (p === "members") return can("training");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -158,7 +159,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -459,7 +460,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -510,6 +511,7 @@ function renderHeader() {
     workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt, correct a score or give a student more time."],
+    members: ["Members", "Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -517,7 +519,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3385,11 +3387,14 @@ function lmsCohorts() {
   if (ATTN.program === "in_person") ATTN.track = "in_person"; else if (ATTN.track === "in_person") ATTN.track = "weekday";
   return { mine, upcoming, done, coh: S.cohorts.find(c => c.id === ATTN.cohort) || null };
 }
-// Paid, active students on a start date and schedule (the people the academic tools are for).
+// Paid, active students on a start date and schedule (the people the academic tools are for),
+// plus any student added to it by hand in LMS > Members.
 function lmsRoster(cohortId) {
   const paid = paidIds();
-  return S.students.filter(s => s.cohort_id === cohortId && paid.has(s.id) && !s.withdrawn && !s.dropped && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track));
+  const extra = new Set((S.lmsMembers || []).filter(m => m.kind === "student" && !m.removed_at && m.cohort_id === cohortId && (!m.track || ATTN.program === "in_person" || m.track === ATTN.track)).map(m => m.student_id));
+  return S.students.filter(s => !s.withdrawn && !s.dropped && ((s.cohort_id === cohortId && paid.has(s.id) && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track)) || extra.has(s.id)));
 }
+async function lmsMembersLoad() { const { data, error } = await sb.from("lms_members").select("*").order("added_at"); S.lmsMembers = error ? [] : data || []; S.lmsMembersMissing = !!error; }
 function lmsPicker() {
   const { mine, upcoming, done } = lmsCohorts();
   const copt = c => { const n = lmsRoster(c.id).length; return `<option value="${c.id}"${c.id === ATTN.cohort ? " selected" : ""}>${esc(fmtDate(c.start_date))}${c.start_date <= ISO_TODAY && lmsEnds(c) >= ISO_TODAY ? " (in progress)" : ""} · ${n} ${n === 1 ? "student" : "students"}</option>`; };
@@ -3414,7 +3419,7 @@ function renderLms() {
   const cards = [
     ["materials", "Program Materials", "Modules, slides, quizzes, reviewers", "book", pageAllowed("materials") ? "materials" : null, S.materials ? `${S.materials.filter(m => !m.archived && (m.program === ATTN.program || m.program === "all")).length} materials` : ""],
     ["attendance", "Attendance", "Theory, clinicals, make-up, Zoom", "attend", pageAllowed("attendance") ? "attendance" : null, coh ? nStu : ""],
-    ["members", "Members", "Students and instructors", "users", null, coh ? nStu : ""],
+    ["members", "Members", "Students and instructors", "users", pageAllowed("members") ? "members" : null, coh ? nStu : ""],
     ["grades", "Grades", "Gradebook and attempts", "award", pageAllowed("grades") ? "grades" : null],
     ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
     ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
@@ -3488,17 +3493,18 @@ async function renderWorkspace() {
   const { coh } = lmsCohorts(), edit = can("training", 2);
   if (!WS.tpls) { w.innerHTML = `<div class="ws-page"><p class="small-note">Loading…</p></div>`; await wsLoadTemplates(); if (S.page !== "workspace") return; }
   await loadAttDays(); const sc = coh ? await wsLoadSchedule() : null; if (S.page !== "workspace") return;
-  const tabs = [["setup", "Setup"], ["schedule", "Program Schedule"], ["templates", "Curriculum Templates"]];
-  const body = WS.tab === "templates" ? (WS.tplOpen ? wsTemplateView(edit) : wsTemplateList(edit)) : !coh ? `<div class="empty bill-empty"><h3>No start date</h3><p>Pick a program with start dates, or add one in Class Configuration.</p></div>`
+  const tabs = [["setup", "Setup"], ["schedule", "Program Schedule"], ["templates", "Curriculum Templates"], ["settings", "Settings"]];
+  const body = WS.tab === "settings" ? lmsSettingsView(edit) : WS.tab === "templates" ? (WS.tplOpen ? wsTemplateView(edit) : wsTemplateList(edit)) : !coh ? `<div class="empty bill-empty"><h3>No start date</h3><p>Pick a program with start dates, or add one in Class Configuration.</p></div>`
     : WS.tab === "schedule" ? wsScheduleView(sc, edit) : wsSetupView(sc, edit);
   w.innerHTML = `<div class="ws-page">
     ${WS.missing ? `<p class="warn-note">Run the Academic Workspace SQL in Supabase to turn on templates and schedules.</p>` : ""}
-    ${WS.tab === "templates" ? "" : `<div class="att-bar lms-bar">${lmsPicker()}</div>`}
+    ${WS.tab === "templates" || WS.tab === "settings" ? "" : `<div class="att-bar lms-bar">${lmsPicker()}</div>`}
     <div class="tabs ws-tabs" role="group" aria-label="Academic Workspace">${tabs.map(([k, l]) => `<button type="button" data-wstab="${k}" aria-pressed="${WS.tab === k}">${l}</button>`).join("")}</div>
     ${body}</div>`;
   wireLmsPicker(renderWorkspace);
   w.querySelectorAll("[data-wstab]").forEach(b => b.onclick = () => { WS.tab = b.dataset.wstab; WS.tplOpen = null; renderWorkspace(); });
   w.querySelectorAll("[data-wskind]").forEach(b => b.onclick = () => { WS.kind = b.dataset.wskind; renderWorkspace(); });
+  if (WS.tab === "settings") return wireLmsSettings(edit);
   wireWorkspace(w, sc, edit);
 }
 // Setup: the start date's checklist.
@@ -3967,7 +3973,9 @@ function qzOfficial(atts) {
   const best = s.slice(0, 2).reduce((m, a) => qzEff(a) > qzEff(m) ? a : m);
   return qzEff(best) >= QZ_PASS ? best : (s.slice(2).find(a => qzEff(a) >= QZ_PASS) || best);
 }
-const qzNextDay = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd + 1)).toISOString().slice(0, 10); };
+const qzAddDays = (d, n) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10); };
+// LMS settings (LMS > Academic Workspace > Settings): quiz deadline time and day, reminders, member visibility.
+const lmsCfg = () => { const v = (S.settings && S.settings.lms) || {}; return { deadline_time: v.deadline_time || "17:00", deadline_days: v.deadline_days == null ? 1 : +v.deadline_days, show_members: v.show_members !== false, reminders: { enabled: false, before_hours: 48, overdue: true, failed: true, repeat_days: 3, ...(v.reminders || {}) } }; };
 // A date and time in Pacific time as an ISO timestamp (handles daylight saving).
 function ptISO(day, hm) {
   const [y, m, d] = day.split("-").map(Number), [H, M] = hm.split(":").map(Number), want = Date.UTC(y, m - 1, d, H, M);
@@ -3980,7 +3988,7 @@ function qzDue(qz, items, dls, cohortId, track, studentId) {
   const ov = dls.find(o => o.quiz_id === qz.id && studentId && o.student_id === studentId) || dls.find(o => o.quiz_id === qz.id && !o.student_id && o.cohort_id === cohortId && (!o.track || o.track === track));
   if (ov) return ov.due_at;
   const th = (items || []).filter(i => i.kind === "theory" && (qz.is_final || i.module === qz.module)).map(i => i.day).sort();
-  return th.length ? ptISO(qzNextDay(th[th.length - 1]), "17:00") : null;
+  const L = lmsCfg(); return th.length ? ptISO(qzAddDays(th[th.length - 1], L.deadline_days), L.deadline_time) : null;
 }
 const qzWhen = iso => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "No deadline";
 
@@ -4105,8 +4113,9 @@ function qzPasteDrawer() {
 }
 
 // ---- Gradebook
-const GR = { show: "all", key: "", data: null };
+const GR = { show: "all", key: "", data: null, sel: new Set() };
 async function grLoad(force) {
+  if (!S.lmsMembers) await lmsMembersLoad();
   const key = `${ATTN.cohort}|${ATTN.track}`; if (!force && GR.key === key && GR.data) return;
   const roster = ATTN.cohort ? lmsRoster(ATTN.cohort).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)) : [], ids = roster.map(s => s.id);
   const [a, d, p] = await Promise.all([
@@ -4143,11 +4152,11 @@ async function renderGrades(force) {
     <div class="att-bar lms-bar">${lmsPicker()}</div>
     <div class="gr-stats">${[["Students", rows.length], ["Passed", nPass], ["Not passed", nFail], ["Incomplete", rows.length - nPass]].map(([l, n]) => `<div class="gr-stat"><small>${l}</small><b>${n}</b></div>`).join("")}</div>
     <div class="mat-tools"><div class="tabs" role="group" aria-label="Show">${[["all", "All students"], ["passed", "Passed"], ["failed", "Not passed"], ["missing", "Missing"], ["late", "Late"]].map(([k, l]) => `<button type="button" data-grshow="${k}" aria-pressed="${GR.show === k}">${l}</button>`).join("")}</div>
-      <button class="ghost" type="button" id="gr-dl">Deadlines</button><button class="ghost" type="button" id="gr-csv">Export grades</button></div>
+      ${edit ? `<button class="primary" type="button" id="gr-remind">Send reminders${GR.sel.size ? ` (${GR.sel.size})` : ""}</button>` : ""}<button class="ghost" type="button" id="gr-dl">Deadlines</button><button class="ghost" type="button" id="gr-csv">Export grades</button></div>
     ${!mods.some(Boolean) && !fin ? `<div class="empty bill-empty"><h3>No quizzes yet</h3><p>Make module quizzes in Program Materials; their scores show here.</p><button class="primary" type="button" data-page="materials">Open Program Materials</button></div>` : ""}
     ${!G.items.length && coh ? `<p class="small-note">No published Program Schedule for this start date, so quizzes have no automatic deadlines. Publish it in Academic Workspace, or set deadlines here.</p>` : ""}
-    <div class="ov-tablewrap gr-scroll"><table class="gr-grid"><thead><tr><th class="gr-name">Student</th>${mods.map((q, i) => `<th title="${esc(q ? q.title : "Module " + (i + 1) + ": no quiz yet")}">M${i + 1}</th>`).join("")}<th title="${esc(fin ? fin.title : "No final exam yet")}">Final</th><th>Overall</th><th>Status</th></tr></thead>
-      <tbody>${pick.map(r => `<tr><td class="gr-name"><button class="doc__name" type="button" data-bstu="${esc(r.s.id)}">${esc(r.s.last_name + ", " + r.s.first_name)}</button></td>${r.cells.map((c, i) => cell(c, r.s, mods[i])).join("")}${cell(r.f, r.s, fin)}<td class="gr-avg">${r.avg == null ? "–" : qzPct(r.avg)}<small>${r.n}/17</small></td><td>${status(r)}</td></tr>`).join("")
+    <div class="ov-tablewrap gr-scroll"><table class="gr-grid"><thead><tr><th class="gr-name">${edit ? `<input type="checkbox" id="gr-all" aria-label="Tick everyone shown"${pick.length && pick.every(r => GR.sel.has(r.s.id)) ? " checked" : ""}> ` : ""}Student</th>${mods.map((q, i) => `<th title="${esc(q ? q.title : "Module " + (i + 1) + ": no quiz yet")}">M${i + 1}</th>`).join("")}<th title="${esc(fin ? fin.title : "No final exam yet")}">Final</th><th>Overall</th><th>Status</th></tr></thead>
+      <tbody>${pick.map(r => `<tr><td class="gr-name">${edit ? `<input type="checkbox" data-grsel="${esc(r.s.id)}" aria-label="Tick ${esc(r.s.first_name)}"${GR.sel.has(r.s.id) ? " checked" : ""}> ` : ""}<button class="doc__name" type="button" data-bstu="${esc(r.s.id)}">${esc(r.s.last_name + ", " + r.s.first_name)}</button></td>${r.cells.map((c, i) => cell(c, r.s, mods[i])).join("")}${cell(r.f, r.s, fin)}<td class="gr-avg">${r.avg == null ? "–" : qzPct(r.avg)}<small>${r.n}/17</small></td><td>${status(r)}</td></tr>`).join("")
         || `<tr><td colspan="21" class="small-note">${rows.length ? "No students match." : "No paid students on this start date and schedule."}</td></tr>`}</tbody>
       ${rows.length ? `<tfoot><tr><td class="gr-name">Class average</td>${mods.map((_, i) => `<td>${colAvg(r => r.cells[i] && r.cells[i].off ? r.cells[i].score : null)}</td>`).join("")}<td>${colAvg(r => r.f && r.f.off ? r.f.score : null)}</td><td>${colAvg(r => r.avg)}</td><td></td></tr></tfoot>` : ""}</table></div>
     <p class="small-note">Passing is ${QZ_PASS}% (shown to 2 decimals, never rounded up). Overall is the average of the module quizzes taken so far. <sup>L</sup> = submitted after the deadline. Click a score for every attempt.</p></div>`;
@@ -4155,6 +4164,11 @@ async function renderGrades(force) {
   w.querySelectorAll("[data-grshow]").forEach(b => b.onclick = () => { GR.show = b.dataset.grshow; renderGrades(); });
   w.querySelectorAll("[data-grc]").forEach(td => { const go = () => { const [sid, qid] = td.dataset.grc.split("|"); grAttempts(G.roster.find(s => String(s.id) === sid), S.quizzes.find(q => q.id === +qid)); }; td.onclick = go; td.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
   $("gr-dl").onclick = () => grDeadlines(mods.concat([fin]).filter(Boolean), edit);
+  if (edit) {
+    w.querySelectorAll("[data-grsel]").forEach(c => c.onchange = () => { if (c.checked) GR.sel.add(c.dataset.grsel); else GR.sel.delete(c.dataset.grsel); renderGrades(); });
+    $("gr-all").onchange = e => { pick.forEach(r => e.target.checked ? GR.sel.add(r.s.id) : GR.sel.delete(r.s.id)); renderGrades(); };
+    $("gr-remind").onclick = () => remindDrawer(G.roster.filter(s => GR.sel.has(s.id)), pick.map(r => r.s));
+  }
   $("gr-csv").onclick = () => {
     const head = ["Student ID", "Last name", "First name"].concat(mods.map((_, i) => "M" + (i + 1)), ["Final", "Overall", "Quizzes graded", "Status"]);
     const lines = rows.map(r => [r.s.student_code || "", r.s.last_name, r.s.first_name].concat(r.cells.map(c => c && c.off ? qzTrunc(c.score) : c && c.missing ? "Missing" : ""), [r.f && r.f.off ? qzTrunc(r.f.score) : "", r.avg == null ? "" : qzTrunc(r.avg), r.n, r.passedAll ? "Passed" : r.failed ? "Not passed" : r.missing ? "Missing work" : "In progress"]));
@@ -4179,10 +4193,11 @@ function grAttempts(s, qz) {
     <section><h3>Deadline for ${esc(s.first_name)}</h3><p class="small-note">${own ? `Extended to ${esc(qzWhen(own.due_at))}${own.reason ? ": " + esc(own.reason) : ""}.` : `Same as the start date: ${esc(qzWhen(c.due))}.`} Students can always retake; a deadline only marks work as late or missing.</p>
       ${edit ? `<div class="fg"><div class="f"><label for="gr-due">New deadline</label><input id="gr-due" type="datetime-local" value="${own ? dtLocal(own.due_at) : c.due ? dtLocal(c.due) : ""}"></div><div class="f w"><label for="gr-duewhy">Reason</label><input id="gr-duewhy" value="${esc(own ? own.reason || "" : "")}"></div>
         <div class="f"><button class="ghost" type="button" id="gr-duesave">Save deadline</button>${own ? ` <button class="lnk" type="button" id="gr-dueclear">Use the start date's</button>` : ""}</div></div>` : ""}</section></div>
-    <div class="df"><button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div></div>`;
+    <div class="df">${edit ? `<button class="ghost" type="button" id="gr-one">Email ${esc(s.first_name)} a reminder</button>` : ""}<button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div></div>`;
   const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
   const done = async msg => { await grLoad(true); renderGrades(); grAttempts(s, qz); toast(msg); };
   let fixId = null;
+  if ($("gr-one")) $("gr-one").onclick = () => remindDrawer([s], [s]);
   document.querySelectorAll("[data-grfix]").forEach(b => b.onclick = () => { fixId = +b.dataset.grfix; const a = all.find(x => x.id === fixId); $("gr-fixbox").hidden = false; $("gr-fix").value = qzTrunc(qzEff(a)); $("gr-why").value = ""; $("gr-fix").focus(); });
   if ($("gr-fixsave")) $("gr-fixsave").onclick = async () => {
     const v = Number($("gr-fix").value), why = $("gr-why").value.trim();
@@ -4212,7 +4227,7 @@ function grDeadlines(quizzes, edit) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
     <div class="dh"><div><h2 id="dh-title">Quiz deadlines</h2><p>${coh ? esc(fmtDate(coh.start_date)) : ""} · ${esc(ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday")}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
-    <div class="db"><section><p class="small-note">By default a quiz is due at 5 PM Pacific the day after its module's last theory day on the published Program Schedule (the final exam: the day after the last theory day). Set another date to change it for everyone on this start date and schedule. Students can still retake after a deadline.</p>
+    <div class="db"><section><p class="small-note">By default a quiz is due at ${esc(lmsDeadlineText())} after its module's last theory day on the published Program Schedule (the final exam: the day after the last theory day). Set another date to change it for everyone on this start date and schedule. Students can still retake after a deadline.</p>
       <table class="ws-tpls"><thead><tr><th>Quiz</th><th>From the schedule</th><th>Deadline</th></tr></thead><tbody>${quizzes.map(q => `<tr><td>${esc(q.is_final ? "Final" : "M" + q.module)} <small>${esc(q.title)}</small></td><td>${esc(qzWhen(base(q)))}</td>
         <td><input type="datetime-local" data-gdl="${q.id}" value="${own(q) ? dtLocal(own(q).due_at) : ""}"${edit ? "" : " disabled"}></td></tr>`).join("")}</tbody></table></section></div>
     <div class="df">${edit ? `<button class="primary" type="button" id="gdl-save">Save deadlines</button>` : ""}<button class="ghost" type="button" data-close="1">${edit ? "Cancel" : "Close"}</button><span class="err" id="save-err" hidden></span></div></div>`;
@@ -4227,6 +4242,164 @@ function grDeadlines(quizzes, edit) {
       }
       closeDrawer(); await grLoad(true); renderGrades(); toast("Deadlines saved.");
     } catch (e) { $("gdl-save").disabled = false; const er = $("save-err"); er.hidden = false; er.textContent = errText(e); }
+  };
+}
+
+/* ---------------- Reminders, Members and LMS Settings (LMS Part 5) ---------------- */
+async function lmsCall(path, body) {
+  const { data } = await sb.auth.getSession();
+  const res = await fetch(CFG.supabaseUrl + "/functions/v1/lms/" + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session && data.session.access_token), apikey: CFG.supabaseKey }, body: JSON.stringify(body || {}) });
+  let j = {}; try { j = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(j.error || "The LMS helper didn't answer (" + res.status + ").");
+  return j;
+}
+const lmsDeadlineText = () => { const L = lmsCfg(), [h, m] = L.deadline_time.split(":").map(Number);
+  return `${(h % 12) || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} Pacific, ${L.deadline_days === 0 ? "the same day" : L.deadline_days === 1 ? "the day" : L.deadline_days + " days"}`; };
+// Email quiz reminders now: to the ticked students, or everyone shown. Each student gets only their own quiz summary.
+function remindDrawer(ticked, shown) {
+  const pickN = ticked.length ? "ticked" : "shown", list = () => ($("rm-to") && $("rm-to").value === "shown" ? shown : ticked.length ? ticked : shown);
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Send quiz reminders</h2><p>By email from the CAL ACE mailbox</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      ${ticked.length && ticked.length !== shown.length ? sel("rm-to", "To", pickN, [["ticked", `Ticked students (${ticked.length})`], ["shown", `Everyone shown (${shown.length})`]], "w") : `<div class="f w"><span class="lbl">To</span><p class="small-note">${shown.length === 1 ? esc(shown[0].first_name + " " + shown[0].last_name) : `${shown.length} students`}</p></div>`}
+      ${field("rm-subj", "Subject", "Your CAL ACE quizzes", "text", "w")}
+      <div class="f w"><label for="rm-msg">Message <small>({first_name} becomes each student's first name)</small></label><textarea id="rm-msg" rows="5">This is a friendly reminder to keep up with your module quizzes in the Student Portal. You need ${QZ_PASS}% to pass, and you can retake a quiz if you need to.</textarea></div>
+      <label class="chk f w"><input type="checkbox" id="rm-sum" checked> Add each student's own quiz summary (what's due, past due or needs a retake, with a link)</label>
+    </div><p class="small-note">Every email goes to one student and mentions only their own quizzes and scores. It's sent from the Gmail account connected on the Google Cloud page and recorded in the Logs.</p></section></form>
+    <div class="df"><button class="primary" type="button" id="rm-send">Send</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  $("rm-send").onclick = async () => {
+    const to = list(), b = $("rm-send"), er = $("save-err");
+    if (!to.length) { er.hidden = false; er.textContent = "No students to send to."; return; }
+    if (!(await askConfirm({ title: `Email ${to.length} ${to.length === 1 ? "student" : "students"}?`, text: `"${$("rm-subj").value.trim()}" goes out now.`, ok: "Send" }))) return;
+    b.disabled = true; b.textContent = "Sending…";
+    try {
+      const r = await lmsCall("remind", { student_ids: to.map(s => s.id), subject: $("rm-subj").value, message: $("rm-msg").value, summary: $("rm-sum").checked });
+      closeDrawer(); GR.sel.clear(); if (S.page === "grades") renderGrades();
+      toast(`${r.sent} ${r.sent === 1 ? "reminder" : "reminders"} sent.${r.failed.length ? ` ${r.failed.length} not sent: ${r.failed.slice(0, 2).join("; ")}${r.failed.length > 2 ? "…" : ""}` : ""}`);
+    } catch (e) { b.disabled = false; b.textContent = "Send"; er.hidden = false; er.textContent = e.message; }
+  };
+  setTimeout(() => $("rm-subj").focus(), 50);
+}
+
+// ---- Members: students from enrollment (plus exceptions added by hand) and instructors from the Program Schedule.
+async function renderMembers() {
+  const w = $("wrap"); if (!w || S.page !== "members") return;
+  const { coh } = lmsCohorts(), edit = can("training", 2);
+  if (!S.lmsMembers) { w.innerHTML = `<div class="mem-page"><p class="small-note">Loading…</p></div>`; await lmsMembersLoad(); if (S.page !== "members") return; }
+  const key = `${ATTN.cohort}|${ATTN.track}`;
+  if (coh && S.memSched !== key) { const { data } = await sb.from("program_schedules").select("published").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle(); S.memInst = ((data && data.published) || []).map(i => i.instructor).filter(Boolean); S.memSched = key; if (S.page !== "members") return; }
+  const mine = (S.lmsMembers || []).filter(m => m.cohort_id === ATTN.cohort && (!m.track || ATTN.program === "in_person" || m.track === ATTN.track));
+  const added = mine.filter(m => m.kind === "student" && !m.removed_at), insts = mine.filter(m => m.kind === "instructor" && !m.removed_at), gone = mine.filter(m => m.removed_at);
+  const roster = coh ? lmsRoster(coh.id).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)) : [];
+  const left = coh ? S.students.filter(s => s.cohort_id === coh.id && (s.withdrawn || s.dropped) && (ATTN.program === "in_person" || attTrackOf(s) === ATTN.track)) : [];
+  const schedInst = [...new Set(S.memInst || [])].map(n => [n, (S.memInst || []).filter(x => x === n).length]);
+  const siteName = s => { const x = siteOf(s); return x ? (x.short_name || x.name) : ""; };
+  w.innerHTML = `<div class="mem-page">
+    ${S.lmsMembersMissing ? `<p class="warn-note">Run the Members SQL in Supabase to add members by hand.</p>` : ""}
+    <div class="att-bar lms-bar">${lmsPicker()}</div>
+    <div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${schedInst.length + insts.length}</h3><p class="small-note">From the instructors on this start date's published Program Schedule, plus any added here.</p></div>${edit && coh ? `<button class="ghost" type="button" id="mem-addi">+ Add instructor</button>` : ""}</div>
+      <ul class="mem-list">${schedInst.map(([n, c]) => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span><span><b>${esc(n)}</b><small>${c} ${c === 1 ? "item" : "items"} on the schedule</small></span><span class="pill ok">From schedule</span></li>`).join("")}
+        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}: ${esc(m.reason)}</small></span><span class="pill go">Added by hand</span>${edit ? `<button class="lnk danger" type="button" data-memrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
+      ${schedInst.length + insts.length ? "" : `<p class="small-note">No instructors yet. Add them to the Program Schedule items, or add one here.</p>`}</div>
+    <div class="ws-card"><div class="ws-check-h"><div><h3>Students · ${roster.length}</h3><p class="small-note">Everyone paid and active on this start date and schedule, kept in step with enrollment. Add an exception by hand (for example a transfer still being paid) with a reason.</p></div>${edit && coh ? `<button class="ghost" type="button" id="mem-adds">+ Add student</button>` : ""}</div>
+      ${roster.length ? `<table class="ws-tpls mem-tbl"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Clinical facility</th><th></th></tr></thead><tbody>${roster.map(s => { const m = added.find(x => x.student_id === s.id);
+        return `<tr><td><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>${m ? ` <span class="pill go" title="${esc("Added by " + m.added_by + ": " + m.reason)}">Added by hand</span>` : ""}</td><td>${esc(s.student_code || "")}</td><td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}</td><td>${esc(siteName(s))}</td>
+          <td>${m && edit ? `<button class="lnk danger" type="button" data-memrm="${m.id}">Remove</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="small-note">No students on this start date and schedule yet.</p>`}</div>
+    ${left.length || gone.length ? `<div class="ws-card"><h3>No longer here</h3><p class="small-note">Kept for the record. Their scores and attendance aren't deleted.</p>
+      <ul class="mem-list">${left.map(s => `<li><span class="mem-av off">${esc(s.first_name.slice(0, 1))}</span><span><b>${esc(s.last_name + ", " + s.first_name)}</b><small>${s.dropped ? "Dropped" : "Withdrawn"}</small></span><span class="pill off">${s.dropped ? "Dropped" : "Withdrawn"}</span></li>`).join("")}
+        ${gone.map(m => { const s = m.student_id && S.students.find(x => x.id === m.student_id); return `<li><span class="mem-av off">${esc(((s ? s.first_name : m.name) || "?").slice(0, 1))}</span><span><b>${esc(s ? s.last_name + ", " + s.first_name : m.name)}</b><small>${m.kind === "student" ? "Student" : "Instructor"} removed ${esc(fmtDate(String(m.removed_at).slice(0, 10)))} by ${esc(m.removed_by || "")}${m.removed_reason ? ": " + esc(m.removed_reason) : ""}</small></span><span class="pill off">Removed</span></li>`; }).join("")}</ul></div>` : ""}
+  </div>`;
+  wireLmsPicker(renderMembers);
+  if (!edit) return;
+  const done = async msg => { closeDrawer(); await lmsMembersLoad(); renderMembers(); toast(msg); };
+  w.querySelectorAll("[data-memrm]").forEach(b => b.onclick = async () => {
+    const m = S.lmsMembers.find(x => x.id === +b.dataset.memrm);
+    const why = await askText({ title: "Remove from this start date?", text: m.kind === "student" ? "They stop showing in this start date's LMS lists. Their scores and attendance are kept." : "They stop showing as an instructor here.", ok: "Remove", danger: true }); if (!why) return;
+    const { error } = await sb.from("lms_members").update({ removed_at: new Date().toISOString(), removed_reason: why }).eq("id", m.id); if (error) return toast(errText(error));
+    await done("Removed. It's in the log.");
+  });
+  if ($("mem-addi")) $("mem-addi").onclick = () => memDrawer("instructor");
+  if ($("mem-adds")) $("mem-adds").onclick = () => memDrawer("student");
+  async function memDrawer(kind) {
+    const isS = kind === "student", inRoster = new Set(roster.map(s => s.id));
+    const pool = S.students.filter(s => !inRoster.has(s.id) && !s.withdrawn && !s.dropped).sort((a, b) => a.last_name.localeCompare(b.last_name));
+    const names = [...new Set((S.events || []).map(e => e.instructor).concat(S.memInst || []).filter(Boolean))].sort();
+    $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+      <div class="dh"><div><h2 id="dh-title">Add ${isS ? "a student" : "an instructor"}</h2><p>${esc(lab(PROGRAMS, ATTN.program))} · ${esc(fmtDate(coh.start_date))}${ATTN.program === "hybrid" ? " · " + esc(ATTN.track === "weekend" ? "Weekend" : "Weekday") : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+      <form class="db" autocomplete="off"><section><div class="fg">
+        ${isS ? `<div class="f w"><label for="mm-q">Find the student</label><input id="mm-q" type="search" placeholder="Type a name"><select id="mm-s" size="8" class="mem-pick">${pool.slice(0, 400).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}${s.cohort_id ? " · " + esc(fmtDate((S.cohorts.find(c => c.id === s.cohort_id) || {}).start_date || "")) : ""}</option>`).join("")}</select></div>`
+          : `<div class="f"><label for="mm-name">Name</label><input id="mm-name" list="mm-names"><datalist id="mm-names">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>${field("mm-email", "Email (optional)", "", "email")}`}
+        <div class="f w"><label for="mm-why">Reason (kept in the log)</label><input id="mm-why" placeholder="${isS ? "For example: transferred from the Oct 6 start date" : "For example: covering clinicals at Sample Hospital"}"></div>
+      </div></section></form>
+      <div class="df"><button class="primary" type="button" id="mm-save">Add</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+    if (isS) $("mm-q").oninput = () => { const q = $("mm-q").value.toLowerCase(); [...$("mm-s").options].forEach(o => o.hidden = !!q && !o.textContent.toLowerCase().includes(q)); };
+    $("mm-save").onclick = async () => {
+      const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+      const why = $("mm-why").value.trim(); if (!why) return fail("Add the reason.");
+      const row = { cohort_id: ATTN.cohort, track: ATTN.program === "in_person" ? null : ATTN.track, kind, reason: why };
+      if (isS) { row.student_id = $("mm-s").value; if (!row.student_id) return fail("Pick the student."); }
+      else { row.name = $("mm-name").value.trim(); row.email = $("mm-email").value.trim() || null; if (!row.name) return fail("Enter the instructor's name."); }
+      const { error } = await sb.from("lms_members").insert(row); if (error) return fail(errText(error));
+      await done(`${isS ? "Student" : "Instructor"} added. It's in the log.`);
+    };
+    setTimeout(() => (isS ? $("mm-q") : $("mm-name")).focus(), 50);
+  }
+}
+
+// ---- LMS Settings (Academic Workspace > Settings)
+function lmsSettingsView(edit) {
+  const L = lmsCfg(), R = L.reminders, dis = edit ? "" : " disabled";
+  return `<div class="ws-card"><h3>Quiz deadlines</h3>
+      <div class="fg"><div class="f"><label for="ls-time">Due at (Pacific time)</label><input id="ls-time" type="time" value="${esc(L.deadline_time)}"${dis}></div>
+        <div class="f"><label for="ls-days">Days after the module's last theory day</label><input id="ls-days" type="number" min="0" max="14" value="${L.deadline_days}"${dis}></div></div>
+      <p class="small-note">Now: ${esc(lmsDeadlineText())} after the module's last theory day on the published Program Schedule. Changing it moves deadlines that haven't been set by hand. Students can always retake after a deadline.</p></div>
+    <div class="ws-card"><h3>Grading</h3><p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up (97.88%, 78.5%). The official score is the higher of the first two attempts; if both fail, the first later passing attempt. The overall grade is the average of the 17 module quizzes; the final exam is pass/fail on its own. These follow CAL ACE policy and aren't changed here.</p></div>
+    <div class="ws-card"><h3>Automatic quiz reminders</h3>
+      <label class="chk"><input type="checkbox" id="ls-on"${R.enabled ? " checked" : ""}${dis}> Send automatic reminders every morning (8 AM Pacific)</label>
+      <div class="fg"><div class="f"><label for="ls-before">Before a deadline (hours; 0 = don't)</label><input id="ls-before" type="number" min="0" max="168" value="${+R.before_hours || 0}"${dis}></div>
+        <div class="f"><label for="ls-repeat">Repeat missed and failed reminders every (days)</label><input id="ls-repeat" type="number" min="1" max="30" value="${+R.repeat_days || 3}"${dis}></div></div>
+      <label class="chk"><input type="checkbox" id="ls-over"${R.overdue ? " checked" : ""}${dis}> After a missed deadline</label>
+      <label class="chk"><input type="checkbox" id="ls-fail"${R.failed ? " checked" : ""}${dis}> When the official score isn't passing yet</label>
+      <p class="small-note">Each student gets one email with only their own quizzes, from the Gmail account connected on the Google Cloud page. Reminders stop once a quiz is passed.</p>
+      ${edit ? `<button class="ghost" type="button" id="ls-preview">See who would get one today</button>` : ""}</div>
+    <div class="ws-card"><h3>Members</h3><label class="chk"><input type="checkbox" id="ls-mem"${L.show_members ? " checked" : ""}${dis}> Students can see their classmates (first name and last initial) and instructors in the Student Portal</label></div>
+    ${edit ? `<div class="qz-foot"><button class="primary" type="button" id="ls-save">Save settings</button><span class="err" id="save-err" hidden></span></div>` : ""}`;
+}
+function wireLmsSettings(edit) {
+  if (!edit) return;
+  $("ls-save").onclick = async () => {
+    const er = $("save-err"), t = $("ls-time").value, d = +$("ls-days").value;
+    if (!/^\d{2}:\d{2}$/.test(t)) { er.hidden = false; er.textContent = "Choose the time quizzes are due."; return; }
+    if (!(d >= 0 && d <= 14)) { er.hidden = false; er.textContent = "Days after should be 0 to 14."; return; }
+    const value = { ...((S.settings && S.settings.lms) || {}), deadline_time: t, deadline_days: d, show_members: $("ls-mem").checked,
+      reminders: { enabled: $("ls-on").checked, before_hours: Math.max(0, +$("ls-before").value || 0), overdue: $("ls-over").checked, failed: $("ls-fail").checked, repeat_days: Math.max(1, +$("ls-repeat").value || 3) } };
+    $("ls-save").disabled = true;
+    const { error } = await sb.from("settings").upsert({ key: "lms", value, updated_at: new Date().toISOString() });
+    $("ls-save").disabled = false;
+    if (error) { er.hidden = false; er.textContent = errText(error); return; }
+    S.settings.lms = value; GR.key = ""; renderWorkspace(); toast("LMS settings saved.");
+  };
+  $("ls-preview").onclick = async () => {
+    const b = $("ls-preview"); b.disabled = true; b.textContent = "Checking…";
+    try { const r = await lmsCall("run", { send: false }); b.disabled = false; b.textContent = "See who would get one today"; remindPreview(r); }
+    catch (e) { b.disabled = false; b.textContent = "See who would get one today"; toast(e.message); }
+  };
+}
+function remindPreview(r) {
+  const kind = { before: "due soon", overdue: "past due", failed: "not passed" };
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Today's automatic reminders</h2><p>${r.total} ${r.total === 1 ? "student" : "students"}${r.enabled ? "" : " · automatic reminders are off"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db"><section>${r.preview.length ? `<table class="ws-tpls"><thead><tr><th>Student</th><th>About</th></tr></thead><tbody>${r.preview.map(p => `<tr><td>${esc(p.name)}</td><td>${p.items.map(i => `${esc(i.quiz)}: ${kind[i.kind]}${i.score != null ? " (" + qzPct(i.score) + ")" : ""}`).join("<br>")}</td></tr>`).join("")}</tbody></table>` : `<p class="small-note">No one needs a reminder right now.</p>`}
+      <p class="small-note">${r.enabled ? "These go out automatically tomorrow morning if nothing changes." : "Turn on automatic reminders and save to send these every morning."}</p></section></div>
+    <div class="df">${r.total ? `<button class="primary" type="button" id="rp-send">Send these now</button>` : ""}<button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div></div>`;
+  if ($("rp-send")) $("rp-send").onclick = async () => {
+    if (!(await askConfirm({ title: `Email ${r.total} ${r.total === 1 ? "student" : "students"} now?`, text: "Each gets one reminder about their own quizzes.", ok: "Send now" }))) return;
+    const b = $("rp-send"); b.disabled = true; b.textContent = "Sending…";
+    try { const x = await lmsCall("run", { send: true }); closeDrawer(); toast(`${x.sent} sent${x.failed ? `, ${x.failed} failed` : ""}.`); }
+    catch (e) { b.disabled = false; b.textContent = "Send these now"; const er = $("save-err"); er.hidden = false; er.textContent = e.message; }
   };
 }
 async function loadAttDays() {
@@ -5680,7 +5853,7 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -6441,7 +6614,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }

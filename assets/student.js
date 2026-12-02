@@ -623,6 +623,16 @@
         <table class="tbl"><thead><tr><th>Quiz</th><th>Official score</th><th>Tries</th><th>Status</th></tr></thead><tbody>${mods.concat(fin ? [fin] : []).map(row).join("")}</tbody></table></div>`);
     $("lms-back").onclick = back;
   }
+  // Classmates (first name and last initial) and instructors on the student's start date.
+  function lmsMembers() {
+    const M = DATA.members, chip = n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span>${esc(n)}</li>`;
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+      <div class="card"><h2>Members</h2>
+        <h3 class="mem-h">Instructors</h3>${M.instructors.length ? `<ul class="mem-grid">${M.instructors.map(chip).join("")}</ul>` : `<p class="muted">Your instructors will show here.</p>`}
+        <h3 class="mem-h">Classmates · ${M.classmates.length}</h3>${M.classmates.length ? `<ul class="mem-grid">${M.classmates.map(chip).join("")}</ul>` : `<p class="muted">No classmates listed yet.</p>`}
+        <p class="muted small">Only names are shown here. Contact details stay private.</p></div>`);
+    $("lms-back").onclick = back;
+  }
   // Reload the dashboard data after a quiz so tiles and lists are current.
   async function refresh() { try { DATA = await api("me"); QZL = DATA.quizzes || []; } catch (e) {} }
   function lms() {
@@ -630,6 +640,7 @@
     if (LMSV === "take" && TAKE) return quizTake();
     if (LMSV === "quizzes" && QZL.length) return lmsQuizzes();
     if (LMSV === "grades") return lmsGrades();
+    if (LMSV === "members" && DATA.members) return lmsMembers();
     if (LMSV === "schedule" && DATA.schedule) return lmsSchedule();
     if (LMS_LISTS[LMSV]) return lmsList(LMSV);
     const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
@@ -648,7 +659,7 @@
       QZL.length ? ["Quizzes", "quiz", "lms:quizzes", QZL.some(q => q.in_progress) ? "One in progress" : QZL.some(q => q.overdue) ? `${QZL.filter(q => q.overdue).length} past due` : `${QZL.filter(q => q.passed).length} of ${QZL.length} passed`] : ["Quizzes", "quiz", ""],
       ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
       QZL.some(q => q.official != null) ? ["Grades", "grad", "lms:grades", (() => { const g = gradeAvg(); return g ? `Overall ${pct(g.avg)}` : "Final exam"; })()] : ["Grades", "grad", ""], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
-      DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], matTile("Learning Videos", "play", "videos"), ["Members", "people"],
+      DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], matTile("Learning Videos", "play", "videos"), ...(DATA.members ? [["Members", "people", "lms:members", `${DATA.members.classmates.length} ${DATA.members.classmates.length === 1 ? "classmate" : "classmates"}`]] : []),
     ];
     const tile = ([t, ic, go, live]) => go
       ? `<button type="button" class="lms-tile" ${go.startsWith("lms:") ? `data-lmsv="${go.slice(4)}"` : `data-go="${go}"`}>${svg(ic)}<b>${esc(t)}</b>${live ? `<small>${esc(live)}</small>` : ""}</button>`
