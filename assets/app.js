@@ -86,6 +86,7 @@ function pageAllowed(p) {
   if (p === "lms") return can("training") || can("cna");
   if (p === "workspace") return can("training");
   if (p === "materials") return can("training");
+  if (p === "grades") return can("training");
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -157,7 +158,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -349,6 +350,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "refunds" }, p => benefitChange("refunds", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "unmatched_transactions" }, p => benefitChange("unmatched", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "attendance" }, p => { const r = p.new && p.new.id ? p.new : null; if (S.page === "attendance" && r && r.cohort_id === ATTN.cohort && r.track === ATTN.track && !$("layer").innerHTML && !document.querySelector(".att-pop")) { upsertLocal(ATTN.recs, r); renderAttendance(); } })
+    .on("postgres_changes", { event: "*", schema: "public", table: "quiz_attempts" }, () => { if (S.page === "grades" && !$("layer").innerHTML) { clearTimeout(GR.t); GR.t = setTimeout(() => grLoad(true).then(() => renderGrades()), 800); } })
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_documents" }, p => { if (p.eventType === "DELETE") removeLocal(S.docs, p.old.id); else upsertLocal(S.docs, p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
@@ -457,7 +459,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -507,6 +509,7 @@ function renderHeader() {
     lms: ["Learning Management System", "Everything academic for one program and start date: materials, attendance, members, grades and messages."],
     workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
+    grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt, correct a score or give a student more time."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -514,7 +517,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3412,7 +3415,7 @@ function renderLms() {
     ["materials", "Program Materials", "Modules, slides, quizzes, reviewers", "book", pageAllowed("materials") ? "materials" : null, S.materials ? `${S.materials.filter(m => !m.archived && (m.program === ATTN.program || m.program === "all")).length} materials` : ""],
     ["attendance", "Attendance", "Theory, clinicals, make-up, Zoom", "attend", pageAllowed("attendance") ? "attendance" : null, coh ? nStu : ""],
     ["members", "Members", "Students and instructors", "users", null, coh ? nStu : ""],
-    ["grades", "Grades", "Gradebook and attempts", "award", null],
+    ["grades", "Grades", "Gradebook and attempts", "award", pageAllowed("grades") ? "grades" : null],
     ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
     ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
     ["chat", "Chat", "Messaging and shared media", "chat", null],
@@ -3787,7 +3790,11 @@ const matSize = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(
 const matSees = (m, cohortId) => m.audience === "program" || (m.audience === "cohorts" && (m.cohort_ids || []).includes(cohortId))
   || (m.audience === "students" && S.students.some(s => s.cohort_id === cohortId && (m.student_ids || []).includes(s.id)));
 const matAudience = m => m.audience === "program" ? (m.program === "all" ? "All programs" : "Whole program") : m.audience === "cohorts" ? `${(m.cohort_ids || []).length} ${(m.cohort_ids || []).length === 1 ? "start date" : "start dates"}` : `${(m.student_ids || []).length} ${(m.student_ids || []).length === 1 ? "student" : "students"}`;
-async function matLoad() { const { data, error } = await sb.from("materials").select("*").order("sort").order("id"); MAT.missing = !!error; S.materials = data || []; }
+async function matLoad() {
+  const [m, q, n] = await Promise.all([sb.from("materials").select("*").order("sort").order("id"), sb.from("quizzes").select("*").order("id"), sb.from("quiz_questions").select("id, quiz_id")]);
+  MAT.missing = !!m.error; S.materials = m.data || [];
+  QZ.missing = !!q.error; S.quizzes = q.data || []; QZ.counts = {}; (n.data || []).forEach(x => { QZ.counts[x.quiz_id] = (QZ.counts[x.quiz_id] || 0) + 1; });
+}
 async function matOpen(m) {
   if (m.url && !m.file_path) { window.open(m.url, "_blank", "noopener"); return; }
   const win = window.open("", "_blank");   // open first so the pop-up isn't blocked while the link is made
@@ -3799,6 +3806,12 @@ async function renderMaterials() {
   const w = $("wrap"); if (!w || S.page !== "materials") return;
   const { coh } = lmsCohorts(), edit = can("training", 2), prog = ATTN.program;
   if (!S.materials) { w.innerHTML = `<div class="mat-page"><p class="small-note">Loading…</p></div>`; await matLoad(); if (S.page !== "materials") return; }
+  if (QZ.ed) return qzEditor(w, edit);
+  // The module's quiz (or the final exam) as a line at the top of its section.
+  const qzLine = (mod, fin) => { const qz = qzFind(prog, mod, fin), n = qz ? QZ.counts[qz.id] || 0 : 0;
+    if (!qz) return edit ? `<div class="qz-line none">${icon("file")}<span>No ${fin ? "final exam" : "module quiz"} yet.</span><button class="lnk" type="button" data-qznew="${fin ? "final" : mod}">+ Create ${fin ? "final exam" : "module quiz"}</button></div>` : "";
+    return `<div class="qz-line">${icon("file")}<span><b>${esc(qz.title)}</b><small>${fin ? "Final exam" : "Module quiz"} · ${n} ${n === 1 ? "question" : "questions"}${qz.time_limit_min ? ` · ${qz.time_limit_min} min` : ""}${qz.program === "all" ? " · all programs" : ""}</small></span>
+      <span class="pill ${qz.status === "published" ? "ok" : "due"}">${qz.status === "published" ? "Published" : "Draft"}</span><button class="ghost mat-open" type="button" data-qzedit="${qz.id}">${edit ? "Edit quiz" : "View quiz"}</button></div>`; };
   const q = MAT.q.trim().toLowerCase();
   const mine = S.materials.filter(m => !m.archived && (m.program === prog || m.program === "all"));
   const list = mine.filter(m => !q || [m.title, m.description, m.topic, m.file_name, m.url].some(x => String(x || "").toLowerCase().includes(q)))
@@ -3819,11 +3832,12 @@ async function renderMaterials() {
       const mods = MODULES.map((name, i) => { const n = i + 1, arr = inSec.filter(m => m.module === n), topics = [...new Set(arr.map(m => m.topic).filter(Boolean))];
         if (q && !arr.length) return "";
         const body = (topics.length ? [null].concat(topics).map(tp => { const sub = arr.filter(m => (m.topic || null) === tp); return sub.length ? `${tp ? `<p class="mat-topic">${esc(tp)}</p>` : ""}${items(sub)}` : ""; }).join("") : items(arr)) || `<p class="small-note">Nothing here yet.</p>`;
-        return det("mod:" + n, `<b>Module ${n}</b> ${esc(name)}`, body + add("module", n), arr.length); }).join("");
+        return det("mod:" + n, `<b>Module ${n}</b> ${esc(name)}`, qzLine(n, false) + body + add("module", n), arr.length); }).join("");
       return det("sec:module", `<b>${label}</b>`, mods || `<p class="small-note">No matches.</p>`, inSec.length);
     }
     const lead = k === "live" ? `<p class="mat-zoom">${icon("link")} Class Zoom link: ${zoom ? `<a href="${esc(zoom)}" target="_blank" rel="noopener">${esc(zoom)}</a>` : "not set"} <button class="lnk" type="button" data-page="attendance">Change it on Attendance</button></p>`
-      : k === "reviewers" ? `<p class="small-note">Practice only. Reviewers are never graded and don't count toward grades or the E276C.</p>` : "";
+      : k === "reviewers" ? `<p class="small-note">Practice only. Reviewers are never graded and don't count toward grades or the E276C.</p>`
+      : k === "final" ? qzLine(null, true) : "";
     return det("sec:" + k, `<b>${label}</b>`, lead + (items(inSec) || `<p class="small-note">Nothing here yet.</p>`) + add(k), inSec.length);
   }).join("");
   const nLive = mine.filter(matLive).length, nDraft = mine.length - nLive;
@@ -3839,7 +3853,9 @@ async function renderMaterials() {
   w.querySelectorAll("[data-matshow]").forEach(b => b.onclick = () => { MAT.show = b.dataset.matshow; renderMaterials(); });
   $("mat-q").oninput = e => { MAT.q = e.target.value; clearTimeout(MAT.t); MAT.t = setTimeout(() => { renderMaterials().then(() => { const i = $("mat-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 250); };
   w.querySelectorAll("[data-matopen]").forEach(b => b.onclick = e => { e.stopPropagation(); matOpen(S.materials.find(m => m.id === +b.dataset.matopen)); });
+  w.querySelectorAll("[data-qzedit]").forEach(b => b.onclick = () => qzOpen(+b.dataset.qzedit));
   if (!edit) return;
+  w.querySelectorAll("[data-qznew]").forEach(b => b.onclick = () => qzOpen(null, b.dataset.qznew === "final" ? { is_final: true } : { module: +b.dataset.qznew }));
   if ($("mat-new")) $("mat-new").onclick = () => matDrawer(null, { section: "module", module: 1 });
   w.querySelectorAll("[data-matadd]").forEach(b => b.onclick = () => matDrawer(null, { section: b.dataset.matadd, module: b.dataset.matmod ? +b.dataset.matmod : null }));
   w.querySelectorAll("[data-mat]").forEach(r => { const go = () => matDrawer(S.materials.find(m => m.id === +r.dataset.mat)); r.onclick = go; r.onkeydown = e => { if (e.key === "Enter" && e.target === r) go(); }; });
@@ -3927,6 +3943,291 @@ function matDrawer(m, d) {
     await done("Removed.");
   };
   setTimeout(() => $("mt-title").focus(), 50);
+}
+
+/* ---------------- Quizzes and Grades (LMS) ----------------
+   One multiple-choice quiz per module (1-17) per program, plus a final exam, built in Program Materials.
+   Students take them in the Student Portal (the student function grades them; answer keys never reach students).
+   Scores are kept unrounded and shown to 2 decimals without rounding up (97.88%, 78.5%); 79% passes.
+   Official score: the higher of the first two attempts; if both fail, the first later passing attempt.
+   Overall grade: the average of the 17 module quizzes (the final exam is pass/fail on its own).
+   Deadline: 5 PM Pacific the day after the module's last theory day on the published Program Schedule
+   (final: the day after the last theory day), unless staff set another for the start date or the student. */
+const QZ = { ed: null, counts: {}, missing: false };
+const QZ_PASS = 79;
+const QZ_SHOW = [["after_due", "Score now, answers after the deadline"], ["never", "Score only"], ["now", "Score and answers right away"]];
+const qzFind = (prog, mod, fin) => { const ok = q => !q.archived && (fin ? q.is_final : !q.is_final && q.module === mod); return (S.quizzes || []).find(q => ok(q) && q.program === prog) || (S.quizzes || []).find(q => ok(q) && q.program === "all"); };
+const qzEff = a => a.adjusted_score != null ? num(a.adjusted_score) : num(a.score);
+const qzTrunc = x => Math.floor(num(x) * 100 + 1e-6) / 100;   // 2 decimals, never rounded up
+const qzPct = x => x == null ? "–" : qzTrunc(x) + "%";
+// The official attempt: best of the first two; if both fail, the first later passing one.
+function qzOfficial(atts) {
+  const s = atts.filter(a => a.status === "submitted").sort((a, b) => a.attempt_no - b.attempt_no);
+  if (!s.length) return null;
+  const best = s.slice(0, 2).reduce((m, a) => qzEff(a) > qzEff(m) ? a : m);
+  return qzEff(best) >= QZ_PASS ? best : (s.slice(2).find(a => qzEff(a) >= QZ_PASS) || best);
+}
+const qzNextDay = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd + 1)).toISOString().slice(0, 10); };
+// A date and time in Pacific time as an ISO timestamp (handles daylight saving).
+function ptISO(day, hm) {
+  const [y, m, d] = day.split("-").map(Number), [H, M] = hm.split(":").map(Number), want = Date.UTC(y, m - 1, d, H, M);
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  let t = want; for (let i = 0; i < 2; i++) { const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map(x => [x.type, x.value])); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute); }
+  return new Date(t).toISOString();
+}
+// When a quiz is due for a student: their own deadline, else the start date's, else the schedule's.
+function qzDue(qz, items, dls, cohortId, track, studentId) {
+  const ov = dls.find(o => o.quiz_id === qz.id && studentId && o.student_id === studentId) || dls.find(o => o.quiz_id === qz.id && !o.student_id && o.cohort_id === cohortId && (!o.track || o.track === track));
+  if (ov) return ov.due_at;
+  const th = (items || []).filter(i => i.kind === "theory" && (qz.is_final || i.module === qz.module)).map(i => i.day).sort();
+  return th.length ? ptISO(qzNextDay(th[th.length - 1]), "17:00") : null;
+}
+const qzWhen = iso => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "No deadline";
+
+// ---- Quiz editor (inside Program Materials)
+async function qzOpen(id, d) {
+  if (id) {
+    const qz = S.quizzes.find(x => x.id === id); const { data, error } = await sb.from("quiz_questions").select("*").eq("quiz_id", id).order("seq").order("id");
+    if (error) { toast(errText(error)); return; }
+    QZ.ed = { quiz: { ...qz }, qs: (data || []).map(x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer })), removed: [] };
+  } else {
+    const mod = d.module, name = mod ? MODULES[mod - 1] : "";
+    QZ.ed = { quiz: { program: ATTN.program, module: mod || null, is_final: !!d.is_final, title: d.is_final ? "Final Examination" : `Module ${mod} Quiz: ${name}`, instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, qs: [], removed: [] };
+  }
+  window.scrollTo({ top: 0 }); renderMaterials();
+}
+function qzEditor(w, edit) {
+  const E = QZ.ed, qz = E.quiz, dis = edit ? "" : " disabled";
+  const letter = j => String.fromCharCode(65 + j);
+  w.innerHTML = `<div class="mat-page qz-page">
+    ${QZ.missing ? `<p class="warn-note">Run the Quizzes SQL in Supabase to turn on quizzes.</p>` : ""}
+    <button class="lnk" type="button" id="qz-back">‹ Back to Program Materials</button>
+    <div class="ws-card"><h3>${qz.id ? "Edit" : "New"} ${qz.is_final ? "final exam" : `module ${qz.module} quiz`}</h3>
+      <div class="fg qz-set">
+        ${field("qz-title", "Title", qz.title, "text", "w")}
+        ${sel("qz-prog", "Program", qz.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
+        ${field("qz-time", "Time limit in minutes (blank = none)", qz.time_limit_min || "", "number")}
+        ${sel("qz-show", "After a student submits", qz.show_answers, QZ_SHOW)}
+        ${sel("qz-status", "Status", qz.status, [["draft", "Draft: students can't see it"], ["published", "Published: students can take it"]])}
+        <div class="f"><span class="lbl">Order</span><label class="chk"><input type="checkbox" id="qz-shuffle"${qz.shuffle ? " checked" : ""}${dis}> Shuffle questions and answers for each attempt</label></div>
+        <div class="f w"><label for="qz-instr">Instructions <small>(optional, shown before the quiz starts)</small></label><textarea id="qz-instr" rows="2"${dis}>${esc(qz.instructions || "")}</textarea></div>
+      </div>
+      <p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up. ${qz.is_final ? "The final exam is pass/fail on its own." : "Module quizzes make up the overall grade."} Students can retake as often as they need; the official score is the higher of the first two attempts, or the first later passing attempt if both fail.</p></div>
+    <div class="ws-check-h qz-qhead"><h3>Questions · ${E.qs.length}</h3>${edit ? `<div class="ws-acts"><button class="ghost" type="button" id="qz-paste">Paste from Excel</button><button class="ghost" type="button" id="qz-add">+ Add question</button></div>` : ""}</div>
+    ${E.qs.map((q, i) => `<div class="qz-q" data-qi="${i}"><div class="qz-qh"><b>Question ${i + 1}</b>${edit ? `<span><button class="lnk" type="button" data-qmove="${i}:-1"${i ? "" : " disabled"} aria-label="Move up">↑</button><button class="lnk" type="button" data-qmove="${i}:1"${i < E.qs.length - 1 ? "" : " disabled"} aria-label="Move down">↓</button><button class="lnk danger" type="button" data-qdel="${i}">Remove</button></span>` : ""}</div>
+      <textarea class="qz-prompt" data-qp="${i}" rows="2" placeholder="Type the question"${dis}>${esc(q.prompt)}</textarea>
+      <ol class="qz-ch">${q.choices.map((c, j) => `<li><label class="qz-ok" title="Correct answer"><input type="radio" name="qa-${i}" value="${j}"${q.answer === j ? " checked" : ""}${dis}><span>${letter(j)}</span></label><input type="text" data-qc="${i}:${j}" value="${esc(c)}" placeholder="Answer ${letter(j)}"${dis}>${edit && q.choices.length > 2 ? `<button class="lnk" type="button" data-qcdel="${i}:${j}" aria-label="Remove answer ${letter(j)}">×</button>` : ""}</li>`).join("")}</ol>
+      ${edit && q.choices.length < 8 ? `<button class="lnk" type="button" data-qcadd="${i}">+ Add answer</button>` : ""}<small class="qz-hint">Pick the correct answer with the circle on its left.</small></div>`).join("") || `<p class="small-note">No questions yet. Add them one by one, or paste rows from Excel.</p>`}
+    ${edit ? `<div class="qz-foot"><button class="primary" type="button" id="qz-save">Save quiz</button><button class="ghost" type="button" id="qz-cancel">Cancel</button>${qz.id ? `<button class="danger" type="button" id="qz-del">Delete quiz</button>` : ""}<span class="err" id="qz-err" hidden></span></div>` : ""}</div>`;
+  const close = () => { QZ.ed = null; renderMaterials(); };
+  $("qz-back").onclick = close;
+  if (!edit) { w.querySelectorAll("input,select,textarea").forEach(x => x.disabled = true); return; }
+  $("qz-cancel").onclick = close;
+  // Typing keeps the draft in memory; adding, removing or moving re-draws.
+  const grab = () => { qz.title = $("qz-title").value; qz.program = $("qz-prog").value; qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.show_answers = $("qz-show").value; qz.status = $("qz-status").value; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
+  w.querySelectorAll("[data-qp]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qp].prompt = t.value; });
+  w.querySelectorAll("[data-qc]").forEach(t => t.oninput = () => { const [i, j] = t.dataset.qc.split(":").map(Number); E.qs[i].choices[j] = t.value; });
+  w.querySelectorAll(".qz-ch input[type=radio]").forEach(r => r.onchange = () => { E.qs[+r.name.slice(3)].answer = +r.value; });
+  const redraw = () => { grab(); qzEditor(w, edit); };
+  $("qz-add").onclick = () => { E.qs.push({ prompt: "", choices: ["", "", "", ""], answer: -1 }); redraw(); setTimeout(() => { const t = w.querySelector(`[data-qp="${E.qs.length - 1}"]`); if (t) { t.focus(); t.scrollIntoView({ block: "center" }); } }, 30); };
+  w.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => { const [q] = E.qs.splice(+b.dataset.qdel, 1); if (q.id) E.removed.push(q.id); redraw(); });
+  w.querySelectorAll("[data-qmove]").forEach(b => b.onclick = () => { const [i, dir] = b.dataset.qmove.split(":").map(Number); const [q] = E.qs.splice(i, 1); E.qs.splice(i + dir, 0, q); redraw(); });
+  w.querySelectorAll("[data-qcadd]").forEach(b => b.onclick = () => { E.qs[+b.dataset.qcadd].choices.push(""); redraw(); });
+  w.querySelectorAll("[data-qcdel]").forEach(b => b.onclick = () => { const [i, j] = b.dataset.qcdel.split(":").map(Number), q = E.qs[i]; q.choices.splice(j, 1); if (q.answer === j) q.answer = -1; else if (q.answer > j) q.answer--; redraw(); });
+  $("qz-paste").onclick = () => { grab(); qzPasteDrawer(); };
+  const fail = m => { const e = $("qz-err"); e.hidden = false; e.textContent = m; };
+  $("qz-save").onclick = async () => {
+    grab();
+    if (!qz.title.trim()) return fail("Give the quiz a title.");
+    const rows = [];
+    for (let i = 0; i < E.qs.length; i++) {
+      const q = E.qs[i], keep = q.choices.map((c, j) => [String(c).trim(), j]).filter(([c]) => c);
+      if (!String(q.prompt).trim()) return fail(`Question ${i + 1} has no question text.`);
+      if (keep.length < 2) return fail(`Question ${i + 1} needs at least 2 answers.`);
+      const ans = keep.findIndex(([, j]) => j === q.answer); if (ans < 0) return fail(`Pick the correct answer for question ${i + 1}.`);
+      rows.push({ id: q.id, seq: i + 1, prompt: String(q.prompt).trim(), choices: keep.map(([c]) => c), answer: ans });
+    }
+    if (qz.status === "published" && !rows.length) return fail("Add at least one question before publishing.");
+    $("qz-save").disabled = true; $("qz-save").textContent = "Saving…";
+    try {
+      const meta = { program: qz.program, module: qz.is_final ? null : qz.module, is_final: qz.is_final, title: qz.title.trim(), instructions: (qz.instructions || "").trim() || null, time_limit_min: qz.time_limit_min, shuffle: qz.shuffle, show_answers: qz.show_answers, status: qz.status };
+      let id = qz.id;
+      if (id) { const { error } = await sb.from("quizzes").update(meta).eq("id", id); if (error) throw error; }
+      else { const { data, error } = await sb.from("quizzes").insert(meta).select().single(); if (error) throw error; id = data.id; }
+      if (E.removed.length) { const { error } = await sb.from("quiz_questions").delete().in("id", E.removed); if (error) throw error; }
+      for (const r of rows.filter(r => r.id)) { const { id: qid, ...rest } = r; const { error } = await sb.from("quiz_questions").update(rest).eq("id", qid); if (error) throw error; }
+      const fresh = rows.filter(r => !r.id).map(({ id: _, ...rest }) => ({ ...rest, quiz_id: id }));
+      for (let i = 0; i < fresh.length; i += 500) { const { error } = await sb.from("quiz_questions").insert(fresh.slice(i, i + 500)); if (error) throw error; }
+      QZ.ed = null; await matLoad(); renderMaterials(); toast(qz.status === "published" ? "Quiz saved and published." : "Quiz saved as a draft.");
+    } catch (e) { $("qz-save").disabled = false; $("qz-save").textContent = "Save quiz"; fail(/quizzes_one/.test(e.message || "") ? "This program already has a quiz for that module. Edit that one instead." : errText(e)); }
+  };
+  if ($("qz-del")) $("qz-del").onclick = async () => {
+    const { count } = await sb.from("quiz_attempts").select("id", { count: "exact", head: true }).eq("quiz_id", qz.id);
+    if (count) {
+      if (!(await askConfirm({ title: `Retire ${qz.title}?`, text: `Students have taken it ${count} ${count === 1 ? "time" : "times"}, so it's kept with their scores but hidden. You can then make a new quiz for this ${qz.is_final ? "final" : "module"}.`, ok: "Retire quiz", danger: true }))) return;
+      const { error } = await sb.from("quizzes").update({ archived: true, status: "draft" }).eq("id", qz.id); if (error) return fail(errText(error));
+    } else {
+      if (!(await askConfirm({ title: `Delete ${qz.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
+      const { error } = await sb.from("quizzes").delete().eq("id", qz.id); if (error) return fail(errText(error));
+    }
+    QZ.ed = null; await matLoad(); renderMaterials(); toast("Done.");
+  };
+}
+// Rows pasted from Excel or a CSV file: Question, Answer A, Answer B, … , Correct (a letter like B, or the answer text).
+function qzParseRows(text) {
+  const rows = [], bad = [];
+  const split = l => { if (l.includes("\t")) return l.split("\t").map(x => x.trim());
+    const out = []; let cur = "", q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === ",") { out.push(cur.trim()); cur = ""; } else cur += ch; } out.push(cur.trim()); return out; };
+  text.split(/\r?\n/).filter(l => l.trim()).forEach((l, n) => {
+    const c = split(l).filter((x, i, a) => i < a.length - 1 || x !== "");   // ignore one trailing empty cell
+    if (n === 0 && /^(question|prompt)$/i.test(c[0]) ) return;   // header row
+    const key = c[c.length - 1], prompt = c[0], choices = c.slice(1, -1).filter(Boolean);
+    let ans = /^[A-Ha-h]$/.test(key) ? key.toUpperCase().charCodeAt(0) - 65 : choices.findIndex(x => x.toLowerCase() === String(key).toLowerCase());
+    if (!prompt || choices.length < 2 || choices.length > 8 || !(ans >= 0 && ans < choices.length)) { bad.push(n + 1); return; }
+    rows.push({ prompt, choices, answer: ans });
+  });
+  return { rows, bad };
+}
+function qzPasteDrawer() {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Paste questions</h2><p>${esc(QZ.ed.quiz.title)}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section>
+      <p class="small-note">Copy rows from Excel or Google Sheets (or a CSV file) with these columns: <b>Question</b>, then each answer (2 to 8 columns), then the <b>Correct</b> answer as a letter (A, B, C…) or its exact text. A header row is skipped.</p>
+      <div class="f w"><label for="qp-rows">Rows</label><textarea id="qp-rows" rows="12" placeholder="Which is a sign of distress?&#9;Calm breathing&#9;Chest pain&#9;Steady pulse&#9;Warm skin&#9;B"></textarea></div>
+      <p class="small-note" id="qp-sum"></p></section></form>
+    <div class="df"><button class="primary" type="button" id="qp-add" disabled>Add questions</button><button class="ghost" type="button" data-close="1">Cancel</button></div></div>`;
+  const upd = () => { const { rows, bad } = qzParseRows($("qp-rows").value); $("qp-add").disabled = !rows.length || bad.length > 0;
+    $("qp-sum").textContent = !rows.length && !bad.length ? "" : `${rows.length} ${rows.length === 1 ? "question" : "questions"} ready.${bad.length ? ` Fix line ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? "…" : ""}: each needs a question, 2 to 8 answers and the correct answer.` : ""}`; };
+  $("qp-rows").oninput = upd;
+  $("qp-add").onclick = () => { const { rows } = qzParseRows($("qp-rows").value); QZ.ed.qs.push(...rows); closeDrawer(); renderMaterials(); toast(`${rows.length} questions added. Save the quiz to keep them.`); };
+  setTimeout(() => $("qp-rows").focus(), 50);
+}
+
+// ---- Gradebook
+const GR = { show: "all", key: "", data: null };
+async function grLoad(force) {
+  const key = `${ATTN.cohort}|${ATTN.track}`; if (!force && GR.key === key && GR.data) return;
+  const roster = ATTN.cohort ? lmsRoster(ATTN.cohort).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)) : [], ids = roster.map(s => s.id);
+  const [a, d, p] = await Promise.all([
+    ids.length ? sb.from("quiz_attempts").select("id, quiz_id, student_id, attempt_no, started_at, submitted_at, due_at, late, correct, total, score, adjusted_score, adjusted_reason, adjusted_by, adjusted_at, status").in("student_id", ids) : Promise.resolve({ data: [] }),
+    sb.from("quiz_deadlines").select("*"),
+    ATTN.cohort ? sb.from("program_schedules").select("published").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle() : Promise.resolve({ data: null })]);
+  GR.key = key; GR.data = { roster, atts: a.data || [], dls: (d.data || []).filter(x => x.cohort_id === ATTN.cohort || ids.includes(x.student_id)), items: (p.data && p.data.published) || [], missing: !!a.error };
+}
+// Everything the gradebook shows for one student and quiz.
+function grCell(s, qz) {
+  const G = GR.data, atts = G.atts.filter(a => a.student_id === s.id && a.quiz_id === qz.id && a.status !== "voided");
+  const off = qzOfficial(atts), due = qzDue(qz, G.items, G.dls, s.cohort_id, attTrackOf(s), s.id), over = !!due && new Date(due) < new Date();
+  return { atts, off, due, score: off ? qzEff(off) : null, pass: !!off && qzEff(off) >= QZ_PASS, missing: !off && over, open: atts.some(a => a.status === "in_progress"), late: !!off && off.late };
+}
+async function renderGrades(force) {
+  const w = $("wrap"); if (!w || S.page !== "grades") return;
+  const { coh } = lmsCohorts(), edit = can("training", 2), prog = ATTN.program;
+  if (!S.materials) { w.innerHTML = `<div class="gr-page"><p class="small-note">Loading…</p></div>`; await matLoad(); }
+  await grLoad(force); if (S.page !== "grades") return;
+  const G = GR.data, mods = MODULES.map((_, i) => qzFind(prog, i + 1, false)), fin = qzFind(prog, null, true);
+  const rows = G.roster.map(s => { const cells = mods.map(q => q && q.status === "published" ? grCell(s, q) : null), f = fin && fin.status === "published" ? grCell(s, fin) : null;
+    const graded = cells.filter(c => c && c.off), avg = graded.length ? graded.reduce((t, c) => t + c.score, 0) / graded.length : null, offered = cells.filter(Boolean);
+    const all = offered.concat(f ? [f] : []);
+    return { s, cells, f, avg, n: graded.length, passedAll: all.length > 0 && all.every(c => c.pass) && offered.length === 17,
+      failed: all.some(c => c.off && !c.pass), missing: all.some(c => c.missing), late: all.some(c => c.late) }; });
+  const pick = rows.filter(r => GR.show === "all" || (GR.show === "passed" ? r.passedAll : GR.show === "failed" ? r.failed : GR.show === "missing" ? r.missing : r.late));
+  const cell = (c, s, q) => !q ? `<td class="gr-c na" title="No quiz yet">·</td>` : !c ? `<td class="gr-c na" title="Not published">·</td>`
+    : `<td class="gr-c ${c.off ? (c.pass ? "pass" : "fail") : c.missing ? "miss" : c.open ? "open" : ""}" data-grc="${esc(s.id)}|${q.id}" tabindex="0" role="button" title="${esc(`${q.title}: ${c.off ? qzPct(c.score) + (c.pass ? " passed" : " not passed") : c.missing ? "missing, was due " + qzWhen(c.due) : c.open ? "in progress" : c.due ? "due " + qzWhen(c.due) : "no deadline yet"}${c.atts.length ? ` · ${c.atts.filter(a => a.status === "submitted").length} attempt(s)` : ""}`)}">${c.off ? qzTrunc(c.score) + (c.late ? "<sup>L</sup>" : "") : c.missing ? "Missing" : c.open ? "…" : ""}</td>`;
+  const colAvg = getter => { const v = rows.map(getter).filter(x => x != null); return v.length ? qzPct(v.reduce((a, b) => a + b, 0) / v.length) : "–"; };
+  const nPass = rows.filter(r => r.passedAll).length, nFail = rows.filter(r => r.failed).length;
+  const status = r => r.passedAll ? `<span class="pill ok">Passed</span>` : r.failed ? `<span class="pill hold">Not passed</span>` : r.missing ? `<span class="pill due">Missing work</span>` : `<span class="pill off">In progress</span>`;
+  w.innerHTML = `<div class="gr-page">
+    ${QZ.missing || G.missing ? `<p class="warn-note">Run the Quizzes SQL in Supabase to turn on quizzes and grades.</p>` : ""}
+    <div class="att-bar lms-bar">${lmsPicker()}</div>
+    <div class="gr-stats">${[["Students", rows.length], ["Passed", nPass], ["Not passed", nFail], ["Incomplete", rows.length - nPass]].map(([l, n]) => `<div class="gr-stat"><small>${l}</small><b>${n}</b></div>`).join("")}</div>
+    <div class="mat-tools"><div class="tabs" role="group" aria-label="Show">${[["all", "All students"], ["passed", "Passed"], ["failed", "Not passed"], ["missing", "Missing"], ["late", "Late"]].map(([k, l]) => `<button type="button" data-grshow="${k}" aria-pressed="${GR.show === k}">${l}</button>`).join("")}</div>
+      <button class="ghost" type="button" id="gr-dl">Deadlines</button><button class="ghost" type="button" id="gr-csv">Export grades</button></div>
+    ${!mods.some(Boolean) && !fin ? `<div class="empty bill-empty"><h3>No quizzes yet</h3><p>Make module quizzes in Program Materials; their scores show here.</p><button class="primary" type="button" data-page="materials">Open Program Materials</button></div>` : ""}
+    ${!G.items.length && coh ? `<p class="small-note">No published Program Schedule for this start date, so quizzes have no automatic deadlines. Publish it in Academic Workspace, or set deadlines here.</p>` : ""}
+    <div class="ov-tablewrap gr-scroll"><table class="gr-grid"><thead><tr><th class="gr-name">Student</th>${mods.map((q, i) => `<th title="${esc(q ? q.title : "Module " + (i + 1) + ": no quiz yet")}">M${i + 1}</th>`).join("")}<th title="${esc(fin ? fin.title : "No final exam yet")}">Final</th><th>Overall</th><th>Status</th></tr></thead>
+      <tbody>${pick.map(r => `<tr><td class="gr-name"><button class="doc__name" type="button" data-bstu="${esc(r.s.id)}">${esc(r.s.last_name + ", " + r.s.first_name)}</button></td>${r.cells.map((c, i) => cell(c, r.s, mods[i])).join("")}${cell(r.f, r.s, fin)}<td class="gr-avg">${r.avg == null ? "–" : qzPct(r.avg)}<small>${r.n}/17</small></td><td>${status(r)}</td></tr>`).join("")
+        || `<tr><td colspan="21" class="small-note">${rows.length ? "No students match." : "No paid students on this start date and schedule."}</td></tr>`}</tbody>
+      ${rows.length ? `<tfoot><tr><td class="gr-name">Class average</td>${mods.map((_, i) => `<td>${colAvg(r => r.cells[i] && r.cells[i].off ? r.cells[i].score : null)}</td>`).join("")}<td>${colAvg(r => r.f && r.f.off ? r.f.score : null)}</td><td>${colAvg(r => r.avg)}</td><td></td></tr></tfoot>` : ""}</table></div>
+    <p class="small-note">Passing is ${QZ_PASS}% (shown to 2 decimals, never rounded up). Overall is the average of the module quizzes taken so far. <sup>L</sup> = submitted after the deadline. Click a score for every attempt.</p></div>`;
+  wireLmsPicker(() => renderGrades());
+  w.querySelectorAll("[data-grshow]").forEach(b => b.onclick = () => { GR.show = b.dataset.grshow; renderGrades(); });
+  w.querySelectorAll("[data-grc]").forEach(td => { const go = () => { const [sid, qid] = td.dataset.grc.split("|"); grAttempts(G.roster.find(s => String(s.id) === sid), S.quizzes.find(q => q.id === +qid)); }; td.onclick = go; td.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+  $("gr-dl").onclick = () => grDeadlines(mods.concat([fin]).filter(Boolean), edit);
+  $("gr-csv").onclick = () => {
+    const head = ["Student ID", "Last name", "First name"].concat(mods.map((_, i) => "M" + (i + 1)), ["Final", "Overall", "Quizzes graded", "Status"]);
+    const lines = rows.map(r => [r.s.student_code || "", r.s.last_name, r.s.first_name].concat(r.cells.map(c => c && c.off ? qzTrunc(c.score) : c && c.missing ? "Missing" : ""), [r.f && r.f.off ? qzTrunc(r.f.score) : "", r.avg == null ? "" : qzTrunc(r.avg), r.n, r.passedAll ? "Passed" : r.failed ? "Not passed" : r.missing ? "Missing work" : "In progress"]));
+    const csv = [head].concat(lines).map(l => l.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `Grades ${lab(PROGRAMS, prog)} ${coh ? coh.start_date : ""} ${ATTN.track}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+}
+// Every attempt for one student and quiz, with corrections and a deadline just for them.
+function grAttempts(s, qz) {
+  const edit = can("training", 2), c = grCell(s, qz), all = GR.data.atts.filter(a => a.student_id === s.id && a.quiz_id === qz.id).sort((a, b) => a.attempt_no - b.attempt_no);
+  const own = GR.data.dls.find(o => o.quiz_id === qz.id && o.student_id === s.id);
+  const dtLocal = iso => { const x = new Date(iso); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${esc(s.first_name + " " + s.last_name)}</h2><p>${esc(qz.title)} · ${c.off ? `official ${qzPct(c.score)} ${c.pass ? "(passed)" : "(not passed)"}` : "no score yet"} · due ${esc(qzWhen(c.due))}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db"><section><h3>Attempts</h3>
+      ${all.length ? `<table class="ws-tpls gr-att"><thead><tr><th>#</th><th>Submitted</th><th>Score</th><th></th></tr></thead><tbody>${all.map(a => `<tr class="${a.status === "voided" ? "void" : ""}"><td>${a.attempt_no}${c.off && c.off.id === a.id ? ` <span class="pill ok">Official</span>` : ""}</td>
+        <td>${a.status === "in_progress" ? `Started ${esc(qzWhen(a.started_at))}` : esc(qzWhen(a.submitted_at))}${a.late ? ` <span class="pill due">Late</span>` : ""}${a.status === "voided" ? ` <span class="pill off">Voided</span>` : ""}</td>
+        <td>${a.status === "submitted" || a.status === "voided" ? `<b>${qzPct(qzEff(a))}</b> <small>${a.correct}/${a.total}</small>${a.adjusted_score != null ? `<br><small>Corrected from ${qzPct(a.score)} by ${esc(a.adjusted_by || "")}: ${esc(a.adjusted_reason || "")}</small>` : a.status === "voided" && a.adjusted_reason ? `<br><small>${esc(a.adjusted_reason)}</small>` : ""}` : "In progress"}</td>
+        <td>${edit && a.status === "submitted" ? `<button class="lnk" type="button" data-grfix="${a.id}">Correct</button> <button class="lnk danger" type="button" data-grvoid="${a.id}">Void</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small-note">No attempts yet.</p>`}
+      <div id="gr-fixbox" hidden class="fg"><div class="f"><label for="gr-fix">New score (%)</label><input id="gr-fix" type="number" min="0" max="100" step="0.01"></div><div class="f w"><label for="gr-why">Reason (kept in the log)</label><input id="gr-why"></div><div class="f"><button class="primary" type="button" id="gr-fixsave">Save correction</button></div></div></section>
+    <section><h3>Deadline for ${esc(s.first_name)}</h3><p class="small-note">${own ? `Extended to ${esc(qzWhen(own.due_at))}${own.reason ? ": " + esc(own.reason) : ""}.` : `Same as the start date: ${esc(qzWhen(c.due))}.`} Students can always retake; a deadline only marks work as late or missing.</p>
+      ${edit ? `<div class="fg"><div class="f"><label for="gr-due">New deadline</label><input id="gr-due" type="datetime-local" value="${own ? dtLocal(own.due_at) : c.due ? dtLocal(c.due) : ""}"></div><div class="f w"><label for="gr-duewhy">Reason</label><input id="gr-duewhy" value="${esc(own ? own.reason || "" : "")}"></div>
+        <div class="f"><button class="ghost" type="button" id="gr-duesave">Save deadline</button>${own ? ` <button class="lnk" type="button" id="gr-dueclear">Use the start date's</button>` : ""}</div></div>` : ""}</section></div>
+    <div class="df"><button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div></div>`;
+  const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+  const done = async msg => { await grLoad(true); renderGrades(); grAttempts(s, qz); toast(msg); };
+  let fixId = null;
+  document.querySelectorAll("[data-grfix]").forEach(b => b.onclick = () => { fixId = +b.dataset.grfix; const a = all.find(x => x.id === fixId); $("gr-fixbox").hidden = false; $("gr-fix").value = qzTrunc(qzEff(a)); $("gr-why").value = ""; $("gr-fix").focus(); });
+  if ($("gr-fixsave")) $("gr-fixsave").onclick = async () => {
+    const v = Number($("gr-fix").value), why = $("gr-why").value.trim();
+    if (!($("gr-fix").value !== "" && v >= 0 && v <= 100)) return fail("Enter a score from 0 to 100.");
+    if (!why) return fail("Add the reason for the correction.");
+    const { error } = await sb.from("quiz_attempts").update({ adjusted_score: v, adjusted_reason: why }).eq("id", fixId); if (error) return fail(errText(error));
+    await done("Score corrected. It's in the log.");
+  };
+  document.querySelectorAll("[data-grvoid]").forEach(b => b.onclick = async () => {
+    const why = await askText({ title: "Void this attempt?", text: "It stops counting toward the official score. It stays in the history.", ok: "Void attempt", danger: true }); if (!why) return;
+    const { error } = await sb.from("quiz_attempts").update({ status: "voided", adjusted_reason: why }).eq("id", +b.dataset.grvoid); if (error) return fail(errText(error));
+    await done("Attempt voided.");
+  });
+  if ($("gr-duesave")) $("gr-duesave").onclick = async () => {
+    if (!$("gr-due").value) return fail("Choose the new deadline.");
+    await sb.from("quiz_deadlines").delete().eq("quiz_id", qz.id).eq("student_id", s.id);
+    const { error } = await sb.from("quiz_deadlines").insert({ quiz_id: qz.id, student_id: s.id, cohort_id: s.cohort_id, due_at: new Date($("gr-due").value).toISOString(), reason: $("gr-duewhy").value.trim() || null });
+    if (error) return fail(errText(error)); await done("Deadline saved for " + s.first_name + ".");
+  };
+  if ($("gr-dueclear")) $("gr-dueclear").onclick = async () => { const { error } = await sb.from("quiz_deadlines").delete().eq("quiz_id", qz.id).eq("student_id", s.id); if (error) return fail(errText(error)); await done("Back to the start date's deadline."); };
+}
+// Deadlines for the whole start date: the schedule's, or another one.
+function grDeadlines(quizzes, edit) {
+  const G = GR.data, coh = S.cohorts.find(c => c.id === ATTN.cohort);
+  const dtLocal = iso => { const x = new Date(iso); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
+  const base = q => qzDue(q, G.items, [], ATTN.cohort, ATTN.track, null), own = q => G.dls.find(o => o.quiz_id === q.id && !o.student_id && o.cohort_id === ATTN.cohort && (!o.track || o.track === ATTN.track));
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Quiz deadlines</h2><p>${coh ? esc(fmtDate(coh.start_date)) : ""} · ${esc(ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday")}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db"><section><p class="small-note">By default a quiz is due at 5 PM Pacific the day after its module's last theory day on the published Program Schedule (the final exam: the day after the last theory day). Set another date to change it for everyone on this start date and schedule. Students can still retake after a deadline.</p>
+      <table class="ws-tpls"><thead><tr><th>Quiz</th><th>From the schedule</th><th>Deadline</th></tr></thead><tbody>${quizzes.map(q => `<tr><td>${esc(q.is_final ? "Final" : "M" + q.module)} <small>${esc(q.title)}</small></td><td>${esc(qzWhen(base(q)))}</td>
+        <td><input type="datetime-local" data-gdl="${q.id}" value="${own(q) ? dtLocal(own(q).due_at) : ""}"${edit ? "" : " disabled"}></td></tr>`).join("")}</tbody></table></section></div>
+    <div class="df">${edit ? `<button class="primary" type="button" id="gdl-save">Save deadlines</button>` : ""}<button class="ghost" type="button" data-close="1">${edit ? "Cancel" : "Close"}</button><span class="err" id="save-err" hidden></span></div></div>`;
+  if (!edit) return;
+  $("gdl-save").onclick = async () => {
+    $("gdl-save").disabled = true;
+    try {
+      for (const inp of document.querySelectorAll("[data-gdl]")) {
+        const q = quizzes.find(x => x.id === +inp.dataset.gdl), o = own(q), v = inp.value ? new Date(inp.value).toISOString() : null;
+        if (o && (!v || new Date(o.due_at).getTime() !== new Date(v).getTime())) { const { error } = await sb.from("quiz_deadlines").delete().eq("id", o.id); if (error) throw error; }
+        if (v && (!o || new Date(o.due_at).getTime() !== new Date(v).getTime())) { const { error } = await sb.from("quiz_deadlines").insert({ quiz_id: q.id, cohort_id: ATTN.cohort, track: ATTN.track, due_at: v }); if (error) throw error; }
+      }
+      closeDrawer(); await grLoad(true); renderGrades(); toast("Deadlines saved.");
+    } catch (e) { $("gdl-save").disabled = false; const er = $("save-err"); er.hidden = false; er.textContent = errText(e); }
+  };
 }
 async function loadAttDays() {
   const key = `${ATTN.cohort}|${ATTN.track}`; if (ATTN.key === key) return; ATTN.key = key; ATTN.days = [];
@@ -5379,7 +5680,7 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -6140,7 +6441,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }

@@ -541,7 +541,95 @@
       catch (e) { if (win) win.close(); toast(e.message); }
     });
   }
+  // ---- Quizzes and grades. Scores show to 2 decimals and are never rounded up (97.88%, 78.5%); 79% passes.
+  let QZL = [], TAKE = null;   // TAKE: the attempt being taken { attempt, title, questions, answers, ... }
+  const pct = x => x == null ? "–" : (Math.floor(Number(x) * 100 + 1e-6) / 100) + "%";
+  const when = iso => iso ? new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  // Overall grade: the average of the module quizzes graded so far.
+  const gradeAvg = () => { const m = QZL.filter(q => !q.is_final && q.official != null); return m.length ? { avg: m.reduce((a, q) => a + Number(q.official), 0) / m.length, n: m.length } : null; };
+  const back = () => { LMSV = ""; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const qzStatus = q => q.in_progress ? `<span class="pill warn">In progress</span>` : q.official != null ? `<span class="pill ${q.passed ? "ok" : "bad"}">${q.passed ? "Passed" : "Not passed"} · ${pct(q.official)}</span>`
+    : q.overdue ? `<span class="pill bad">Past due</span>` : `<span class="pill">Not taken</span>`;
+  function lmsQuizzes() {
+    const pass = DATA.quiz_pass || 79;
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+      <div class="card"><h2>Quizzes</h2><p class="muted">You need ${pass}% to pass. You can retake a quiz as often as you need: your official score is the higher of your first two tries, or your first passing try after that. Deadlines are 5 PM Pacific time.</p>
+      <ul class="qz-list">${QZL.map(q => `<li><div><b>${esc(q.is_final ? q.title : `Module ${q.module}: ${q.title.replace(/^Module \d+ Quiz:\s*/i, "")}`)}</b>
+        <small>${q.questions} ${q.questions === 1 ? "question" : "questions"}${q.time_limit_min ? ` · ${q.time_limit_min} minutes` : ""} · ${q.due_at ? `${q.overdue ? "Was due" : "Due"} ${esc(when(q.due_at))}` : "No deadline yet"}${q.attempts.length ? ` · ${q.attempts.length} ${q.attempts.length === 1 ? "try" : "tries"}` : ""}${q.late ? " · submitted late" : ""}</small></div>
+        ${qzStatus(q)}<div class="qz-acts">${q.review ? `<button class="btn ghost sm" type="button" data-qrev="${q.id}">See answers</button>` : ""}<button class="btn ${q.passed ? "ghost" : "primary"} sm" type="button" data-qgo="${q.id}">${q.in_progress ? "Continue" : q.attempts.length ? "Retake" : "Start"}</button></div></li>`).join("")}</ul></div>`);
+    $("lms-back").onclick = back;
+    document.querySelectorAll("[data-qgo]").forEach(b => b.onclick = () => quizStart(+b.dataset.qgo, b));
+    document.querySelectorAll("[data-qrev]").forEach(b => b.onclick = () => quizReview(+b.dataset.qrev, b));
+  }
+  async function quizStart(id, btn) {
+    btn.disabled = true; btn.textContent = "Opening…";
+    try { const r = await api("quiz_start", { method: "POST", body: JSON.stringify({ id }) }); TAKE = { ...r, quiz: id }; LMSV = "take"; lms(); window.scrollTo({ top: 0 }); }
+    catch (e) { btn.disabled = false; btn.textContent = "Start"; toast(e.message); }
+  }
+  function quizTake() {
+    const T = TAKE, n = T.questions.length;
+    const answered = () => Object.keys(T.answers).length;
+    pane(`<div class="card qz-take"><div class="qz-top"><div><h2>${esc(T.title)}</h2><p class="muted">Try ${T.attempt_no} · ${n} ${n === 1 ? "question" : "questions"} · your answers save as you go</p></div>${T.time_limit_min ? `<div class="qz-timer" id="qz-timer" aria-live="polite"></div>` : ""}</div>
+      ${T.instructions ? `<p class="note">${esc(T.instructions)}</p>` : ""}
+      <ol class="qz-qs">${T.questions.map((q, i) => `<li><p class="qz-p">${esc(q.prompt)}</p><div class="qz-opts" role="radiogroup" aria-label="Question ${i + 1}">${q.choices.map((c, j) => `<label class="qz-opt"><input type="radio" name="q${q.id}" value="${j}"${T.answers[q.id] === j ? " checked" : ""}><span>${esc(c)}</span></label>`).join("")}</div></li>`).join("")}</ol>
+      <div class="qz-submit"><p class="muted" id="qz-count"></p><p class="err" id="qz-err" hidden></p><button class="btn primary big" type="button" id="qz-send">Submit quiz</button><button class="btn ghost" type="button" id="qz-later">Finish later</button></div></div>`);
+    const count = () => { $("qz-count").textContent = `${answered()} of ${n} answered.`; };
+    let saveT = null; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api("quiz_save", { method: "POST", body: JSON.stringify({ attempt: T.attempt, answers: T.answers }) }).catch(e => { if (/time is up/i.test(e.message)) submit(true); }), 700); };
+    document.querySelectorAll(".qz-opt input").forEach(r => r.onchange = () => { T.answers[r.name.slice(1)] = +r.value; count(); save(); });
+    count();
+    const submit = async auto => {
+      clearInterval(T.tick); clearTimeout(saveT); const b = $("qz-send"); if (b) { b.disabled = true; b.textContent = "Submitting…"; }
+      try { const r = await api("quiz_submit", { method: "POST", body: JSON.stringify({ attempt: T.attempt, answers: T.answers }) }); TAKE = null; await refresh(); quizResult(r, T, auto); }
+      catch (e) { if (b) { b.disabled = false; b.textContent = "Submit quiz"; } const er = $("qz-err"); if (er) { er.hidden = false; er.textContent = e.message; } }
+    };
+    $("qz-send").onclick = () => { const b = $("qz-send"), left = n - answered();
+      if (left && b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = `Submit with ${left} unanswered`; return; } submit(false); };
+    $("qz-later").onclick = async () => { clearInterval(T.tick); clearTimeout(saveT); try { await api("quiz_save", { method: "POST", body: JSON.stringify({ attempt: T.attempt, answers: T.answers }) }); } catch (e) {} TAKE = null; await refresh(); LMSV = "quizzes"; lms(); };
+    if (T.time_limit_min) {
+      const end = Date.parse(T.started_at) + T.time_limit_min * 60000;
+      const tick = () => { const ms = end - Date.now(), el = $("qz-timer"); if (!el) return clearInterval(T.tick);
+        if (ms <= 0) { el.textContent = "Time is up"; clearInterval(T.tick); submit(true); return; }
+        const m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000); el.textContent = `${m}:${String(s).padStart(2, "0")} left`; el.classList.toggle("low", ms < 120000); };
+      clearInterval(T.tick); T.tick = setInterval(tick, 1000); tick();
+    }
+  }
+  function quizResult(r, T, auto) {
+    const pass = DATA.quiz_pass || 79;
+    pane(`<div class="card qz-result ${r.passed ? "ok" : "bad"}"><h2>${esc(T.title)}</h2>${auto ? `<p class="note">Time ran out, so your answers were submitted.</p>` : ""}
+      <p class="qz-score">${pct(r.score)}</p><p><b>${r.correct} of ${r.total} correct.</b> ${r.passed ? "You passed." : `You need ${pass}% to pass. You can take it again.`}${r.late ? " It was submitted after the deadline." : ""}</p>
+      <p class="muted">Official score for this quiz: <b>${pct(r.official)}</b> ${r.official_passed ? "(passed)" : "(not passed yet)"}.</p>
+      <div class="qz-acts">${r.passed ? "" : `<button class="btn primary" type="button" data-qgo="${T.quiz}">Take it again</button>`}${r.review ? `<button class="btn ghost" type="button" data-qrev="${T.quiz}">See answers</button>` : ""}<button class="btn ghost" type="button" id="qz-list">Back to quizzes</button></div></div>`);
+    $("qz-list").onclick = () => { LMSV = "quizzes"; lms(); };
+    document.querySelectorAll("[data-qgo]").forEach(b => b.onclick = () => quizStart(+b.dataset.qgo, b));
+    document.querySelectorAll("[data-qrev]").forEach(b => b.onclick = () => quizReview(+b.dataset.qrev, b));
+  }
+  async function quizReview(id, btn) {
+    btn.disabled = true;
+    try {
+      const r = await api("quiz_review", { method: "POST", body: JSON.stringify({ id }) });
+      pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to quizzes</button>
+        <div class="card"><h2>${esc(r.title)}: answers</h2>${r.attempts.map(a => `<details class="qz-rev"${a === r.attempts[r.attempts.length - 1] ? " open" : ""}><summary>Try ${a.n} · ${pct(a.score)} · ${esc(when(a.at))}</summary>
+          <ol>${a.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><ul>${q.choices.map((c, j) => `<li class="${j === q.answer ? "right" : j === q.yours ? "wrong" : ""}">${esc(c)}${j === q.answer ? " <b>(correct)</b>" : ""}${j === q.yours && j !== q.answer ? " <b>(your answer)</b>" : ""}</li>`).join("")}</ul>${q.yours == null ? `<small class="muted">Not answered</small>` : ""}</li>`).join("")}</ol></details>`).join("")}</div>`);
+      $("lms-back").onclick = () => { LMSV = "quizzes"; lms(); };
+    } catch (e) { btn.disabled = false; toast(e.message); }
+  }
+  function lmsGrades() {
+    const g = gradeAvg(), mods = QZL.filter(q => !q.is_final), fin = QZL.find(q => q.is_final), pass = DATA.quiz_pass || 79;
+    const row = q => `<tr><td>${q.is_final ? "Final exam" : "Module " + q.module}</td><td>${q.official != null ? `<b>${pct(q.official)}</b>` : q.overdue ? "Past due" : "–"}</td><td>${q.attempts.length}</td><td>${qzStatus(q)}</td></tr>`;
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+      <div class="card"><h2>My grades</h2>
+        <div class="gr-sum"><div><b>${g ? pct(g.avg) : "–"}</b><small>Overall grade${g ? ` · ${g.n} of 17 module quizzes so far` : ""}</small></div>${fin ? `<div class="${fin.passed ? "ok" : fin.official != null ? "bad" : ""}"><b>${fin.official != null ? pct(fin.official) : "–"}</b><small>Final exam${fin.official != null ? (fin.passed ? " · passed" : " · not passed yet") : ""}</small></div>` : ""}</div>
+        <p class="muted">Your overall grade is the average of your module quiz scores. The final exam is pass/fail on its own. You need ${pass}% to pass each one. Scores aren't rounded up.</p>
+        <table class="tbl"><thead><tr><th>Quiz</th><th>Official score</th><th>Tries</th><th>Status</th></tr></thead><tbody>${mods.concat(fin ? [fin] : []).map(row).join("")}</tbody></table></div>`);
+    $("lms-back").onclick = back;
+  }
+  // Reload the dashboard data after a quiz so tiles and lists are current.
+  async function refresh() { try { DATA = await api("me"); QZL = DATA.quizzes || []; } catch (e) {} }
   function lms() {
+    QZL = DATA.quizzes || [];
+    if (LMSV === "take" && TAKE) return quizTake();
+    if (LMSV === "quizzes" && QZL.length) return lmsQuizzes();
+    if (LMSV === "grades") return lmsGrades();
     if (LMSV === "schedule" && DATA.schedule) return lmsSchedule();
     if (LMS_LISTS[LMSV]) return lmsList(LMSV);
     const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
@@ -556,9 +644,10 @@
     // [title, icon, tab it opens (null = coming soon, "" = nothing posted yet), live line]
     const matTile = (t, ic, v) => { const n = (DATA.materials || []).filter(LMS_LISTS[v][1]).length; return [t, ic, n ? "lms:" + v : "", n ? `${n} ${n === 1 ? "item" : "items"}` : ""]; };
     const tiles = [
-      matTile("Modules", "book", "modules"), matTile("Slides", "slides", "slides"), ["Quizzes", "quiz"],
+      matTile("Modules", "book", "modules"), matTile("Slides", "slides", "slides"),
+      QZL.length ? ["Quizzes", "quiz", "lms:quizzes", QZL.some(q => q.in_progress) ? "One in progress" : QZL.some(q => q.overdue) ? `${QZL.filter(q => q.overdue).length} past due` : `${QZL.filter(q => q.passed).length} of ${QZL.length} passed`] : ["Quizzes", "quiz", ""],
       ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
-      ["Grades", "grad"], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
+      QZL.some(q => q.official != null) ? ["Grades", "grad", "lms:grades", (() => { const g = gradeAvg(); return g ? `Overall ${pct(g.avg)}` : "Final exam"; })()] : ["Grades", "grad", ""], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
       DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], matTile("Learning Videos", "play", "videos"), ["Members", "people"],
     ];
     const tile = ([t, ic, go, live]) => go
