@@ -96,6 +96,31 @@ async function classDays(cohortId: number, track: string) {
 }
 
 // ---------------------------------------------------------------- making the meetings
+// The recurring series must end after the evening session of the last class day (5 PM Pacific is already the next
+// day in UTC), so end it at the end of the following day UTC; any extra day it adds is removed with the non-class days.
+const seriesEnd = (last: string) => { const [y, m, d] = last.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + 1, 23, 59)).toISOString().replace(".000Z", "Z"); };
+// Make a meeting's occurrences match the class days exactly: extend the series if a class day is missing,
+// then remove every occurrence that isn't a class day. Used for new meetings' repair and by "register".
+async function fixOccurrences(m: Record<string, any>) {
+  const days = await classDays(m.cohort_id, m.track); if (!days.length) return { added: 0, removed: 0 };
+  const keep = new Set(days.map(x => x.day)), last = days[days.length - 1].day;
+  let full = await zoom(`/meetings/${m.zoom_id}?show_previous_occurrences=true`);
+  const have = () => new Set(((full.occurrences ?? []) as { start_time: string }[]).map(o => ptDay(o.start_time)));
+  const missing = [...keep].filter(d => !have().has(d) && d >= today());
+  if (missing.length && full.recurrence) {
+    await zoom(`/meetings/${m.zoom_id}`, { method: "PATCH", body: JSON.stringify({ recurrence: { ...full.recurrence, end_times: undefined, end_date_time: seriesEnd(last) } }) });
+    full = await zoom(`/meetings/${m.zoom_id}?show_previous_occurrences=true`);
+  }
+  let removed = 0; const occ: { id: string; start: string }[] = [];
+  for (const o of (full.occurrences ?? []) as { occurrence_id: string; start_time: string; status?: string }[]) {
+    if (o.status === "deleted") continue;
+    if (keep.has(ptDay(o.start_time))) occ.push({ id: o.occurrence_id, start: o.start_time });
+    else if (ptDay(o.start_time) >= today()) { await zoom(`/meetings/${m.zoom_id}?occurrence_id=${encodeURIComponent(o.occurrence_id)}&schedule_for_reminder=false`, { method: "DELETE" }).catch(e => console.error("occurrence", e.message)); removed++; }
+  }
+  const added = occ.length - (m.occurrences ?? []).length;
+  await db.from("zoom_meetings").update({ occurrences: occ }).eq("id", m.id);
+  return { added: Math.max(0, added), removed };
+}
 async function create(req: Request) {
   const me = await staffMe(req, 2), d = await req.json().catch(() => ({}));
   const cohortId = Number(d.cohort_id), track = String(d.track || ""), host = String(d.host_email || (await zoomCfg()).host_email || "").trim();
@@ -112,7 +137,7 @@ async function create(req: Request) {
     const topic = `CAL ACE CNA Hybrid · start ${c.start_date} · ${track === "weekend" ? "Weekend" : "Weekday"} · ${sess === "am" ? "Morning" : "Evening"} theory`;
     const m = await zoom(`/users/${encodeURIComponent(host)}/meetings`, { method: "POST", body: JSON.stringify({
       topic, type: 8, start_time: `${first}T${SESSIONS[sess].start}:00`, timezone: TZ, duration: 240, agenda: SESSIONS[sess].label + " Pacific. Join with your personal link from the Student Portal.",
-      recurrence: { type: 2, repeat_interval: 1, weekly_days: "2,3,4,5,6,7", end_date_time: `${last}T23:59:00Z` },
+      recurrence: { type: 2, repeat_interval: 1, weekly_days: "2,3,4,5,6,7", end_date_time: seriesEnd(last) },
       settings: { approval_type: 0, registration_type: 1, join_before_host: true, jbh_time: 15, waiting_room: false, mute_upon_entry: true, auto_recording: "none",
         registrants_email_notification: false, registrants_confirmation_email: false, meeting_authentication: false } }) });
     // Keep only the real class days (theory and make-up); drop the other weekdays Zoom's weekly pattern adds.
@@ -154,7 +179,11 @@ async function registerAll(cohortId: number, track: string) {
 }
 async function register(req: Request) {
   await staffMe(req, 2); const d = await req.json().catch(() => ({}));
-  return json(req, await registerAll(Number(d.cohort_id), String(d.track)));
+  // Also check each meeting still has exactly the class days (Class Configuration may have changed, or a day was missed).
+  const { data: meetings } = await db.from("zoom_meetings").select("*").eq("cohort_id", Number(d.cohort_id)).eq("track", String(d.track)).eq("status", "active");
+  let daysAdded = 0, daysRemoved = 0;
+  for (const m of meetings ?? []) { try { const r = await fixOccurrences(m); daysAdded += r.added; daysRemoved += r.removed; } catch (e) { console.error("fix occurrences", (e as Error).message); } }
+  return json(req, { ...(await registerAll(Number(d.cohort_id), String(d.track))), days_added: daysAdded, days_removed: daysRemoved });
 }
 
 // ---------------------------------------------------------------- reports and credit

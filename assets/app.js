@@ -301,18 +301,28 @@ function assess(s) {
 }
 
 /* ---------------- Loading and live updates ---------------- */
+// Every row of a table. Supabase returns at most 1,000 rows per request, so read it in pages of 1,000.
+// (Payments and student files passed 1,000 rows; one request would silently drop the newest ones.)
+async function allRows(table, order = "id") {
+  let all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from(table).select("*").order(order).order("id").range(from, from + 999);
+    if (error) return { data: null, error };
+    all = all.concat(data || []); if (!data || data.length < 1000) return { data: all, error: null };
+  }
+}
 async function loadAll() {
   const res = await Promise.all([
-    sb.from("students").select("*"),
-    sb.from("payments").select("*").order("id"),
+    allRows("students"),
+    allRows("payments"),
     sb.from("cohorts").select("*").order("start_date"),
     sb.from("sites").select("*").order("sort_order"),
     sb.from("cohort_sites").select("*"),
     sb.from("settings").select("*"),
     sb.from("activity_log").select("*").order("at", { ascending: false }).order("id", { ascending: false }).limit(1000),
-    sb.from("student_files").select("*").order("id"),
+    allRows("student_files"),
     sb.from("email_templates").select("*").order("id"),
-    sb.from("schedule_events").select("*").order("day").order("start_time"),
+    allRows("schedule_events", "day"),
     sb.from("classrooms").select("*"),
     sb.from("program_classes").select("*").order("day"),
     sb.from("calendar_changes").select("*").eq("status", "pending").order("id")
@@ -4511,7 +4521,7 @@ async function attZoom(tab, edit) {
         ${meetings.length ? `<table class="ws-tpls"><thead><tr><th>Session</th><th>Zoom meeting</th><th>Class days</th><th>Personal links</th><th>Last synced</th></tr></thead><tbody>${["am", "pm"].map(sess => { const m = meetings.find(x => x.session === sess); if (!m) return `<tr><td>${sess === "am" ? "Morning" : "Evening"}</td><td colspan="4" class="small-note">Not made yet</td></tr>`;
           const n = regs.filter(r => r.meeting_id === m.id).length; return `<tr><td>${sess === "am" ? "Morning" : "Evening"}</td><td>${esc(m.zoom_id)}<br><small>host ${esc(m.host_email || "")}</small></td><td>${(m.occurrences || []).length}</td><td>${n} of ${roster.length}${n < roster.length ? ` <span class="pill due">${roster.length - n} missing</span>` : ""}</td><td>${m.last_synced_at ? esc(new Date(m.last_synced_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) : "Never"}</td></tr>`; }).join("")}</tbody></table>`
           : `<p class="small-note">No Zoom meetings for this start date and schedule yet.</p>`}
-        ${edit ? `<div class="ws-acts zk-acts">${meetings.length < 2 ? `<button class="primary" type="button" id="zk-make">Create Zoom meetings</button>` : ""}${meetings.length ? `<button class="ghost" type="button" id="zk-reg">Give links to new students</button><button class="ghost" type="button" id="zk-sync">Sync Zoom now</button>` : ""}</div>` : ""}
+        ${edit ? `<div class="ws-acts zk-acts">${meetings.length < 2 ? `<button class="primary" type="button" id="zk-make">Create Zoom meetings</button>` : ""}${meetings.length ? `<button class="ghost" type="button" id="zk-reg">Update links and class days</button><button class="ghost" type="button" id="zk-sync">Sync Zoom now</button>` : ""}</div>` : ""}
         <p class="small-note">Zoom is synced every night after the evening session. Sync now pulls every past class day of this start date.</p></div>`;
     const busy = async (b, fn) => { const t = b.textContent; b.disabled = true; b.textContent = "Working…"; try { await fn(); } catch (e) { toast(e.message); } if (b.isConnected) { b.disabled = false; b.textContent = t; } };
     $("zk-test").onclick = () => busy($("zk-test"), async () => {
@@ -4531,7 +4541,7 @@ async function attZoom(tab, edit) {
       if (!(await askConfirm({ title: "Create the Zoom meetings?", text: `Two recurring meetings (morning and evening) are made in Zoom under ${host} for this start date's theory and make-up days, and every student gets a personal link.`, ok: "Create meetings" }))) return;
       busy($("zk-make"), async () => { const r = await zoomCall("create", { cohort_id: ATTN.cohort, track: ATTN.track, host_email: host }); await done(`Meetings ready. ${r.registered} personal links made${r.failed.length ? `; ${r.failed.length} couldn't be made (${r.failed.slice(0, 2).join("; ")})` : ""}.`); });
     };
-    if ($("zk-reg")) $("zk-reg").onclick = () => busy($("zk-reg"), async () => { const r = await zoomCall("register", { cohort_id: ATTN.cohort, track: ATTN.track }); await done(`${r.registered} new personal links${r.failed.length ? `; ${r.failed.length} couldn't be made (${r.failed.slice(0, 2).join("; ")})` : ""}.`); });
+    if ($("zk-reg")) $("zk-reg").onclick = () => busy($("zk-reg"), async () => { const r = await zoomCall("register", { cohort_id: ATTN.cohort, track: ATTN.track }); await done(`${r.registered} new personal links${r.days_added ? `; ${r.days_added} missing class ${r.days_added === 1 ? "day" : "days"} added` : ""}${r.days_removed ? `; ${r.days_removed} non-class ${r.days_removed === 1 ? "day" : "days"} removed` : ""}${r.failed.length ? `; ${r.failed.length} couldn't be made (${r.failed.slice(0, 2).join("; ")})` : ""}.`); });
     if ($("zk-sync")) $("zk-sync").onclick = () => busy($("zk-sync"), async () => { const r = await zoomCall("sync", { cohort_id: ATTN.cohort, track: ATTN.track }); await done(`Zoom synced: ${r.updated} attendance days updated.${r.errors.length ? " Problems: " + r.errors.join("; ") : ""}`); });
     return;
   }
