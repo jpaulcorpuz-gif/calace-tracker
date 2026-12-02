@@ -1097,3 +1097,6 @@ i.att-c.unverified{display:inline-grid}
 .rc-mods td{vertical-align:top}.rc-mods td:not(:first-child){white-space:nowrap}
 .rc-mods td.pass{color:var(--teal-deep);font-weight:700}.rc-mods td.fail{color:var(--hold);font-weight:700}
 .rc-sub{display:block;color:var(--muted);font-size:12px}
+/* Chat (LMS Part 8): the page host and the drawer's Message button */
+.chat-page{--chx-h:calc(100vh - 170px)}
+.dh-chat{margin-left:auto;margin-right:8px;align-self:flex-start;white-space:nowrap}

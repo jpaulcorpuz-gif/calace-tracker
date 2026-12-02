@@ -88,6 +88,7 @@ function pageAllowed(p) {
   if (p === "materials") return can("training");
   if (p === "grades") return can("training");
   if (p === "members") return can("training");
+  if (p === "chat") return !!S.me;   // every staff member can message
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -159,7 +160,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -479,7 +480,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -530,7 +531,8 @@ function renderHeader() {
     workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt, correct a score or give a student more time."],
-    members: ["Members", "Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
+    chat: ["Chat", "Messages with students and staff. Each start date gets its own group chats. Don't share patient names or health details."],
+    members: ["Members","Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -538,7 +540,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3442,7 +3444,7 @@ function renderLms() {
     ["grades", "Grades", "Gradebook and attempts", "award", pageAllowed("grades") ? "grades" : null],
     ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
     ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
-    ["chat", "Chat", "Messaging and shared media", "chat", null],
+    ["chat", "Chat", "Groups, direct messages, support", "chat", pageAllowed("chat") ? "chat" : null, S.chatUnread ? `${S.chatUnread} unread` : ""],
     ["inbox", "Inbox", "Official school email", "inbox", null],
   ];
   const card = ([k, t, d, ic, page, live]) => page
@@ -6207,7 +6209,26 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
-function renderMain() { if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+/* ---------------- Chat (LMS Part 8; the UI lives in assets/chat.js, shared with the Student Portal) ---------------- */
+const BASE_TITLE = document.title;
+function startChat() {
+  if (!window.CalaceChat) return;
+  CalaceChat.init({ sb, onUnread: n => {
+    S.chatUnread = n;
+    const ct = $("lms-ct"); if (ct) { ct.textContent = n ? String(n) : ""; ct.classList.toggle("warn", !!n); ct.title = n ? `${n} unread chat ${n === 1 ? "message" : "messages"}` : ""; }
+    document.title = n ? `(${n}) ${BASE_TITLE}` : BASE_TITLE;
+    if (S.page === "lms") renderLms();
+  } });
+}
+function renderChat() {
+  const w = $("wrap"); if (!w || S.page !== "chat") return;
+  if (!window.CalaceChat) { w.innerHTML = `<div class="empty"><h3>Chat didn't load</h3><p>Reload the page and try again.</p></div>`; return; }
+  if (S.chatOn && $("chat-host")) return;   // already showing: Chat keeps itself up to date
+  w.innerHTML = `<div class="chat-page" id="chat-host"></div>`;
+  CalaceChat.mount($("chat-host")); S.chatOn = true;
+}
+function renderMain() {
+  if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -6369,7 +6390,7 @@ function openDrawer(id, focus) {
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
     <div class="dh"><div><h2 id="dh-title">${isNew ? "New student" : esc(s.first_name + " " + s.last_name)}</h2>
       <p>${isNew ? "Fill in what you have now. Everything can be changed later." : `${esc(s.student_code || "No Student ID")} · ${esc(lab(PROGRAMS, s.program))}${c ? ", starts " + fmtDate(c.start_date) : ""} · <span class="pill ${a.tone}">${a.text}</span>`}</p></div>
-      <button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+      ${!isNew && s.auth_user_id && S.chatUnread !== undefined ? `<button class="ghost dh-chat" type="button" id="dh-chat" title="Open this student's support chat">Message</button>` : ""}<button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     ${isNew ? "" : `<div class="dtabs" role="tablist"><button type="button" role="tab" data-dtab="profile" aria-selected="${drawerTab === "profile"}">Profile</button><button type="button" role="tab" data-dtab="history" id="hist-tab" aria-selected="${drawerTab === "history"}">History</button>${pageAllowed("comms") ? `<button type="button" role="tab" data-dtab="comms" aria-selected="${drawerTab === "comms"}">Communications</button>` : ""}${pageAllowed("billing") ? `<button type="button" role="tab" data-dtab="billing" aria-selected="${drawerTab === "billing"}">Billing</button>` : ""}</div>`}
     <form class="db" id="sf" autocomplete="off"${drawerTab !== "profile" ? " hidden" : ""}>
       <section><h3>Student</h3><div class="fg">
@@ -6439,6 +6460,7 @@ function openDrawer(id, focus) {
   $("sf").addEventListener("submit", e => e.preventDefault());
   $("save").onclick = saveDraft;
   if ($("del")) $("del").onclick = askDelete;
+  if ($("dh-chat")) $("dh-chat").onclick = () => { closeDrawer(); S.page = "chat"; render(); CalaceChat.openSupport(s.id); };
   refreshLedger(); refreshDocs(); renderHistory(); if (id) refreshProfileMail(s);
   if (drawerTab === "comms") { CM.sid = null; renderStuComms(); return; }
   if (drawerTab === "billing") { refreshBillTab(); return; }
@@ -6968,7 +6990,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
@@ -7175,7 +7197,7 @@ async function start(session) {
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
   if (google) { S.page = "drive"; history.replaceState(null, "", location.pathname); }
   try {
-    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadBenefits();
+    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadBenefits(); startChat();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }

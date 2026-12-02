@@ -34,6 +34,7 @@
     grad: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',
     review: '<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>',
     play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
+    chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.2A8 8 0 1 1 20 12z"/><path d="M8.5 11h7M8.5 14.5h4.5"/>',
     people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.8.3 5 2.6 5 5.8"/>'
   }[n] || "");
   const svg = (n, cls) => `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon(n)}</svg>`;
@@ -129,24 +130,44 @@
     catch (e) { if (e.status === 401) { await sb.auth.signOut(); return signIn("Please sign in again."); } if (e.status === 404) { await sb.auth.signOut(); return signIn(e.message); }
       app.innerHTML = `<div class="boot">${esc(e.message)} <button class="btn ghost sm" onclick="location.reload()">Try again</button></div>`; return; }
     $("who").hidden = false; $("who").textContent = DATA.student.first_name + " " + DATA.student.last_name; $("signout").hidden = false;
-    layout();
+    layout(); startChat();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["chat", "Chat", "chat"]];
   function layout() {
-    // Withdrawn or dropped students don't get the Attendance tab.
-    const tabs = TABS.filter(([k]) => (k !== "attendance" && k !== "lms") || !(DATA && DATA.student && DATA.student.withdrawn));
+    if (CHAT.on && window.CalaceChat) { CalaceChat.unmount(); CHAT.on = false; }
+    // Withdrawn or dropped students don't get the Attendance, LMS or Chat tabs.
+    const tabs = TABS.filter(([k]) => (k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn));
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
-    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : ""}</button>`).join("")}</nav>
+    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "chat" && CHAT.n ? `<i class="dot">${CHAT.n}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
-    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms })[TAB]();
+    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, chat })[TAB]();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
   function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   const pane = html => { $("pane").innerHTML = html; $("pane").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go)); };
+
+  // ---------------------------------------------------------------- chat (assets/chat.js, shared with the tracker)
+  const CHAT = { started: false, on: false, n: 0, title: document.title };
+  function startChat() {
+    if (CHAT.started || !window.CalaceChat || (DATA.student && DATA.student.withdrawn)) return;
+    CHAT.started = true;
+    const sv = staffView();
+    CalaceChat.init({ sb, readOnly: sv ? "Chat is off in staff view so nobody sends messages as this student. To message them, open Chat in the tracker." : "", onUnread: n => {
+      CHAT.n = n; document.title = n ? `(${n}) ${CHAT.title}` : CHAT.title;
+      const b = document.querySelector('.nav [data-tab="chat"]'); if (!b) return;
+      let d = b.querySelector(".dot"); if (!n) { if (d) d.remove(); return; }
+      if (!d) { d = document.createElement("i"); d.className = "dot"; b.appendChild(d); } d.textContent = n;
+    } });
+  }
+  function chat() {
+    pane(`<div class="chat-host" id="chat-host"></div>`);
+    if (!window.CalaceChat) { $("chat-host").innerHTML = `<div class="card"><p class="muted">Chat didn't load. Reload the page and try again.</p></div>`; return; }
+    startChat(); CalaceChat.mount($("chat-host")); CHAT.on = true;
+  }
 
   // ---------------------------------------------------------------- Home
   function home() {
@@ -661,6 +682,7 @@
       ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
       QZL.some(q => q.official != null) ? ["Grades", "grad", "lms:grades", (() => { const g = gradeAvg(); return g ? `Overall ${pct(g.avg)}` : "Final exam"; })()] : ["Grades", "grad", ""], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
       DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], matTile("Learning Videos", "play", "videos"), ...(DATA.members ? [["Members", "people", "lms:members", `${DATA.members.classmates.length} ${DATA.members.classmates.length === 1 ? "classmate" : "classmates"}`]] : []),
+      ["Chat", "chat", "chat", CHAT.n ? `${CHAT.n} unread` : "Class groups and messages"],
     ];
     const tile = ([t, ic, go, live]) => go
       ? `<button type="button" class="lms-tile" ${go.startsWith("lms:") ? `data-lmsv="${go.slice(4)}"` : `data-go="${go}"`}>${svg(ic)}<b>${esc(t)}</b>${live ? `<small>${esc(live)}</small>` : ""}</button>`
@@ -715,7 +737,7 @@
   // Local testing only: render the dashboard from sample data without signing in.
   if (location.hostname === "localhost") window.__studentDebug = { show(p, tab) { DATA = p; TAB = tab || "home"; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
   // ---------------------------------------------------------------- start
-  $("signout").onclick = async () => { try { sessionStorage.removeItem("calace.staffView"); } catch (_) {} await sb.auth.signOut(); DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
+  $("signout").onclick = async () => { try { sessionStorage.removeItem("calace.staffView"); } catch (_) {} await sb.auth.signOut(); if (CHAT.started) { location.replace(location.pathname); return; } DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !DATA && /access_token|code=/.test(location.href)) load(true); });
   load();
 })();
