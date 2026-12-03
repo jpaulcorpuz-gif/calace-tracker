@@ -89,6 +89,7 @@ function pageAllowed(p) {
   if (p === "materials") return can("training");
   if (p === "grades") return can("training");
   if (p === "members") return can("training");
+  if (p === "library" || p === "classrooms" || p === "classroom") return isAdmin();   // LMS v2: admins only until it is released
   if (p === "chat") return !!S.me;   // every staff member can message
   if (p === "inbox") return !!S.me;  // the school mailbox needs the inbox permission; anyone can read their own work email
   if (p === "drive") return isAdmin();
@@ -162,7 +163,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -484,7 +485,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -538,6 +539,9 @@ function renderHeader() {
     inbox: ["Inbox", "School email from the shared school mailbox and your own work email. Students' replies from the Student Portal arrive here too."],
     chat: ["Chat","Messages with students and staff. Each start date gets its own group chats. Don't share patient names or health details."],
     members: ["Members","Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
+    library: ["Library", "LMS v2 preview (admins only). Programs are the templates for future classrooms."],
+    classrooms: [LC.roomList === "active" ? "Active Classrooms" : "Archived Classrooms", "LMS v2 preview (admins only). One classroom per start date, schedule and clinical site."],
+    classroom: ["Classroom", "LMS v2 preview (admins only). Class Feed, Learning Hub, Attendance, Scores and Class Members."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -545,7 +549,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3456,6 +3460,7 @@ function renderLms() {
     ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
     ["chat", "Chat", "Groups, direct messages, support", "chat", pageAllowed("chat") ? "chat" : null, S.chatUnread ? `${S.chatUnread} unread` : ""],
     ["inbox", "Inbox", "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""],
+    ...(pageAllowed("library") ? [["classrooms", "Library & Classrooms", "LMS v2 preview: programs and cohort classrooms", "folder", "library", "Admins only"]] : []),
   ];
   const card = ([k, t, d, ic, page, live]) => page
     ? `<button type="button" class="lms-card" data-page="${page}" data-lms="${k}"><span class="lms-ic">${icon(ic)}</span><span class="lms-tx"><b>${esc(t)}</b><small>${esc(d)}</small>${live ? `<em>${esc(live)}</em>` : ""}</span>${icon("arrow", "ic lms-go")}</button>`
@@ -3469,6 +3474,432 @@ function renderLms() {
   wireLmsPicker(renderLms);
   // Announcements live on the Student Portal page; load them once so the card can show a count.
   if (!S.announcements && pageAllowed("portal")) sb.from("announcements").select("*").order("pinned", { ascending: false }).order("starts_on", { ascending: false }).then(({ data, error }) => { if (!S.announcements) S.announcements = error ? [] : data; if (S.page === "lms") renderLms(); });
+}
+
+/* ---------------- LMS v2 · Part 1: Library and Classrooms ----------------
+   Library (titled "Program"): one card per program, the template for its future classrooms. Classrooms: one per start
+   date + schedule + clinical site. Cards have an admin-only ⋯ menu (Move, Edit, Copy, Archive / Restore, Trash).
+   Visible to admins only until LMS v2 is released (pageAllowed). */
+const LC = { programs: null, rooms: null, missing: false, lib: "active", roomList: "active", room: null, tab: "feed", q: "", fProg: "", fMonth: "", fYear: "", members: null, sched: {} };
+const LC_COLORS = [["#117361", "Teal"], ["#183b50", "Navy"], ["#265ee3", "Blue"], ["#b7791f", "Gold"], ["#6b46c1", "Purple"], ["#d63384", "Pink"], ["#b42318", "Red"], ["#64748b", "Gray"]];
+const LC_TRACK = { weekday: "Weekday", weekend: "Weekend", in_person: "In-Person" };
+const LC_SUB = { weekday: "Online theory + weekday clinicals", weekend: "Online theory + Saturday & Sunday clinicals", in_person: "Classroom theory + clinical training" };
+const LC_TABS = [["feed", "Class Feed"], ["hub", "Learning Hub"], ["attendance", "Attendance"], ["scores", "Scores"], ["members", "Class Members"]];
+const LC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+async function lcLoad(force) {
+  if (LC.programs && LC.rooms && !force) return;
+  const [p, r, m] = await Promise.all([
+    sb.from("lms_programs").select("*").order("sort").order("id"),
+    sb.from("lms_classrooms").select("*").order("sort").order("id"),
+    sb.from("lms_members").select("*").not("classroom_id", "is", null).order("added_at")]);
+  LC.missing = !!(p.error || r.error);
+  LC.programs = p.data || []; LC.rooms = r.data || []; LC.members = m.error ? [] : m.data || [];
+}
+const lcProg = id => (LC.programs || []).find(p => p.id === id) || null;
+const lcRoom = id => (LC.rooms || []).find(r => r.id === id) || null;
+const lcSite = id => (S.sites || []).find(s => s.id === id) || null;
+const lcSiteName = id => { const s = lcSite(id); return s ? s.name : "All clinical sites"; };
+const lcWhen = r => r.start_date > ISO_TODAY ? ["upcoming", "Upcoming"] : r.end_date < ISO_TODAY ? ["finished", "Finished"] : ["ongoing", "Ongoing"];
+const lcProgLabel = p => p ? (p.program === "hybrid" ? "CNA · Hybrid" : p.program === "in_person" ? "CNA · In-Person" : p.name) : "";
+const lcDefaultName = (start, track) => { const d = new Date(start + "T00:00:00"); return `${LC_MONTHS[d.getMonth()]} ${d.getFullYear()} ${LC_TRACK[track]} Cohort`; };
+const lcCohortEnd = (c, track) => (track === "weekend" ? c.weekend_end : c.weekday_end) || c.weekday_end || c.weekend_end || c.start_date;
+
+// The classroom's students: paid and active on its start date, schedule and site, plus anyone added to it by hand.
+function lcRoster(r) {
+  const paid = paidIds(), p = lcProg(r.program_id);
+  const extra = new Set((LC.members || []).filter(m => m.classroom_id === r.id && m.kind === "student" && !m.removed_at).map(m => m.student_id));
+  return S.students.filter(s => !s.withdrawn && !s.dropped && ((s.cohort_id === r.cohort_id && paid.has(s.id)
+    && (r.track === "in_person" ? s.program === "in_person" : (s.program !== "in_person" && attTrackOf(s) === r.track))
+    && (!r.site_id || s.site_id === r.site_id) && (!p || p.program === "other" || s.program === p.program)) || extra.has(s.id)));
+}
+// Students who would join a classroom with these settings (the preview in Create Classroom).
+function lcMatch(program, cohortId, track, siteId) {
+  return lcRoster({ id: -1, program_id: null, cohort_id: cohortId, track, site_id: siteId }).filter(s => s.program === program);
+}
+
+/* ---------------- the ⋯ menu ---------------- */
+function lcMenu(btn, items) {
+  document.querySelectorAll(".lc-menu").forEach(m => m.remove());
+  const m = document.createElement("div"); m.className = "lc-menu"; m.setAttribute("role", "menu");
+  m.innerHTML = items.filter(Boolean).map((it, i) => it === "-" ? `<hr>` : `<button type="button" role="menuitem" data-i="${i}"${it.danger ? ' class="danger"' : ""}${it.off ? " disabled" : ""}>${esc(it.label)}</button>`).join("");
+  document.body.appendChild(m);
+  const b = btn.getBoundingClientRect(), w = m.offsetWidth;
+  m.style.top = `${window.scrollY + b.bottom + 4}px`; m.style.left = `${Math.max(8, Math.min(window.scrollX + b.right - w, window.scrollX + document.documentElement.clientWidth - w - 8))}px`;
+  const close = () => { m.remove(); document.removeEventListener("mousedown", out, true); document.removeEventListener("keydown", key, true); };
+  const out = e => { if (!m.contains(e.target) && e.target !== btn) close(); };
+  const key = e => { if (e.key === "Escape") { close(); btn.focus(); } else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const f = [...m.querySelectorAll("button:not([disabled])")], i = f.indexOf(document.activeElement); (f[(i + (e.key === "ArrowDown" ? 1 : -1) + f.length) % f.length] || f[0]).focus(); } };
+  document.addEventListener("mousedown", out, true); document.addEventListener("keydown", key, true);
+  m.querySelectorAll("button[data-i]").forEach(x => x.onclick = () => { close(); items.filter(Boolean)[+x.dataset.i].run(); });
+  const first = m.querySelector("button:not([disabled])"); if (first) first.focus();
+}
+const lcDots = (attr, label) => `<button type="button" class="lc-dots" ${attr} aria-label="${esc(label)}" aria-haspopup="menu">⋯</button>`;
+
+/* ---------------- saving ---------------- */
+async function lcSave(table, id, patch, msg) {
+  const { error } = await sb.from(table).update(patch).eq("id", id);
+  if (error) { toast(errText(error)); return false; }
+  await lcLoad(true); render(); if (msg) toast(msg); return true;
+}
+// Reorder a card within its own list (same status; classrooms of the same status).
+async function lcMove(table, list, id, where) {
+  const ids = list.map(x => x.id), i = ids.indexOf(id); if (i < 0) return;
+  ids.splice(i, 1);
+  const j = where === "top" ? 0 : where === "bottom" ? ids.length : where === "up" ? Math.max(0, i - 1) : Math.min(ids.length, i + 1);
+  ids.splice(j, 0, id);
+  const changed = ids.map((x, k) => [x, k + 1]).filter(([x, k]) => (list.find(r => r.id === x) || {}).sort !== k);
+  const res = await Promise.all(changed.map(([x, k]) => sb.from(table).update({ sort: k }).eq("id", x)));
+  const bad = res.find(r => r.error); if (bad) toast(errText(bad.error));
+  await lcLoad(true); render();
+}
+function lcMoveItems(table, list, id) {
+  const i = list.findIndex(x => x.id === id), last = list.length - 1;
+  return [{ label: "Move up", off: i <= 0, run: () => lcMove(table, list, id, "up") }, { label: "Move down", off: i >= last, run: () => lcMove(table, list, id, "down") },
+    { label: "Move to top", off: i <= 0, run: () => lcMove(table, list, id, "top") }, { label: "Move to bottom", off: i >= last, run: () => lcMove(table, list, id, "bottom") }];
+}
+
+/* ---------------- shared bits ---------------- */
+function lcSubnav(active) {
+  const nRooms = (LC.rooms || []).filter(r => r.status === "active").length, nArch = (LC.rooms || []).filter(r => r.status !== "active").length;
+  return `<nav class="lc-subnav" aria-label="LMS v2">
+    <button type="button" data-lcgo="library" aria-current="${active === "library"}">Library</button>
+    <button type="button" data-lcgo="active" aria-current="${active === "active"}">Active Classrooms <small>${nRooms}</small></button>
+    <button type="button" data-lcgo="archived" aria-current="${active === "archived"}">Archived Classrooms <small>${nArch}</small></button>
+    <span class="lc-preview" title="Only admins see this until LMS v2 is released">Preview · admins only</span></nav>`;
+}
+function lcWireSubnav(w) {
+  w.querySelectorAll("[data-lcgo]").forEach(b => b.onclick = () => {
+    const g = b.dataset.lcgo; closeDrawer();
+    if (g === "library") S.page = "library"; else { S.page = "classrooms"; LC.roomList = g; }
+    try { localStorage.setItem("calace.program", S.page); } catch (e) {} render(); routeAnim();
+  });
+}
+const lcMissingNote = () => `<div class="lc-empty"><b>LMS v2 isn't set up yet.</b><p>Run the Library and Classrooms SQL (migration 52) in Supabase, then reload.</p></div>`;
+
+/* ---------------- Library ---------------- */
+async function renderLibrary() {
+  const w = $("wrap"); if (!w || S.page !== "library") return;
+  if (!LC.programs) { w.innerHTML = `<div class="lc-page"><p class="small-note">Loading…</p></div>`; await lcLoad(); if (S.page !== "library") return; }
+  const admin = isAdmin(), q = LC.q.trim().toLowerCase();
+  const list = LC.programs.filter(p => p.status === LC.lib), shown = list.filter(p => !q || (p.name + " " + (p.description || "")).toLowerCase().includes(q));
+  const linked = p => LC.rooms.filter(r => r.program_id === p.id && r.status !== "trash");
+  const card = p => { const n = linked(p).length;
+    return `<article class="lc-card lc-prog" style="--c:${esc(p.color)}">
+      <div class="lc-band"><div><span class="lc-kicker">${esc(lcProgLabel(p))}</span><h3>${esc(p.name)}</h3></div>${admin ? lcDots(`data-lcpm="${p.id}"`, `Actions for ${p.name}`) : ""}</div>
+      <p class="lc-desc">${esc(p.description || "")}</p>
+      <p class="lc-meta">${n} ${n === 1 ? "classroom" : "classrooms"}${p.status === "trash" ? " · in Trash" : p.status === "archived" ? " · archived" : ""}</p>
+      <div class="lc-foot">${p.status === "active" ? `<button type="button" class="lc-open" data-lcpo="${p.id}">Open program <span aria-hidden="true">→</span></button>` : `<span class="small-note">${p.status === "trash" ? "Restore it from the ⋯ menu." : "Archived: restore it to use it again."}</span>`}
+        ${admin && p.status === "active" ? `<button type="button" class="lc-color" data-lcpc="${p.id}">Color</button>` : ""}</div></article>`; };
+  w.innerHTML = `<div class="lc-page">${lcSubnav("library")}
+    ${LC.missing ? lcMissingNote() : `
+    <header class="lc-head"><div><span class="lc-eyebrow">Curriculum library</span><h2>Program</h2><p>Each program is the standard classroom template for its future cohorts.</p></div>
+      ${admin ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-newprog">+ Create Program</button><button type="button" class="primary" id="lc-newroom">+ Create Classroom</button></div>` : ""}</header>
+    <div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["active", "Programs"], ["archived", "Archived programs"], ["trash", "Trash"]].map(([k, l]) => `<button type="button" data-lclib="${k}" aria-pressed="${LC.lib === k}">${l}</button>`).join("")}</div>
+      <input type="search" id="lc-q" placeholder="Search programs" value="${esc(LC.q)}" aria-label="Search programs"></div>
+    <p class="lc-count"><b>${shown.length}</b> ${shown.length === 1 ? "program" : "programs"}</p>
+    ${shown.length ? `<div class="lc-grid">${shown.map(card).join("")}</div>` : `<div class="lc-empty"><b>${LC.lib === "trash" ? "Trash is empty." : LC.lib === "archived" ? "No archived programs." : q ? "No programs match." : "No programs yet."}</b></div>`}`}
+  </div>`;
+  lcWireSubnav(w); if (LC.missing) return;
+  w.querySelectorAll("[data-lclib]").forEach(b => b.onclick = () => { LC.lib = b.dataset.lclib; renderLibrary(); });
+  $("lc-q").oninput = e => { LC.q = e.target.value; const pos = e.target.selectionStart; renderLibrary(); const i = $("lc-q"); i.focus(); try { i.setSelectionRange(pos, pos); } catch (x) {} };
+  w.querySelectorAll("[data-lcpo]").forEach(b => b.onclick = () => { LC.fProg = b.dataset.lcpo; LC.roomList = "active"; S.page = "classrooms"; render(); routeAnim(); });
+  if (!admin) return;
+  $("lc-newprog").onclick = () => lcProgramDrawer(null);
+  $("lc-newroom").onclick = () => lcRoomDrawer(null);
+  w.querySelectorAll("[data-lcpc]").forEach(b => b.onclick = () => lcColorDrawer("lms_programs", lcProg(+b.dataset.lcpc)));
+  w.querySelectorAll("[data-lcpm]").forEach(b => b.onclick = () => {
+    const p = lcProg(+b.dataset.lcpm), n = linked(p).length;
+    if (p.status === "trash") return lcMenu(b, [{ label: "Restore from Trash", run: () => lcSave("lms_programs", p.id, { status: p.prior_status || "active", prior_status: null }, `${p.name} restored.`) }]);
+    lcMenu(b, [...lcMoveItems("lms_programs", list, p.id), "-",
+      { label: "Edit", run: () => lcProgramDrawer(p) },
+      { label: "Copy", run: () => lcCopyProgram(p) },
+      p.status === "archived" ? { label: "Restore", run: () => lcSave("lms_programs", p.id, { status: "active", prior_status: null }, `${p.name} restored.`) }
+        : { label: "Archive", run: async () => { if (await askConfirm({ title: `Archive ${p.name}?`, text: `It moves to Archived programs. ${n ? `Its ${n} ${n === 1 ? "classroom keeps" : "classrooms keep"} working and keep their links.` : "You can restore it any time."}`, ok: "Archive" })) lcSave("lms_programs", p.id, { status: "archived", prior_status: "active" }, `${p.name} archived.`); } },
+      { label: "Delete", danger: true, run: async () => {
+        if (n) { if (await askConfirm({ title: `${p.name} has ${n} ${n === 1 ? "classroom" : "classrooms"}`, text: "A program with classrooms can't go to Trash. Archive it instead: its classrooms keep their links and records.", ok: p.status === "archived" ? "OK" : "Archive instead" }) && p.status !== "archived") lcSave("lms_programs", p.id, { status: "archived", prior_status: "active" }, `${p.name} archived.`); return; }
+        if (await askConfirm({ title: `Move ${p.name} to Trash?`, text: "You can restore it from Trash.", ok: "Move to Trash", danger: true })) lcSave("lms_programs", p.id, { status: "trash", prior_status: p.status }, `${p.name} moved to Trash.`);
+      } }]);
+  });
+}
+async function lcCopyProgram(p) {
+  const sort = Math.max(0, ...LC.programs.filter(x => x.status === "active").map(x => x.sort)) + 1;
+  const { error } = await sb.from("lms_programs").insert({ name: `Copy of ${p.name}`, description: p.description, program: p.program, color: p.color, sort, copied_from: p.id });
+  if (error) return toast(errText(error));
+  await lcLoad(true); LC.lib = "active"; render(); toast(`Copy created: Copy of ${p.name}. Its curriculum is copied over once the Learning Hub is built (part 2).`);
+}
+function lcProgramDrawer(p) {
+  const isNew = !p;
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${isNew ? "Create program" : "Edit program"}</h2><p>${isNew ? "A new card in the Library" : "The record and its links stay the same"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      ${field("lp-name", "Program name", p ? p.name : "", "text", "w")}
+      <div class="f w"><label for="lp-desc">Description</label><textarea id="lp-desc" rows="3">${esc(p ? p.description || "" : "")}</textarea></div>
+      ${isNew ? sel("lp-kind", "Students come from", "other", [["hybrid", "CNA Hybrid enrollment"], ["in_person", "CNA In-Person enrollment"], ["other", "No enrollment link (add students by hand)"]], "w") : ""}
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="lp-save">${isNew ? "Create" : "Save"}</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  $("lp-save").onclick = async () => {
+    const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+    const name = $("lp-name").value.trim(), description = $("lp-desc").value.trim() || null; if (!name) return fail("Enter the program name.");
+    if (isNew) {
+      const sort = Math.max(0, ...LC.programs.filter(x => x.status === "active").map(x => x.sort)) + 1;
+      const { error } = await sb.from("lms_programs").insert({ name, description, program: $("lp-kind").value, sort, color: LC_COLORS[LC.programs.length % LC_COLORS.length][0] });
+      if (error) return fail(errText(error));
+      closeDrawer(); await lcLoad(true); LC.lib = "active"; render(); toast(`${name} added to the Library.`);
+    } else { const ok = await lcSave("lms_programs", p.id, { name, description }, "Saved."); if (ok) closeDrawer(); }
+  };
+  setTimeout(() => $("lp-name").focus(), 50);
+}
+function lcColorDrawer(table, x) {
+  if (!x) return;
+  const cur = x.color;
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Color</h2><p>${esc(x.name)}${table === "lms_classrooms" ? " · only this classroom" : " · only this program card"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="lc-swatches" role="radiogroup" aria-label="Preset colors">
+      ${LC_COLORS.map(([c, l]) => `<button type="button" class="lc-sw" role="radio" aria-checked="${c.toLowerCase() === cur.toLowerCase()}" data-c="${c}" style="--c:${c}"><span></span>${l}</button>`).join("")}</div>
+      <div class="f"><label for="lk-custom">Custom color</label><input id="lk-custom" type="color" value="${esc(cur)}"></div>
+      <div class="lc-card lc-sample" id="lk-sample" style="--c:${esc(cur)}"><div class="lc-band"><div><span class="lc-kicker">Preview</span><h3>${esc(x.name)}</h3></div></div></div></section></form>
+    <div class="df"><button class="primary" type="button" id="lk-save">Save</button><button class="ghost" type="button" data-close="1">Cancel</button></div></div>`;
+  let pick = cur;
+  const show = c => { pick = c; $("lk-sample").style.setProperty("--c", c); $("lk-custom").value = c; document.querySelectorAll(".lc-sw").forEach(b => b.setAttribute("aria-checked", String(b.dataset.c.toLowerCase() === c.toLowerCase()))); };
+  document.querySelectorAll(".lc-sw").forEach(b => b.onclick = () => show(b.dataset.c));
+  $("lk-custom").oninput = e => show(e.target.value);
+  $("lk-save").onclick = async () => { if (await lcSave(table, x.id, { color: pick }, "Color saved.")) closeDrawer(); };
+}
+
+/* ---------------- Classrooms (active / archived and Trash) ---------------- */
+async function renderClassrooms() {
+  const w = $("wrap"); if (!w || S.page !== "classrooms") return;
+  if (!LC.rooms) { w.innerHTML = `<div class="lc-page"><p class="small-note">Loading…</p></div>`; await lcLoad(); if (S.page !== "classrooms") return; }
+  const admin = isAdmin(), arch = LC.roomList !== "active", q = LC.q.trim().toLowerCase();
+  if (arch && !["archived", "trash"].includes(LC.roomList)) LC.roomList = "archived";
+  const list = LC.rooms.filter(r => r.status === (arch ? LC.roomList : "active"));
+  const shown = list.filter(r => (!LC.fProg || String(r.program_id) === String(LC.fProg)) && (!LC.fMonth || +r.start_date.slice(5, 7) === +LC.fMonth) && (!LC.fYear || r.start_date.slice(0, 4) === LC.fYear)
+    && (!q || `${r.name} ${lcSiteName(r.site_id)} ${(lcProg(r.program_id) || {}).name || ""}`.toLowerCase().includes(q)));
+  const years = [...new Set(LC.rooms.map(r => r.start_date.slice(0, 4)))].sort();
+  const progs = LC.programs.filter(p => p.status !== "trash" && LC.rooms.some(r => r.program_id === p.id));
+  const ongoing = shown.filter(r => lcWhen(r)[0] === "ongoing").length;
+  const card = r => { const p = lcProg(r.program_id), [wk, wl] = lcWhen(r);
+    return `<article class="lc-card lc-room" style="--c:${esc(r.color)}">
+      <div class="lc-top"><span class="lc-kicker">${esc(lcProgLabel(p))}</span><span class="lc-when ${wk}">${wl}</span>${admin ? lcDots(`data-lcrm="${r.id}"`, `Actions for ${r.name}`) : ""}</div>
+      <h3>${esc(r.name)}</h3><p class="lc-desc">${esc(LC_SUB[r.track])}</p>
+      <span class="lc-site">${esc(lcSiteName(r.site_id))}</span>
+      <dl class="lc-dates"><div><dt>Starts</dt><dd>${esc(fmtDate(r.start_date))}</dd></div><div><dt>Ends</dt><dd>${esc(fmtDate(r.end_date))}</dd></div></dl>
+      <div class="lc-foot">${r.status === "trash" ? `<span class="small-note">In Trash. Restore it from the ⋯ menu.</span>` : `<button type="button" class="lc-open" data-lcro="${r.id}">Open classroom <span aria-hidden="true">→</span></button>`}
+        ${admin && r.status !== "trash" ? `<button type="button" class="lc-color" data-lcrc="${r.id}">Color</button>` : ""}</div></article>`; };
+  w.innerHTML = `<div class="lc-page">${lcSubnav(arch ? "archived" : "active")}
+    ${LC.missing ? lcMissingNote() : `
+    <header class="lc-head"><div><span class="lc-eyebrow">Cohort classrooms</span><h2>${arch ? "Archived Classrooms" : "Active Classrooms"}</h2><p>${arch ? "Archived classrooms keep their records and links. Restore one to make it active again." : "Find a cohort by program or start date."}</p></div>
+      ${admin && !arch ? `<div class="lc-actions"><button type="button" class="primary" id="lc-newroom">+ Create Classroom</button></div>` : ""}</header>
+    ${arch ? `<div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["archived", "Archived"], ["trash", "Trash"]].map(([k, l]) => `<button type="button" data-lcrl="${k}" aria-pressed="${LC.roomList === k}">${l}</button>`).join("")}</div></div>` : ""}
+    <div class="lc-filters lc-row">
+      <input type="search" id="lc-q" placeholder='Try "December 2026 weekend"' value="${esc(LC.q)}" aria-label="Search classrooms">
+      ${sel("lc-fp", "Program", LC.fProg, [["", "All programs"], ...progs.map(p => [String(p.id), p.name])])}
+      ${sel("lc-fm", "Cohort month", LC.fMonth, [["", "All months"], ...LC_MONTHS.map((m, i) => [String(i + 1), m])])}
+      ${sel("lc-fy", "Year", LC.fYear, [["", "All years"], ...years.map(y => [y, y])])}
+      ${LC.q || LC.fProg || LC.fMonth || LC.fYear ? `<button type="button" class="ghost" id="lc-clear">Clear filters</button>` : ""}</div>
+    <p class="lc-count"><b>${shown.length}</b> ${shown.length === 1 ? "classroom" : "classrooms"}${arch ? "" : ` · ${ongoing} ongoing`}</p>
+    ${shown.length ? `<div class="lc-grid">${shown.map(card).join("")}</div>` : `<div class="lc-empty"><b>${list.length ? "No classrooms match these filters." : arch ? (LC.roomList === "trash" ? "Trash is empty." : "No archived classrooms.") : "No classrooms yet."}</b>${!list.length && !arch && admin ? `<p>Create one for each start date, schedule and clinical site. Its students are matched from enrollment.</p>` : ""}</div>`}`}
+  </div>`;
+  lcWireSubnav(w); if (LC.missing) return;
+  w.querySelectorAll("[data-lcrl]").forEach(b => b.onclick = () => { LC.roomList = b.dataset.lcrl; renderClassrooms(); });
+  $("lc-q").oninput = e => { LC.q = e.target.value; const pos = e.target.selectionStart; renderClassrooms(); const i = $("lc-q"); i.focus(); try { i.setSelectionRange(pos, pos); } catch (x) {} };
+  $("lc-fp").onchange = e => { LC.fProg = e.target.value; renderClassrooms(); };
+  $("lc-fm").onchange = e => { LC.fMonth = e.target.value; renderClassrooms(); };
+  $("lc-fy").onchange = e => { LC.fYear = e.target.value; renderClassrooms(); };
+  if ($("lc-clear")) $("lc-clear").onclick = () => { LC.q = LC.fProg = LC.fMonth = LC.fYear = ""; renderClassrooms(); };
+  w.querySelectorAll("[data-lcro]").forEach(b => b.onclick = () => lcOpenRoom(+b.dataset.lcro));
+  if (!admin) return;
+  if ($("lc-newroom")) $("lc-newroom").onclick = () => lcRoomDrawer(null);
+  w.querySelectorAll("[data-lcrc]").forEach(b => b.onclick = () => lcColorDrawer("lms_classrooms", lcRoom(+b.dataset.lcrc)));
+  w.querySelectorAll("[data-lcrm]").forEach(b => b.onclick = () => lcMenu(b, lcRoomMenu(lcRoom(+b.dataset.lcrm), list)));
+}
+function lcRoomMenu(r, list) {
+  const p = lcProg(r.program_id), back = r.prior_status || "active";
+  const restore = async to => {
+    if (p && p.status === "trash") return toast(`Restore the program "${p.name}" from Trash first.`);
+    const clash = LC.rooms.find(x => x.id !== r.id && x.status !== "trash" && x.cohort_id === r.cohort_id && x.track === r.track && (x.site_id || 0) === (r.site_id || 0));
+    if (clash && r.status === "trash") return toast(`"${clash.name}" already uses this start date, schedule and site.`);
+    lcSave("lms_classrooms", r.id, { status: to, prior_status: null }, `${r.name} restored.`);
+  };
+  if (r.status === "trash") return [{ label: "Restore from Trash", run: () => restore(back) }];
+  return [...(list ? lcMoveItems("lms_classrooms", list, r.id) : []), list ? "-" : null,
+    { label: "Edit", run: () => lcEditRoom(r) },
+    { label: "Copy", run: () => lcRoomDrawer(null, r) },
+    r.status === "archived" ? { label: "Restore", run: () => restore("active") }
+      : { label: "Archive", run: async () => { if (await askConfirm({ title: `Archive ${r.name}?`, text: "It moves to Archived Classrooms with its records and links. You can restore it any time.", ok: "Archive" })) { await lcSave("lms_classrooms", r.id, { status: "archived", prior_status: "active" }, `${r.name} archived.`); } } },
+    { label: "Delete", danger: true, run: async () => { if (await askConfirm({ title: `Move ${r.name} to Trash?`, text: "Its students, attendance and scores aren't touched. You can restore it from Trash (Archived Classrooms › Trash).", ok: "Move to Trash", danger: true })) { await lcSave("lms_classrooms", r.id, { status: "trash", prior_status: r.status }, `${r.name} moved to Trash.`); if (S.page === "classroom") { S.page = "classrooms"; render(); } } } }];
+}
+function lcEditRoom(r) {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Classroom settings</h2><p>${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])} · ${esc(lcSiteName(r.site_id))}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      ${field("le-name", "Display name", r.name, "text", "w")}
+      ${field("le-end", "End date", r.end_date, "date")}
+    </div><p class="small-note">The start date, schedule and site decide who is in the classroom, so they don't change here. To use another start date, Copy the classroom.</p></section></form>
+    <div class="df"><button class="primary" type="button" id="le-save">Save</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  $("le-save").onclick = async () => {
+    const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+    const name = $("le-name").value.trim(), end = $("le-end").value; if (!name) return fail("Enter a name.");
+    if (!end || end < r.start_date) return fail("The end date must be on or after the start date.");
+    if (await lcSave("lms_classrooms", r.id, { name, end_date: end }, "Saved.")) closeDrawer();
+  };
+  setTimeout(() => $("le-name").focus(), 50);
+}
+// Create Classroom (or Copy: the same form, filled from the classroom being copied, for another start date).
+function lcRoomDrawer(_, from) {
+  const progs = LC.programs.filter(p => p.status === "active" && p.program !== "other");
+  if (!progs.length) return toast("Add a CNA program to the Library first.");
+  const fp = from ? lcProg(from.program_id) : null;
+  const st = { prog: (fp && fp.status === "active" ? fp : progs[0]).id, cohort: null, track: from ? from.track : "weekday", site: from ? from.site_id : null, siteSet: !!from, name: "", end: "", nameTouched: false, endTouched: false };
+  const P = () => lcProg(st.prog), kindOf = () => P().program;
+  const cohorts = () => S.cohorts.filter(c => c.program === kindOf() && (!c.archived || c.id === st.cohort)).sort((a, b) => (lmsEnds(a) < ISO_TODAY) - (lmsEnds(b) < ISO_TODAY) || (lmsEnds(a) < ISO_TODAY ? b.start_date.localeCompare(a.start_date) : a.start_date.localeCompare(b.start_date)));
+  const sitesFor = () => { const c = S.cohorts.find(x => x.id === st.cohort), cs = (S.cohortSites || []).filter(x => x.cohort_id === st.cohort && x.availability !== "off" && (st.track === "in_person" || x.availability === "both" || x.availability === st.track));
+    const ids = new Set(cs.map(x => x.site_id)), used = new Set(S.students.filter(s => s.cohort_id === st.cohort && s.site_id).map(s => s.site_id));
+    return (S.sites || []).filter(s => ids.has(s.id) || used.has(s.id) || (!c && s.active)).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || a.name.localeCompare(b.name)); };
+  const draw = () => {
+    if (kindOf() === "in_person") st.track = "in_person"; else if (st.track === "in_person") st.track = "weekday";
+    const cs = cohorts(); if (!cs.some(c => c.id === st.cohort)) { const up = cs.find(c => lmsEnds(c) >= ISO_TODAY && c.start_date > ((from && from.start_date) || "")) || cs[0]; st.cohort = up ? up.id : null; }
+    const c = S.cohorts.find(x => x.id === st.cohort), sites = sitesFor();
+    if (st.site && !sites.some(s => s.id === st.site)) st.site = null;
+    if (!st.siteSet && !st.site && sites.length && kindOf() === "hybrid") st.site = sites[0].id;
+    if (c && !st.endTouched) st.end = lcCohortEnd(c, st.track);
+    if (c && !st.nameTouched) st.name = lcDefaultName(c.start_date, st.track);
+    const match = c ? lcMatch(kindOf(), c.id, st.track, st.site) : [];
+    const clash = c && LC.rooms.find(x => x.status !== "trash" && x.cohort_id === c.id && x.track === st.track && (x.site_id || 0) === (st.site || 0));
+    $("lr-body").innerHTML = `<section><div class="fg">
+      ${sel("lr-prog", "Program", st.prog, progs.map(p => [p.id, p.name]))}
+      ${sel("lr-coh", "Start date", st.cohort || "", cs.length ? cs.map(x => [x.id, `${fmtDate(x.start_date)}${lmsEnds(x) < ISO_TODAY ? " (finished)" : x.start_date <= ISO_TODAY ? " (in progress)" : ""}`]) : [["", "No start dates for this program"]])}
+      ${kindOf() === "hybrid" ? sel("lr-trk", "Schedule", st.track, [["weekday", "Weekday"], ["weekend", "Weekend"]]) : `<div class="f"><span class="lbl">Schedule</span><p class="small-note">In-Person</p></div>`}
+      ${sel("lr-site", "Clinical site", st.site || "", [...sites.map(s => [s.id, s.name]), ["", "All clinical sites"]])}
+      ${field("lr-end", "End date", st.end, "date")}
+      ${field("lr-name", "Classroom name", st.name, "text", "w")}
+    </div>${from ? `<p class="small-note">Copying <b>${esc(from.name)}</b>: the new classroom gets the same program, schedule, site and color, a fresh roster from enrollment, and no attendance or grades yet.</p>` : ""}</section>
+    <section><h3 class="lc-sec">Matched students · ${match.length}</h3>
+      ${clash ? `<p class="warn-note">"${esc(clash.name)}" already uses this start date, schedule and site${clash.status === "archived" ? " (archived)" : ""}.</p>` : ""}
+      <p class="small-note">Paid, active students on this start date, schedule${st.site ? " and clinical site" : ""}, from enrollment. The list keeps itself up to date after the classroom is made; add exceptions in Class Members.</p>
+      ${match.length ? `<ul class="lc-match">${match.sort((a, b) => a.last_name.localeCompare(b.last_name)).map(s => `<li>${esc(s.last_name + ", " + s.first_name)}${s.student_code ? ` <small>${esc(s.student_code)}</small>` : ""}</li>`).join("")}</ul>` : `<p class="small-note"><b>No students match yet.</b> You can still create it; students appear as they enroll and pay.</p>`}</section>`;
+    $("lr-prog").onchange = e => { st.prog = +e.target.value; st.cohort = null; st.nameTouched = st.endTouched = false; draw(); };
+    $("lr-coh").onchange = e => { st.cohort = +e.target.value || null; st.nameTouched = st.endTouched = st.siteSet = false; st.site = null; draw(); };
+    if ($("lr-trk")) $("lr-trk").onchange = e => { st.track = e.target.value; st.endTouched = false; if (!st.nameTouched) st.name = ""; draw(); };
+    $("lr-site").onchange = e => { st.site = +e.target.value || null; st.siteSet = true; draw(); };
+    $("lr-end").oninput = e => { st.end = e.target.value; st.endTouched = true; };
+    $("lr-name").oninput = e => { st.name = e.target.value; st.nameTouched = true; };
+    $("lr-save").disabled = !c || !!clash;
+  };
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${from ? "Copy classroom" : "Create classroom"}</h2><p>One classroom per start date, schedule and clinical site</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off" id="lr-body"></form>
+    <div class="df"><button class="primary" type="button" id="lr-save">${from ? "Create copy" : "Create classroom"}</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  draw();
+  $("lr-save").onclick = async () => {
+    const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+    const c = S.cohorts.find(x => x.id === st.cohort); if (!c) return fail("Pick a start date.");
+    const name = (st.name || "").trim(); if (!name) return fail("Enter a classroom name.");
+    if (!st.end || st.end < c.start_date) return fail("The end date must be on or after the start date.");
+    const sort = Math.max(0, ...LC.rooms.filter(x => x.status === "active").map(x => x.sort)) + 1;
+    const row = { program_id: st.prog, cohort_id: c.id, track: st.track, site_id: st.site || null, name, start_date: c.start_date, end_date: st.end, color: from ? from.color : P().color, sort, copied_from: from ? from.id : null };
+    const b = $("lr-save"); b.disabled = true;
+    const { data, error } = await sb.from("lms_classrooms").insert(row).select().single();
+    if (error) { b.disabled = false; return fail(/lms_classrooms_unit|duplicate/i.test(error.message) ? "A classroom already uses this start date, schedule and site." : errText(error)); }
+    closeDrawer(); await lcLoad(true); toast(`${name} created with ${lcRoster(data).length} students.`); lcOpenRoom(data.id);
+  };
+}
+
+/* ---------------- one classroom ---------------- */
+function lcOpenRoom(id) { LC.room = id; S.page = "classroom"; try { localStorage.setItem("calace.lcroom", String(id)); localStorage.setItem("calace.program", "classroom"); } catch (e) {} render(); routeAnim(); }
+// Point the existing LMS tools (Attendance, Grades, Program Materials) at this classroom's start date and schedule.
+function lcUseRoom(r, page) {
+  ATTN.program = r.track === "in_person" ? "in_person" : "hybrid"; ATTN.cohort = r.cohort_id; ATTN.track = r.track;
+  try { localStorage.setItem("calace.lms", JSON.stringify({ program: ATTN.program, cohort: ATTN.cohort, track: ATTN.track })); localStorage.setItem("calace.program", page); } catch (e) {}
+  S.page = page; render(); routeAnim();
+}
+async function renderClassroom() {
+  const w = $("wrap"); if (!w || S.page !== "classroom") return;
+  if (!LC.rooms) { w.innerHTML = `<div class="lc-page"><p class="small-note">Loading…</p></div>`; await lcLoad(); if (S.page !== "classroom") return; }
+  if (!LC.room) { try { LC.room = +localStorage.getItem("calace.lcroom") || null; } catch (e) {} }
+  const r = lcRoom(LC.room);
+  if (!r || LC.missing) { S.page = "classrooms"; return render(); }
+  const p = lcProg(r.program_id), admin = isAdmin(), roster = lcRoster(r), [wk, wl] = lcWhen(r);
+  if (!LC_TABS.some(([k]) => k === LC.tab)) LC.tab = "feed";
+  w.innerHTML = `<div class="lc-page">${lcSubnav(r.status === "active" ? "active" : "archived")}
+    <button type="button" class="lnk lc-back" id="lc-back">← ${r.status === "active" ? "Active Classrooms" : "Archived Classrooms"}</button>
+    <header class="lc-hero" style="--c:${esc(r.color)}"><div>
+      <span class="lc-kicker">${esc(lcProgLabel(p))} · <span class="lc-when ${wk}">${wl}</span>${r.status !== "active" ? ` · ${r.status === "trash" ? "In Trash" : "Archived"}` : ""}</span>
+      <h2>${esc(r.name)}</h2><span class="lc-site">${esc(lcSiteName(r.site_id))}</span>
+      <p>${esc(p ? p.name : "")} · ${esc(LC_TRACK[r.track])} · ${esc(fmtDate(r.start_date))} – ${esc(fmtDate(r.end_date))} · ${roster.length} ${roster.length === 1 ? "student" : "students"}</p></div>
+      ${admin ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-set">Classroom settings</button><button type="button" class="ghost" id="lc-col">Customize color</button>${lcDots('id="lc-more"', "More actions")}</div>` : ""}</header>
+    <div class="tabs lc-tabs" role="tablist" aria-label="Classroom">${LC_TABS.map(([k, l]) => `<button type="button" role="tab" data-lctab="${k}" aria-selected="${LC.tab === k}" aria-pressed="${LC.tab === k}">${l}</button>`).join("")}</div>
+    <div id="lc-tab" class="lc-tabbody"></div></div>`;
+  lcWireSubnav(w);
+  $("lc-back").onclick = () => { S.page = "classrooms"; LC.roomList = r.status === "active" ? "active" : r.status; render(); routeAnim(); };
+  w.querySelectorAll("[data-lctab]").forEach(b => b.onclick = () => { LC.tab = b.dataset.lctab; renderClassroom(); });
+  if (admin) { $("lc-set").onclick = () => lcEditRoom(r); $("lc-col").onclick = () => lcColorDrawer("lms_classrooms", r); $("lc-more").onclick = e => lcMenu(e.currentTarget, lcRoomMenu(r, null)); }
+  const t = $("lc-tab");
+  if (LC.tab === "members") return lcMembersTab(t, r, roster);
+  const soon = (title, text, btn, page) => `<div class="lc-empty"><b>${title}</b><p>${text}</p>${btn ? `<button type="button" class="ghost" data-lcuse="${page}">${btn}</button>` : ""}</div>`;
+  t.innerHTML = LC.tab === "feed" ? soon("Class Feed is coming next.", "Posts, pinned announcements, comments and replies for this classroom arrive in LMS v2 part 3. The Student Portal's Announcements page stays as it is.")
+    : LC.tab === "hub" ? soon("The Learning Hub is part 2.", "This classroom's own copy of the modules, lessons, materials and quizzes arrives in part 2. Until then the shared Program Materials are used.", pageAllowed("materials") ? "Open Program Materials" : "", "materials")
+    : LC.tab === "attendance" ? soon("Attendance for this classroom", `Theory, Clinicals and Make-up for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. Clinical groups and facilities move in here in part 4.`, pageAllowed("attendance") ? "Open attendance" : "", "attendance")
+    : soon("Scores for this classroom", `Module quizzes and the final exam for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. The Complete Gradebook moves in here in part 8.`, pageAllowed("grades") ? "Open grades" : "", "grades");
+  t.querySelectorAll("[data-lcuse]").forEach(b => b.onclick = () => lcUseRoom(r, b.dataset.lcuse));
+}
+async function lcMembersTab(t, r, roster) {
+  const admin = isAdmin(), key = `${r.cohort_id}|${r.track}`;
+  if (LC.sched[key] === undefined) {
+    t.innerHTML = `<p class="small-note">Loading…</p>`;
+    const { data } = await sb.from("program_schedules").select("published").eq("cohort_id", r.cohort_id).eq("track", r.track).maybeSingle();
+    LC.sched[key] = [...new Set(((data && data.published) || []).map(i => i.instructor).filter(Boolean))];
+    if (S.page !== "classroom" || LC.tab !== "members") return;
+  }
+  const mine = (LC.members || []).filter(m => m.classroom_id === r.id);
+  const added = mine.filter(m => m.kind === "student" && !m.removed_at), insts = mine.filter(m => m.kind === "instructor" && !m.removed_at);
+  const sorted = roster.slice().sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
+  t.innerHTML = `<div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${LC.sched[key].length + insts.length}</h3><p class="small-note">From this start date's published Program Schedule, plus anyone added to this classroom.</p></div>${admin ? `<button class="ghost" type="button" id="lm-addi">+ Add Instructor</button>` : ""}</div>
+      <ul class="mem-list">${LC.sched[key].map(n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span><span><b>${esc(n)}</b><small>On the Program Schedule</small></span><span class="pill ok">From schedule</span></li>`).join("")}
+        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}: ${esc(m.reason)}</small></span><span class="pill go">Added by hand</span>${admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
+      ${LC.sched[key].length + insts.length ? "" : `<p class="small-note">No instructors yet.</p>`}</div>
+    <div class="ws-card"><div class="ws-check-h"><div><h3>Students · ${sorted.length}</h3><p class="small-note">Paid, active students on this start date, schedule and site, kept in step with enrollment. A student added by hand also shows in the gradebook.</p></div>${admin ? `<button class="ghost" type="button" id="lm-adds">+ Add Student</button>` : ""}</div>
+      ${sorted.length ? `<table class="ws-tpls mem-tbl"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Clinical site</th><th></th></tr></thead><tbody>${sorted.map(s => { const m = added.find(x => x.student_id === s.id);
+        return `<tr><td><button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>${m ? ` <span class="pill go" title="${esc("Added by " + m.added_by + ": " + m.reason)}">Added by hand</span>` : ""}</td><td>${esc(s.student_code || "")}</td><td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}</td><td>${esc((siteOf(s) || {}).name || "")}</td>
+          <td>${m && admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="small-note">No students yet. They appear as they enroll and pay, or add one by hand.</p>`}</div>`;
+  if (!admin) return;
+  t.querySelectorAll("[data-lmrm]").forEach(b => b.onclick = async () => {
+    const m = LC.members.find(x => x.id === +b.dataset.lmrm);
+    const why = await askText({ title: "Remove from this classroom?", text: m.kind === "student" ? "They stop showing in this classroom. Their scores and attendance are kept." : "They stop showing as an instructor here.", ok: "Remove", danger: true }); if (!why) return;
+    const { error } = await sb.from("lms_members").update({ removed_at: new Date().toISOString(), removed_reason: why }).eq("id", m.id); if (error) return toast(errText(error));
+    await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast("Removed. It's in the log.");
+  });
+  $("lm-addi").onclick = () => lcMemberDrawer(r, "instructor", roster);
+  $("lm-adds").onclick = () => lcMemberDrawer(r, "student", roster);
+}
+function lcMemberDrawer(r, kind, roster) {
+  const isS = kind === "student", inRoster = new Set(roster.map(s => s.id));
+  const pool = S.students.filter(s => !inRoster.has(s.id) && !s.withdrawn && !s.dropped).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
+  const names = [...new Set((S.events || []).map(e => e.instructor).concat(LC.sched[`${r.cohort_id}|${r.track}`] || []).filter(Boolean))].sort();
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Add ${isS ? "a student" : "an instructor"}</h2><p>${esc(r.name)} · ${esc(lcSiteName(r.site_id))}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      ${isS ? `<div class="f w"><label for="mm-q">Find the student</label><input id="mm-q" type="search" placeholder="Type a name"><select id="mm-s" size="8" class="mem-pick">${pool.slice(0, 600).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}${s.cohort_id ? " · " + esc(fmtDate((S.cohorts.find(c => c.id === s.cohort_id) || {}).start_date || "")) : ""}</option>`).join("")}</select></div>`
+        : `<div class="f"><label for="mm-name">Name</label><input id="mm-name" list="mm-names"><datalist id="mm-names">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>${field("mm-email", "Email (optional)", "", "email")}`}
+      <div class="f w"><label for="mm-why">Reason (kept in the log)</label><input id="mm-why" placeholder="${isS ? "For example: transferred from the Oct 6 start date" : "For example: covering clinicals this week"}"></div>
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="mm-save">Add</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  if (isS) $("mm-q").oninput = () => { const q = $("mm-q").value.toLowerCase(); [...$("mm-s").options].forEach(o => o.hidden = !!q && !o.textContent.toLowerCase().includes(q)); };
+  $("mm-save").onclick = async () => {
+    const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+    const why = $("mm-why").value.trim(); if (!why) return fail("Add the reason.");
+    const row = { cohort_id: r.cohort_id, track: r.track === "in_person" ? null : r.track, classroom_id: r.id, kind, reason: why };
+    if (isS) { row.student_id = $("mm-s").value; if (!row.student_id) return fail("Pick the student."); }
+    else { row.name = $("mm-name").value.trim(); row.email = $("mm-email").value.trim() || null; if (!row.name) return fail("Enter the instructor's name."); }
+    const { error } = await sb.from("lms_members").insert(row); if (error) return fail(errText(error));
+    closeDrawer(); await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast(`${isS ? "Student" : "Instructor"} added. It's in the log.`);
+  };
+  setTimeout(() => (isS ? $("mm-q") : $("mm-name")).focus(), 50);
 }
 
 /* ---------------- Academic Workspace (LMS, staff only) ----------------
@@ -6268,7 +6699,7 @@ function renderChat() {
 }
 function renderMain() {
   if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -7031,7 +7462,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
