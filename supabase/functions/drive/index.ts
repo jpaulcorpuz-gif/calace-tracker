@@ -23,9 +23,10 @@ const RETURN_URLS = ["https://jpaulcorpuz-gif.github.io/calace-tracker/", "http:
 // Two separate Google sign-ins: the account that owns the Drive folders (row 1, drive.file) and the account
 // emails are sent from (row 2, gmail.send + gmail.readonly so Communications can show students' emails).
 // If no sending account is connected, mail falls back to row 1.
-// "mine": any staff member connects their own work email so they can pick it in the From list (send permission only).
-const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly openid email",
-  mine: "https://www.googleapis.com/auth/gmail.send openid email" } as const;
+// "mine": any staff member connects their own work email: the From list, and their own mailbox in Inbox (send + modify).
+// gmail.modify (both) lets Inbox read, mark read, archive, star and keep drafts.
+const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.modify openid email",
+  mine: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.modify openid email" } as const;   // modify: read, label and draft (Inbox)
 const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:5173"];
 
 const KINDS: Record<string, string> = {
@@ -198,7 +199,7 @@ async function exchange(req: Request) {
 async function status(req: Request) {
   const me = await requireStaff(req);
   const { data: rows } = await admin.from("drive_connection").select("id, account_email, connected_by, connected_at, scopes");
-  const { data: mine } = await admin.from("staff_mailboxes").select("account_email, connected_at").eq("staff_email", me.email).maybeSingle();
+  const { data: mine } = await admin.from("staff_mailboxes").select("account_email, connected_at, scopes").eq("staff_email", me.email).maybeSingle();
   const d = (rows ?? []).find(r => r.id === 1), m = (rows ?? []).find(r => r.id === 2);
   const driveSends = !!d && String(d.scopes ?? "").includes("gmail.send");
   return json(req, {
@@ -206,8 +207,8 @@ async function status(req: Request) {
     account_email: d?.account_email ?? null, connected_by: d?.connected_by ?? null, connected_at: d?.connected_at ?? null,
     can_send: !!m || driveSends, send_account: m ? m.account_email : driveSends ? d!.account_email : null,
     send_separate: !!m, send_connected_at: m?.connected_at ?? null, send_connected_by: m?.connected_by ?? null,
-    can_read_mail: !!m && String(m.scopes ?? "").includes("gmail.readonly"),
-    my_mailbox: mine ? { account: mine.account_email, connected_at: mine.connected_at } : null,
+    can_read_mail: !!m && /gmail.(readonly|modify)/.test(String(m.scopes ?? "")), can_manage_mail: !!m && String(m.scopes ?? "").includes("gmail.modify"),
+    my_mailbox: mine ? { account: mine.account_email, connected_at: mine.connected_at, can_read: String(mine.scopes ?? "").includes("gmail.modify") } : null,
   });
 }
 async function disconnectMine(req: Request) {

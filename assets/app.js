@@ -55,13 +55,14 @@ const AREAS = [
   ["logs", "Logs", "The full change history"],
   ["schedule", "Schedule", "Calendar of classes, clinicals and events"],
   ["templates", "Email templates", "Compose emails, edit templates, turn automatic emails on or off"],
+  ["inbox", "School inbox", "Read the shared school mailbox in Inbox; edit also sends, archives and keeps drafts"],
   ["staff", "Staff & permissions", "This page: add staff and change their access"]
 ];
 const ROLES = [["admin", "Admin"], ["office", "Office staff"], ["instructor", "Instructor"], ["viewer", "View only"]];
 const ROLE_PRESETS = {
-  office: { cna: 2, training: 2, payments: 2, programs: 2, leads: 2, overview: 0, logs: 1, templates: 2, schedule: 2, staff: 0, delete: false, export: true, verify_payments: true },
-  instructor: { cna: 1, training: 2, payments: 0, programs: 1, leads: 0, overview: 0, logs: 0, templates: 0, schedule: 1, staff: 0, delete: false, export: false },
-  viewer: { cna: 1, training: 1, payments: 1, programs: 1, leads: 1, overview: 1, logs: 1, templates: 1, schedule: 1, staff: 0, delete: false, export: false }
+  office: { cna: 2, training: 2, payments: 2, programs: 2, leads: 2, overview: 0, logs: 1, templates: 2, inbox: 2, schedule: 2, staff: 0, delete: false, export: true, verify_payments: true },
+  instructor: { cna: 1, training: 2, payments: 0, programs: 1, leads: 0, overview: 0, logs: 0, templates: 0, inbox: 0, schedule: 1, staff: 0, delete: false, export: false },
+  viewer: { cna: 1, training: 1, payments: 1, programs: 1, leads: 1, overview: 1, logs: 1, templates: 1, inbox: 1, schedule: 1, staff: 0, delete: false, export: false }
 };
 const TRAINING_KEYS = ["theory_attendance", "clinical_attendance", "quizzes", "final_exam", "skills_checklist", "evaluation"];
 function isAdmin() { return !!(S.me && S.me.role === "admin"); }
@@ -89,6 +90,7 @@ function pageAllowed(p) {
   if (p === "grades") return can("training");
   if (p === "members") return can("training");
   if (p === "chat") return !!S.me;   // every staff member can message
+  if (p === "inbox") return !!S.me;  // the school mailbox needs the inbox permission; anyone can read their own work email
   if (p === "drive") return isAdmin();
   return false;
 }
@@ -160,7 +162,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -480,7 +482,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -531,7 +533,8 @@ function renderHeader() {
     workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt, correct a score or give a student more time."],
-    chat: ["Chat", "Messages with students and staff. Each start date gets its own group chats. Don't share patient names or health details."],
+    inbox: ["Inbox", "School email from the shared school mailbox and your own work email. Students' replies from the Student Portal arrive here too."],
+    chat: ["Chat","Messages with students and staff. Each start date gets its own group chats. Don't share patient names or health details."],
     members: ["Members","Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
@@ -540,7 +543,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3445,7 +3448,7 @@ function renderLms() {
     ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
     ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
     ["chat", "Chat", "Groups, direct messages, support", "chat", pageAllowed("chat") ? "chat" : null, S.chatUnread ? `${S.chatUnread} unread` : ""],
-    ["inbox", "Inbox", "Official school email", "inbox", null],
+    ["inbox", "Inbox", "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""],
   ];
   const card = ([k, t, d, ic, page, live]) => page
     ? `<button type="button" class="lms-card" data-page="${page}" data-lms="${k}"><span class="lms-ic">${icon(ic)}</span><span class="lms-tx"><b>${esc(t)}</b><small>${esc(d)}</small>${live ? `<em>${esc(live)}</em>` : ""}</span>${icon("arrow", "ic lms-go")}</button>`
@@ -6213,12 +6216,35 @@ function wireRequests(root) {
 const BASE_TITLE = document.title;
 function startChat() {
   if (!window.CalaceChat) return;
-  CalaceChat.init({ sb, onUnread: n => {
-    S.chatUnread = n;
-    const ct = $("lms-ct"); if (ct) { ct.textContent = n ? String(n) : ""; ct.classList.toggle("warn", !!n); ct.title = n ? `${n} unread chat ${n === 1 ? "message" : "messages"}` : ""; }
-    document.title = n ? `(${n}) ${BASE_TITLE}` : BASE_TITLE;
-    if (S.page === "lms") renderLms();
-  } });
+  CalaceChat.init({ sb, onUnread: n => { S.chatUnread = n; lmsBadge(); } });
+}
+// The LMS menu item and the tab title count unread chat messages plus unread school email.
+function lmsBadge() {
+  const c = +S.chatUnread || 0, m = +S.inboxUnread || 0, n = c + m;
+  const ct = $("lms-ct"); if (ct) { ct.textContent = n ? String(n) : ""; ct.classList.toggle("warn", !!n); ct.title = [c ? `${c} unread chat` : "", m ? `${m} unread email` : ""].filter(Boolean).join(", "); }
+  document.title = n ? `(${n}) ${BASE_TITLE}` : BASE_TITLE;
+  if (S.page === "lms") renderLms();
+}
+
+/* ---------------- Inbox (LMS Part 9; the UI lives in assets/inbox.js, email goes through the "inbox" Edge Function) ---------------- */
+async function inboxCall(path, body, method) {
+  const { data } = await sb.auth.getSession();
+  const res = await fetch(CFG.supabaseUrl + "/functions/v1/inbox/" + path, { method: method || "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session && data.session.access_token), apikey: CFG.supabaseKey }, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
+  let j = {}; try { j = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(j.error || "Inbox didn't answer (" + res.status + ").");
+  return j;
+}
+function startInbox() {
+  if (!window.CalaceInbox) return;
+  CalaceInbox.init({ call: inboxCall, onUnread: n => { S.inboxUnread = n; lmsBadge(); }, connect: p => { try { sessionStorage.setItem("calace.afterGoogle", "inbox"); } catch (e) {} connectDrive(p); }, openStudent: id => { if (S.students.some(x => x.id === id)) openDrawer(id); else toast("That student isn't in the tracker's list."); },
+    isAdmin: isAdmin(), ask: askConfirm, prompt: askText }).catch(() => {});
+}
+function renderInbox() {
+  const w = $("wrap"); if (!w || S.page !== "inbox") return;
+  if (!window.CalaceInbox) { w.innerHTML = `<div class="empty"><h3>Inbox didn't load</h3><p>Reload the page and try again.</p></div>`; return; }
+  if (S.inboxOn && $("inbox-host")) return;
+  w.innerHTML = `<div class="inbox-page" id="inbox-host"></div>`;
+  CalaceInbox.mount($("inbox-host")); S.inboxOn = true;
 }
 function renderChat() {
   const w = $("wrap"); if (!w || S.page !== "chat") return;
@@ -6228,7 +6254,8 @@ function renderChat() {
   CalaceChat.mount($("chat-host")); S.chatOn = true;
 }
 function renderMain() {
-  if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
+  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
@@ -6660,6 +6687,7 @@ function renderDrive() {
           : `<p>Google opens your Drive. Select the Live Scan, Physical Exam, Signed 283b and TB Test folders, then click <b>Select</b>.</p><button class="primary" type="button" id="drive-pick"${canPick ? "" : " disabled"}>Choose the four folders</button>`))}
       ${step(4, !!(d && d.can_send), "Connect the account emails are sent from",
         d && d.send_separate ? `<p>Emails, including automatic ones, are sent from <b>${esc(d.send_account || "the sending account")}</b> and appear in its Sent folder. Connected ${esc(fmtDate(String(d.send_connected_at).slice(0, 10)))}${d.send_connected_by ? " by " + esc(d.send_connected_by) : ""}.</p>
+             ${d.can_manage_mail ? "" : `<p class="small-note"><b>Inbox needs one more permission.</b> Click <b>Change sending account</b>, sign in with the same account and tick every box Google shows, including <b>View and modify but not delete your email</b>. Then staff can mark email read, archive it and keep drafts.</p>`}
              <button class="ghost" type="button" id="drive-send">Change sending account</button> <button class="linkish-ink" type="button" id="drive-send-off">Disconnect it</button>`
         : `<p>${d && d.can_send ? `Emails are sent from the folder account <b>${esc(d.send_account)}</b> for now. ` : ""}Sign in with the Gmail account emails should come from, for example <b>calace@cna.school</b>. It can be different from the folder account. Google asks you to allow <b>Send email on your behalf</b>; if it says the app isn't verified, click <b>Advanced</b>, then <b>Go to … (unsafe)</b>.</p>
              <button class="primary" type="button" id="drive-send"${d && d.configured ? "" : " disabled"}>Connect sending account</button>`)}
@@ -6990,7 +7018,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
@@ -7195,12 +7223,12 @@ async function start(session) {
   // Coming back from Google's sign-in for Drive: ?code=…&state=… (or ?error=…) on the tracker's own address.
   const qs = new URLSearchParams(location.search);
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
-  if (google) { S.page = "drive"; history.replaceState(null, "", location.pathname); }
+  if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
   try {
-    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadBenefits(); startChat();
+    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadBenefits(); startChat(); startInbox();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
-      try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
+      try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
       catch (e) { toast("Google Cloud didn't connect: " + e.message); }
     } else if (google) toast(google.error === "access_denied" ? "Google Cloud connection was cancelled." : "Google Cloud didn't connect: " + google.error);
     loadDriveStatus();

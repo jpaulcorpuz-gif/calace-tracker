@@ -34,6 +34,8 @@
     grad: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',
     review: '<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>',
     play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    clip: '<path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3L15 7"/>',
     chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.2A8 8 0 1 1 20 12z"/><path d="M8.5 11h7M8.5 14.5h4.5"/>',
     people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.8.3 5 2.6 5 5.8"/>'
   }[n] || "");
@@ -46,7 +48,7 @@
 
   async function api(path, opts = {}) {
     const { data } = await sb.auth.getSession();
-    const r = await fetch(API + path, { ...opts, headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey, ...(data.session ? { Authorization: "Bearer " + data.session.access_token } : {}), ...(opts.headers || {}) } });
+    const r = await fetch((/^https?:/.test(path) ? "" : API) + path, { ...opts, headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey, ...(data.session ? { Authorization: "Bearer " + data.session.access_token } : {}), ...(opts.headers || {}) } });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(j.error || "Something went wrong. Please try again."); e.status = r.status; throw e; }
     return j;
@@ -130,10 +132,10 @@
     catch (e) { if (e.status === 401) { await sb.auth.signOut(); return signIn("Please sign in again."); } if (e.status === 404) { await sb.auth.signOut(); return signIn(e.message); }
       app.innerHTML = `<div class="boot">${esc(e.message)} <button class="btn ghost sm" onclick="location.reload()">Try again</button></div>`; return; }
     $("who").hidden = false; $("who").textContent = DATA.student.first_name + " " + DATA.student.last_name; $("signout").hidden = false;
-    layout(); startChat();
+    layout(); startChat(); mailCount();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["chat", "Chat", "chat"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["chat", "Chat", "chat"], ["inbox", "Inbox", "mail"]];
   function layout() {
     if (CHAT.on && window.CalaceChat) { CalaceChat.unmount(); CHAT.on = false; }
     // Withdrawn or dropped students don't get the Attendance, LMS or Chat tabs.
@@ -141,10 +143,10 @@
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
-    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "chat" && CHAT.n ? `<i class="dot">${CHAT.n}</i>` : ""}</button>`).join("")}</nav>
+    app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "chat" && CHAT.n ? `<i class="dot">${CHAT.n}</i>` : k === "inbox" && MAIL.n ? `<i class="dot">${MAIL.n}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
-    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, chat })[TAB]();
+    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, chat, inbox })[TAB]();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
   function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -167,6 +169,97 @@
     pane(`<div class="chat-host" id="chat-host"></div>`);
     if (!window.CalaceChat) { $("chat-host").innerHTML = `<div class="card"><p class="muted">Chat didn't load. Reload the page and try again.</p></div>`; return; }
     startChat(); CalaceChat.mount($("chat-host")); CHAT.on = true;
+  }
+
+  // ---------------------------------------------------------------- inbox: email between the student and the school mailbox
+  // Students see only the emails the school exchanged with them. What they write lands in the school mailbox.
+  const MAIL_API = CFG.supabaseUrl + "/functions/v1/inbox/";
+  const MAIL = { n: 0, list: null, err: "", open: null, openErr: "", writing: false, busy: false };
+  const mailDate = iso => { const d = new Date(iso), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }); };
+  const mailLong = iso => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  function mailDot() {
+    const b = document.querySelector('.nav [data-tab="inbox"]'); if (!b) return;
+    let d = b.querySelector(".dot"); if (!MAIL.n) { if (d) d.remove(); return; }
+    if (!d) { d = document.createElement("i"); d.className = "dot"; b.appendChild(d); } d.textContent = MAIL.n;
+  }
+  async function mailCount() { try { MAIL.n = (await api(MAIL_API + "s-count")).unread || 0; } catch (e) { MAIL.n = 0; } mailDot(); }
+  async function mailLoad() {
+    try { const r = await api(MAIL_API + "s-list"); MAIL.list = r.threads || []; MAIL.err = ""; }
+    catch (e) { MAIL.list = MAIL.list || []; MAIL.err = e.message; }
+    if (TAB === "inbox" && !MAIL.open) inbox();
+  }
+  function inbox() {
+    const sv = staffView();
+    if (MAIL.open || MAIL.openErr) return mailThread();
+    if (MAIL.writing) return mailWrite();
+    if (!MAIL.list) { pane(`<div class="card"><h2>Inbox</h2><p class="muted">Loading your email…</p></div>`); mailLoad(); return; }
+    pane(`<div class="card"><div class="mail-head"><div><h2>Inbox</h2><p class="muted">Email between you and CAL ACE. Your messages go to the school office.</p></div>
+        ${sv ? "" : `<button class="btn primary" type="button" id="mail-new">${svg("mail")}Write to CAL ACE</button>`}</div>
+      ${MAIL.err ? `<p class="err">${esc(MAIL.err)}</p>` : ""}
+      ${MAIL.list.length ? `<ul class="mail-list">${MAIL.list.map(t => `<li><button type="button" class="mail-row${t.unread ? " new" : ""}" data-mail="${esc(t.id)}">
+          <span class="mail-who">${esc(t.who)}${t.count > 1 ? ` <small>${t.count}</small>` : ""}</span><time>${esc(mailDate(t.date))}</time>
+          <b class="mail-subj">${esc(t.subject)}</b><span class="mail-snip">${esc(t.snippet)}</span></button></li>`).join("")}</ul>`
+        : !MAIL.err ? `<p class="muted mail-none">No emails with CAL ACE yet.</p>` : ""}</div>`);
+    const n = $("mail-new"); if (n) n.onclick = () => { MAIL.writing = true; inbox(); };
+    $("pane").querySelectorAll("[data-mail]").forEach(b => b.onclick = () => mailOpen(b.dataset.mail));
+  }
+  async function mailOpen(id) {
+    MAIL.open = null; MAIL.openErr = ""; MAIL.openId = id;
+    pane(`<div class="card"><p class="muted">Loading…</p></div>`);
+    try {
+      MAIL.open = await api(MAIL_API + "s-thread", { method: "POST", body: JSON.stringify({ id, peek: !!staffView() }) });
+      const t = (MAIL.list || []).find(x => x.id === id); if (t && t.unread && !staffView()) { t.unread = false; MAIL.n = Math.max(0, MAIL.n - 1); mailDot(); }
+    } catch (e) { MAIL.openErr = e.message; }
+    if (TAB === "inbox") mailThread();
+  }
+  function mailFrame(f, html) {
+    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline' https:; font-src https: data:">`;
+    f.srcdoc = `<!doctype html><html><head><meta charset="utf-8">${csp}<base target="_blank"><style>body{margin:0;padding:1px 0;font:15px/1.55 Arial,sans-serif;color:#1e252d;overflow-wrap:anywhere}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:2px solid #ccc;color:#555}</style></head><body>${html}</body></html>`;
+    f.onload = () => { try { const d = f.contentDocument, fit = () => { f.style.height = Math.min(Math.max(d.body.scrollHeight + 4, 40), 6000) + "px"; }; fit(); setTimeout(fit, 400); d.querySelectorAll("img").forEach(i => i.addEventListener("load", fit)); } catch (e) { f.style.height = "420px"; } };
+  }
+  function mailThread() {
+    const back = `<button class="btn ghost sm" type="button" id="mail-back">‹ All email</button>`;
+    if (MAIL.openErr) { pane(`<div class="card">${back}<p class="err">${esc(MAIL.openErr)}</p></div>`); $("mail-back").onclick = mailBack; return; }
+    const o = MAIL.open, sv = staffView();
+    pane(`<div class="card mail-thread">${back}<h2>${esc(o.subject)}</h2>
+      ${o.messages.map((m, i) => `<article class="mail-msg${m.mine ? " mine" : ""}"><header><b>${esc(m.from)}</b><time>${esc(mailLong(m.date))}</time></header>
+        ${m.html ? `<iframe class="mail-frame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" data-i="${i}" title="Email from ${esc(m.from)}"></iframe>` : `<div class="mail-text">${esc(m.text || "").replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g, "<br>")}</div>`}
+        ${m.atts.length ? `<div class="mail-atts">${m.atts.map(a => `<button type="button" class="mail-att" data-msg="${esc(m.id)}" data-att="${esc(a.id)}" data-name="${esc(a.name)}" data-type="${esc(a.type)}">${svg("clip")}${esc(a.name)}</button>`).join("")}</div>` : ""}</article>`).join("")}
+      ${sv ? `<p class="muted">Replying is off in staff view.</p>` : `<form class="mail-reply" id="mail-reply"><label for="mail-text">Reply to CAL ACE</label><textarea id="mail-text" rows="4" maxlength="5000" required placeholder="Write your reply…"></textarea>
+        <p class="muted small">Don't send your Social Security number, passwords or health details by email.</p><button class="btn primary" type="submit" id="mail-send">Send reply</button></form>`}</div>`);
+    $("mail-back").onclick = mailBack;
+    $("pane").querySelectorAll("iframe.mail-frame").forEach(f => mailFrame(f, o.messages[+f.dataset.i].html));
+    $("pane").querySelectorAll(".mail-att").forEach(b => b.onclick = () => mailDownload(b));
+    const f = $("mail-reply"); if (f) f.onsubmit = e => { e.preventDefault(); mailSend({ thread_id: o.id, text: $("mail-text").value }, $("mail-send")); };
+  }
+  function mailBack() { MAIL.open = null; MAIL.openErr = ""; MAIL.writing = false; inbox(); }
+  function mailWrite() {
+    pane(`<div class="card"><button class="btn ghost sm" type="button" id="mail-back">‹ All email</button><h2>Write to CAL ACE</h2>
+      <form class="mail-reply" id="mail-form"><label for="mail-subj">Subject</label><input id="mail-subj" maxlength="200" required placeholder="What is it about?">
+        <label for="mail-text">Message</label><textarea id="mail-text" rows="7" maxlength="5000" required></textarea>
+        <p class="muted small">The school office answers by email, and you'll see the answer here too. Don't send your Social Security number, passwords or health details by email.</p>
+        <button class="btn primary" type="submit" id="mail-send">Send</button></form></div>`);
+    $("mail-back").onclick = mailBack;
+    $("mail-form").onsubmit = e => { e.preventDefault(); mailSend({ subject: $("mail-subj").value, text: $("mail-text").value }, $("mail-send")); };
+  }
+  async function mailSend(body, btn) {
+    if (MAIL.busy || !String(body.text || "").trim()) return;
+    MAIL.busy = true; btn.disabled = true; btn.textContent = "Sending…";
+    try {
+      const r = await api(MAIL_API + "s-send", { method: "POST", body: JSON.stringify(body) });
+      toast("Sent. CAL ACE will answer by email."); MAIL.writing = false; MAIL.busy = false; MAIL.list = null;
+      mailOpen(r.thread_id); mailLoad();
+    } catch (e) { MAIL.busy = false; btn.disabled = false; btn.textContent = body.thread_id ? "Send reply" : "Send"; toast(e.message); }
+  }
+  async function mailDownload(b) {
+    b.disabled = true;
+    try {
+      const r = await api(MAIL_API + "s-attachment", { method: "POST", body: JSON.stringify({ message_id: b.dataset.msg, attachment_id: b.dataset.att }) });
+      const bin = atob(r.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([u], { type: b.dataset.type || "application/octet-stream" }));
+      const a = document.createElement("a"); a.href = url; a.download = b.dataset.name || "attachment"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { toast(e.message); }
+    b.disabled = false;
   }
 
   // ---------------------------------------------------------------- Home
