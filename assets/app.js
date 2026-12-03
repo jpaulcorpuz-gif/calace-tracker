@@ -3086,7 +3086,7 @@ function renderHome() {
         <div class="rp-list">${payRows || `<p class="small-note">No payments recorded yet.</p>`}</div></section>
     </div>
     <aside class="home-side">
-      <div class="home-h"><div><h2>Recent students</h2><p class="hc-sub">You have <b>${active.length}</b> active students</p></div>${can("cna", 2) ? `<button type="button" class="round-add" data-home="add" aria-label="Add student">${icon("plus")}</button>` : ""}</div>
+      <div class="home-h"><div><h2>Recent students</h2><p class="hc-sub"><b>${active.length}</b> students on record across all programs</p></div>${can("cna", 2) ? `<button type="button" class="round-add" data-home="add" aria-label="Add student">${icon("plus")}</button>` : ""}</div>
       <div class="rs-list">${people || `<p class="small-note">No students yet.</p>`}</div>
       ${pageAllowed("leads") ? `<button type="button" class="more-btn" data-home="leads">View leads</button>` : ""}
       <div class="home-h" style="margin-top:22px"><h2>Latest activity</h2></div>
