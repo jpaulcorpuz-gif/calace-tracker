@@ -404,8 +404,12 @@ async function refundStripe(req: Request) {
   const { data: orig } = await db.from("payments").select("*").eq("id", Number(d.payment_id ?? r.payment_id)).eq("student_id", r.student_id).maybeSingle();
   const pi = String(orig?.stripe_event_id || orig?.reference || "").match(/pi_[A-Za-z0-9]+/)?.[0];
   if (!orig || !pi) throw new HttpError(400, "Choose a card payment made through Stripe to refund to.");
+  // One card charge can be split across several payment lines (registration, balance, installments: pi_x, pi_x:1, pi_x:2…),
+  // so what can go back to the card is the whole charge, less earlier refunds to it.
+  const { data: lines } = await db.from("payments").select("amount").eq("student_id", r.student_id).eq("status", "confirmed").gt("amount", 0).like("stripe_event_id", `${pi}%`);
+  const charged = (lines ?? []).reduce((t, p) => t + Number(p.amount), 0) || Number(orig.amount);
   const { data: earlier } = await db.from("payments").select("amount").eq("student_id", r.student_id).eq("method", "stripe").lt("amount", 0).like("note", `%${pi}%`);
-  const left = Number(orig.amount) - (earlier ?? []).reduce((t, p) => t - Number(p.amount), 0);
+  const left = charged - (earlier ?? []).reduce((t, p) => t - Number(p.amount), 0);
   if (cents(amount) > cents(left)) throw new HttpError(400, `That card payment only has ${money(Math.max(0, left))} left to refund. Refund the rest another way.`);
   await db.from("refunds").update({ status: "processing", method: "stripe", payment_id: orig.id }).eq("id", r.id);
   let re;

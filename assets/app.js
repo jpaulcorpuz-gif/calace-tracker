@@ -5653,11 +5653,15 @@ function rfSummary(r, x) {
 }
 function rfPayout(r) {
   const s = S.students.find(x => x.id === r.student_id), orig = S.payments.find(p => p.id === r.payment_id);
-  const cards = S.payments.filter(p => p.student_id === r.student_id && num(p.amount) > 0 && cardPi(p));
-  const canCard = !!(orig ? cardPi(orig) : cards.length);
+  // One card charge can be split over several payment lines (registration, installments): list each charge once, with its full amount.
+  const charges = [];
+  for (const p of S.payments.filter(p => p.student_id === r.student_id && num(p.amount) > 0 && cardPi(p))) {
+    const c = charges.find(x => x.pi === cardPi(p)); if (c) c.total = r2(c.total + num(p.amount)); else charges.push({ pi: cardPi(p), id: p.id, p, total: num(p.amount) });
+  }
+  const canCard = !!(orig ? cardPi(orig) : charges.length);
   return `<div class="rf-approve"><h3>Send the refund: ${money2(rfAmount(r))}</h3><div class="fg">
     ${sel("rf-method", "How", canCard ? "stripe" : "zelle", (canCard ? [["stripe", "Back to the original card (Stripe)"]] : []).concat([["zelle", "Zelle (sent by the school)"], ["check", "Check"], ["cash", "Cash"]]))}
-    ${!orig && cards.length ? sel("rf-orig", "Card payment to refund", cards[0].id, cards.map(p => [p.id, `${fmtDate(payDay(p))} · ${money2(p.amount)}`])) : ""}
+    ${!orig && charges.length ? sel("rf-orig", "Card payment to refund", charges[0].id, charges.map(c => [c.id, `${fmtDate(payDay(c.p))} · ${money2(c.total)}`])) : ""}
     ${field("rf-ref", "Reference / check number (manual)", "", "text")}${field("rf-date", "Date sent", ISO_TODAY, "date")}</div>
     ${r.kind === "withdrawal" && s && !s.withdrawn ? `<label class="chk"><input type="checkbox" id="rf-withdraw" checked> Mark ${esc(s.first_name)} as withdrawn</label>` : ""}
     <p class="small-note">Card refunds go back through Stripe to the card that paid. Zelle, check and cash refunds are recorded here after you send them. The refund can't be more than what's left of the payments.</p>
