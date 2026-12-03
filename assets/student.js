@@ -65,7 +65,7 @@
     app.innerHTML = `<section class="auth"><div class="auth-card card">
       <img src="${BASE}brand/emblem.png" alt="" width="56" height="56" class="auth-logo">
       <h1>Welcome to your student dashboard</h1>
-      <p class="muted">Your class calendar, payments, requirements and school announcements in one place.</p>
+      <p class="muted">Your class calendar, lessons, payments, requirements, chat and school email in one place.</p>
       ${msg ? `<p class="note">${esc(msg)}</p>` : ""}
       <div class="seg2" role="tablist"><button type="button" role="tab" data-mode="pw" aria-selected="true">Password</button><button type="button" role="tab" data-mode="code" aria-selected="false">Email me a code</button></div>
       <form id="af" novalidate>
@@ -505,9 +505,11 @@
 
   // ---------------------------------------------------------------- Requirements
   function requirements() {
-    const { requirements: reqs, documents, student: s } = DATA, done = reqs.filter(r => r.done).length;
+    const { requirements: reqs, documents, student: s } = DATA;
+    // The OASYS row is listed with the others, so it counts toward "x of y done" too.
+    const oasysDone = !!(s.oasys_status && s.oasys_status !== "Not started"), done = reqs.filter(r => r.done).length + (oasysDone ? 1 : 0);
     const links = { form_283b: ["Fill in the 283B form", "https://pdf.ac/mWRl_3np"], live_scan: ["Live Scan form", "https://calacenursingacademy.com/forms/"], tb_test: ["Forms and instructions", "https://calacenursingacademy.com/forms/"], physical_exam: ["Physical exam form", "https://calacenursingacademy.com/forms/"] };
-    pane(`<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length} done</small></h2>
+    pane(`<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} done</small></h2>
         <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.</p>
         <div class="reqs">${reqs.map(r => `<div class="req${r.done ? " done" : ""}"><span class="st-ic">${r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}</b>
           <small>${esc(r.done ? (r.file ? "Received: " + r.file : "Received") : r.help)}</small>
@@ -587,7 +589,7 @@
     const HRS = { theory: 60, clin: 100, ...((A.hours) || {}) };
     const hrs = n => (Math.round(n * 10) / 10).toLocaleString("en-US");
     const count = k => { const req = days.filter(d => d.kind === k), p = req.filter(d => d.status === "present").length, per = req.length ? HRS[k] / req.length : 0;
-      return `<div><b>${hrs(p * per)}</b> of ${hrs(HRS[k])} hours<small>${k === "clin" ? "Clinical" : "Theory"} hours attended${req.length ? ` · ${p} of ${req.length} days` : ""}</small></div>`; };
+      return `<div><b>${hrs(p * per)}</b> of ${hrs(HRS[k])} hours <small>${k === "clin" ? "Clinical" : "Theory"} hours attended${req.length ? ` · ${p} of ${req.length} days` : ""}</small></div>`; };
     const absentN = past.filter(d => d.status === "absent").length;
     const today = A.zoom ? zoomCard(A) : !A.enabled ? "" : T ? `<div class="card att-today">
         <h2>Today's class</h2><p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>

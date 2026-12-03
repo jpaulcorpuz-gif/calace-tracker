@@ -192,7 +192,7 @@ main{flex:1}
 .steps{padding-left:20px;display:grid;gap:8px;margin:6px 0 14px}
 .docrow .btn.sm,.btn.sm{height:34px;padding:0 12px;font-size:13px;margin-left:auto;white-space:nowrap}
 .docrow{display:flex;align-items:center;gap:10px}
-.btabs{grid-template-columns:repeat(3,1fr)}.payamt,.paym{background:none;padding:0}
+.btabs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}.payamt,.paym{background:none;padding:0}
 .paylink{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:14px 0}
 .paylink span{display:grid;font-weight:700}.paylink small{font-weight:500;color:var(--muted)}.paylink b{font-size:24px}
 .note.ok{background:color-mix(in srgb,var(--accent) 12%,var(--sheet));color:var(--accent-deep)}
@@ -227,7 +227,7 @@ main{flex:1}
 .att-today .btn.big .ic{width:18px;height:18px}
 .att-sum{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 12px}
 .att-sum>div{flex:1;min-width:120px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--paper)}
-.att-sum b{display:block;font-size:22px}.att-sum small{color:var(--muted);font-size:12px}
+.att-sum b{display:block;font-size:22px}.att-sum small{display:block;color:var(--muted);font-size:12px}
 .att-sum .bad b{color:var(--bad)}
 .att-tbl td small{display:inline}
 
