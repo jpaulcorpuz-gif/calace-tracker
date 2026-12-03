@@ -5467,7 +5467,7 @@ function wireBenefits(s, box) {
    back to the original card through Stripe, or as a recorded Zelle / cash / check disbursement. A negative settlement is
    reviewed and kept as a balance owed (never charged automatically). Original receipts are never changed. */
 const RF_KINDS = [["withdrawal", "Prorated withdrawal"], ["full", "Full refund of a payment"], ["partial", "Partial refund"], ["custom", "Custom refund"], ["duplicate", "Duplicate payment"], ["overpayment", "Overpayment"]];
-const RF_ST = { draft: ["off", "Draft"], pending_review: ["due", "Pending review"], pending_approval: ["due", "Pending approval"], approved: ["go", "Approved"], processing: ["go", "Processing"],
+const RF_ST = { draft: ["off", "Draft"], pending_review: ["due", "Pending review"], pending_approval: ["due", "Pending approval"], approved: ["due", "Approved, not sent yet"], processing: ["go", "Processing"],
   refunded: ["ok", "Refunded"], balance_due: ["hold", "Settlement balance due"], settled: ["ok", "Settled"], rejected: ["off", "Rejected"], failed: ["hold", "Failed"], cancelled: ["off", "Cancelled"] };
 const RF_SUP = [["none", "Didn't get supplies"], ["returned", "Returned in good condition"], ["used", "Used or damaged"]];
 const RF_OPEN = ["draft", "pending_review", "pending_approval", "approved", "processing", "failed"];
