@@ -319,18 +319,15 @@
     const d = $("done"); d.hidden = false; window.scrollTo(0, 0);
     const prog = body.program === "in_person" ? "CNA In-Person" : "CNA Hybrid";
     const sched = body.program === "in_person" ? "Full-time, Mon–Fri" : body.schedule === "weekend" ? "Weekend (Sat–Sun)" : "Weekday (Mon–Fri)";
-    const total = j.pay.amount + j.pay.card_fee;
+    const PORTAL_URL = "https://jpaulcorpuz-gif.github.io/student/";   // the Student Portal; registration made their sign-in
     d.innerHTML = `<section class="card ok-card">
       <div class="ok-mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
       <h2>${j.waitlist ? "You're on the waitlist" : "You're registered!"}</h2>
       <p>Thank you, ${esc(body.first_name)}. ${j.waitlist ? "Your group is full right now, so you're on its waitlist. The Registrar will contact you as soon as a seat opens." : `We saved your registration for the <b>${esc(prog)}</b> class starting <b>${esc(longDate(j.start))}</b>.`} The Registrar will contact you at <b>${esc(body.email)}</b> with next steps.</p>
       ${j.waitlist ? "" : `<div class="pay">
-        <h3>Pay your registration fee to secure your seat</h3>
-        <p class="hint">Seats are held for students who have paid, so your seat is confirmed once your fee is in.</p>
-        <div class="amt">${money(j.pay.amount)} <small>registration fee</small></div>
-        <a class="btn primary big" href="${esc(j.pay.link)}" target="_blank" rel="noopener">Pay ${money(j.pay.amount)} by card</a>
-        <p class="hint" style="margin-top:8px">Paid securely through Stripe. A card processing fee of ${money(j.pay.card_fee)} is added (${money(total)} total).</p>
-        <div class="alt"><div><b>Zelle (no fee)</b>payments@calacenursingacademy.com<br>Put your full name in the memo.</div><div><b>Check (no fee)</b>Payable to CALACE NURSING ACADEMY<br>1535 Landess Ave, Unit 103, Milpitas, CA 95035</div></div>
+        <h3>Your student dashboard is ready</h3>
+        <p class="hint">Sign in with ${esc(body.email)} and the password you just created to see your class, requirements and next steps.</p>
+        <a class="btn primary big" href="${PORTAL_URL}">Proceed to Dashboard</a>
       </div>`}
       ${j.minor ? `<p class="hint" style="margin-top:16px">Because you're under 18, we'll contact your parent or guardian about the consent and waiver forms.</p>` : ""}
     </section>
@@ -341,5 +338,6 @@
       <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>OASYS Application number</li><li>Student orientation</li></ul></aside>`;
   }
 
+  if (location.hostname === "localhost") window.__regDebug = { done: showDone };   // preview the confirmation without submitting
   setProgram(st.program);
 })();
