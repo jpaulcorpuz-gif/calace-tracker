@@ -558,7 +558,7 @@ function renderHeader() {
   $("f-odate").hidden = !isOther;
   $("q").hidden = isDrive;
   if (isOther) { otherHeader(); return; }
-  if (isDrive) { $("prog-title").textContent = "Google Cloud"; $("ledger").innerHTML = `<span>Where student documents are saved.</span>`; return; }
+  if (isDrive) { $("prog-title").textContent = "Google Cloud"; $("ledger").innerHTML = `<span>Google Drive for student documents, and the Gmail accounts the tracker sends and reads email with.</span>`; return; }
   $("q").placeholder = isLog ? "Search by student, change or staff member" : "Search name, email, phone, Student ID or notes";
   if (isLog) {
     $("prog-title").textContent = "Logs";
@@ -1883,7 +1883,7 @@ function renderTemplates() {
     ${S.drive && S.drive.can_send
       ? `<div class="tpl-note ok">Emails are sent from <b>${esc(S.drive.send_account || "the school's Gmail")}</b>. Automatic emails are checked every 15 minutes; each student gets each one at most once. Lead follow-ups and the welcome email only go to students who sign up or pay <b>after</b> you switch them on. ${onCount ? `${onCount} ${onCount === 1 ? "is" : "are"} on.` : "All are off."}</div>`
       : `<div class="tpl-note"><b>Gmail sending isn't allowed yet.</b> ${isAdmin() ? `On the <button class="linkish-ink" type="button" data-page="drive">Google Cloud</button> page, click <b>Allow sending from Gmail</b>.` : "Ask an admin to allow sending on the Google Cloud page."} Until then, switching an email on saves your choice, and you can copy emails into Gmail. ${onCount ? `${onCount} ${onCount === 1 ? "is" : "are"} switched on.` : ""}</div>`}
-    <div class="tpl-acts"><button class="primary" type="button" id="tpl-compose">Compose email</button>${edit ? `<button class="ghost" type="button" id="tpl-new">New template</button><button class="ghost" type="button" id="tpl-new-auto">Add automatic email</button>` : ""}</div>
+    <div class="tpl-acts"><button class="primary" type="button" id="tpl-compose">Compose email</button>${edit ? `<button class="ghost" type="button" id="tpl-new">New template</button>` : ""}</div>
     <section class="ov-sec"><div class="ov-head"><h2>Automatic emails</h2>${edit ? `<button class="ghost" type="button" id="tpl-new-auto2">+ Add automatic email</button>` : ""}</div><div class="tpl-list">
       ${autos.map(t => { const a = t.auto_key ? AUTO_EMAILS[t.auto_key] : { when: ruleText(t.auto_rule) }; return `<div class="tpl-row">
         <div class="tpl-main"><b>${esc(t.name)}</b>${t.auto_key ? "" : ` <span class="flag wl">Added</span>`}<span class="small-note">${esc(a.when)}${a.days ? ` · <label>send <input type="number" min="0" max="60" class="tpl-days" data-tdays="${t.id}" value="${t.auto_days ?? ""}"${edit ? "" : " disabled"}> days before</label>` : ""}</span>
@@ -2570,7 +2570,7 @@ async function renderPortal() {
   w.innerHTML = `<div class="cc">
     <div class="cc-reg"><span>${icon("link")}<span><b>Student dashboard</b><small>${esc(PORTAL_URL)}</small></span></span>
       <span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(PORTAL_URL)}">Copy link</button><a class="ghost btnlink" href="${esc(PORTAL_URL)}" target="_blank" rel="noopener">Open</a></span></div>
-    <p class="small-note">Students sign in with the email they registered with: their password, or a 6-digit code by email. They see their class calendar, Google Classroom, payments, requirements, these announcements, and can update their phone, address and emergency contact (each change shows in Logs).${S.drive && S.drive.can_send ? "" : " <b>Sign-in codes are emailed through Supabase until a Gmail sending account is connected on the Google Cloud page; connect it before inviting students.</b>"}</p>
+    <p class="small-note">Students sign in with the email they registered with: their password, or a 6-digit code by email. They see their class calendar, attendance, billing, requirements, clinical info, these announcements, their LMS (materials, quizzes and grades), Chat and school email, and can update their phone, address and emergency contact (each change shows in Logs).${S.drive && S.drive.can_send ? "" : " <b>Sign-in codes are emailed through Supabase until a Gmail sending account is connected on the Google Cloud page; connect it before inviting students.</b>"}</p>
     <div class="cc-head"><div><h2>Announcements</h2><p class="small-note">Shown on the student dashboard. Pinned ones also appear at the top of the student's Home page.</p></div>
       <div class="cc-acts">${edit ? `<button class="primary" type="button" id="an-add">+ New announcement</button>` : ""}</div></div>
     ${list.length ? `<div class="cc-list">${list.map(a => `<button type="button" class="cc-card" data-ann="${a.id}"><span class="cc-date"><b>${a.pinned ? "📌 " : ""}${esc(a.title)}</b><small>${esc((a.body || "").slice(0, 120))}${(a.body || "").length > 120 ? "…" : ""}</small></span>
@@ -3030,7 +3030,10 @@ function renderHome() {
   const curPts = cur.map((v, i) => [X(i), Y(v)]).filter((_, i) => days[i] <= ISO_TODAY), prevPts = prev.map((v, i) => [X(i), Y(v)]);
   const peak = cur.reduce((b, v, i) => days[i] <= ISO_TODAY && v > cur[b] ? i : b, 0);
   const weekTotal = cur.reduce((a, b) => a + b, 0), lastTotal = prev.reduce((a, b) => a + b, 0);
-  const change = lastTotal ? Math.round((weekTotal - lastTotal) / lastTotal * 100) : null;
+  // Compare with the same days of last week (so far this week), not all of last week; never round money in to -100%.
+  const lastSoFar = prev.reduce((a, v, i) => days[i] <= ISO_TODAY ? a + v : a, 0);
+  let change = lastSoFar ? Math.round((weekTotal - lastSoFar) / lastSoFar * 100) : null;
+  if (change === -100 && weekTotal > 0) change = -99;
   const chart = `<svg viewBox="0 0 ${W} ${H}" class="wk" role="img" aria-label="Payments this week ${money(weekTotal)}, last week ${money(lastTotal)}">
     ${[0, .5, 1].map(f => `<line x1="12" x2="${W - 12}" y1="${18 + (H - 46) * f}" y2="${18 + (H - 46) * f}" class="wk-grid"/>`).join("")}
     <path d="${smoothPath(prevPts)}" class="wk-prev"/><path d="${smoothPath(curPts)}" class="wk-cur"/>
@@ -3074,7 +3077,7 @@ function renderHome() {
           <div><h2>Student standing</h2><p class="hc-sub">${current.length ? `${pct}% of ${current.length} paid students are in good standing` : "No paid students in class right now"}</p>
           <ul class="ring-key"><li><i style="background:var(--accent)"></i>Cleared or ready <b class="num">${good}</b></li><li><i style="background:#EDB04A"></i>Exam hold <b class="num">${exam}</b></li><li><i style="background:var(--hold)"></i>Hold for clinicals <b class="num">${hold}</b></li></ul></div></section>
         <section class="hc pays"><div class="hc-head"><h2>Payments this week</h2><button type="button" class="hc-go" data-home="overview" aria-label="Go to the business overview">${icon("arrow")}</button></div>
-          <p class="hc-sub"><b class="num">${money(weekTotal)}</b> collected${change != null ? ` · <span class="${change >= 0 ? "up" : "down"}">${change >= 0 ? "+" : ""}${change}%</span> on last week` : ""}</p>
+          <p class="hc-sub"><b class="num">${money(weekTotal)}</b> collected${change != null ? ` · <span class="${change >= 0 ? "up" : "down"}">${change >= 0 ? "+" : ""}${change}%</span> on this time last week` : ""}</p>
           ${chart}<div class="wk-key"><span><i class="cur"></i>This week</span><span><i class="prev"></i>Last week</span></div></section>
       </div>
       <section class="home-sec"><div class="home-h"><h2>Start dates <span class="badge">${cohorts.length}</span></h2>${pageAllowed("students") ? `<button type="button" class="view-all" data-home="cna">View all ${icon("arrow")}</button>` : ""}</div>
@@ -6220,9 +6223,11 @@ function startChat() {
 }
 // The LMS menu item and the tab title count unread chat messages plus unread school email.
 function lmsBadge() {
-  const c = +S.chatUnread || 0, m = +S.inboxUnread || 0, n = c + m;
-  const ct = $("lms-ct"); if (ct) { ct.textContent = n ? String(n) : ""; ct.classList.toggle("warn", !!n); ct.title = [c ? `${c} unread chat` : "", m ? `${m} unread email` : ""].filter(Boolean).join(", "); }
-  document.title = n ? `(${n}) ${BASE_TITLE}` : BASE_TITLE;
+  // Sidebar badge and tab title count chat only: the shared mailbox keeps a large unread backlog in Gmail, which
+  // would keep the badge lit and hide new chat. Email unread shows on the LMS Inbox card and inside Inbox.
+  const n = +S.chatUnread || 0;
+  const ct = $("lms-ct"); if (ct) { ct.textContent = n ? (n > 99 ? "99+" : String(n)) : ""; ct.classList.toggle("warn", !!n); ct.title = n ? `${n} unread chat` : ""; }
+  document.title = n ? `(${n > 99 ? "99+" : n}) ${BASE_TITLE}` : BASE_TITLE;
   if (S.page === "lms") renderLms();
 }
 

@@ -8,6 +8,7 @@
   const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { storageKey: "calace-student-auth", persistSession: true, detectSessionInUrl: true } });
   const $ = id => document.getElementById(id), app = $("app");
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const unent = s => { const t = document.createElement("textarea"); t.innerHTML = String(s ?? ""); return t.value; };   // Gmail snippets are HTML-encoded
   const D = iso => new Date(iso + "T00:00:00");
   const longDate = iso => iso ? D(iso).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "";
   const shortDate = iso => iso ? D(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
@@ -198,7 +199,7 @@
       ${MAIL.err ? `<p class="err">${esc(MAIL.err)}</p>` : ""}
       ${MAIL.list.length ? `<ul class="mail-list">${MAIL.list.map(t => `<li><button type="button" class="mail-row${t.unread ? " new" : ""}" data-mail="${esc(t.id)}">
           <span class="mail-who">${esc(t.who)}${t.count > 1 ? ` <small>${t.count}</small>` : ""}</span><time>${esc(mailDate(t.date))}</time>
-          <b class="mail-subj">${esc(t.subject)}</b><span class="mail-snip">${esc(t.snippet)}</span></button></li>`).join("")}</ul>`
+          <b class="mail-subj">${esc(t.subject)}</b><span class="mail-snip">${esc(unent(t.snippet))}</span></button></li>`).join("")}</ul>`
         : !MAIL.err ? `<p class="muted mail-none">No emails with CAL ACE yet.</p>` : ""}</div>`);
     const n = $("mail-new"); if (n) n.onclick = () => { MAIL.writing = true; inbox(); };
     $("pane").querySelectorAll("[data-mail]").forEach(b => b.onclick = () => mailOpen(b.dataset.mail));

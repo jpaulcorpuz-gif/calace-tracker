@@ -29,6 +29,8 @@
   };
   const ic = (n, cls) => `<svg class="${cls || "ibx-ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ""}</svg>`;
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Gmail snippets arrive HTML-encoded ("Weiland&#39;s"): decode as text (a textarea never runs markup), then esc() again.
+  const unent = s => { const t = document.createElement("textarea"); t.innerHTML = String(s == null ? "" : s); return t.value; };
   const $ = id => document.getElementById(id);
   const clean = html => window.DOMPurify ? DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "button", "iframe", "object", "embed"], FORBID_ATTR: ["onerror", "onload", "onclick"] }) : esc(html);
   const linkify = t => esc(t).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g, "<br>");
@@ -127,7 +129,7 @@
       <ul class="ibx-threads">${I.threads.map(t => `<li><button type="button" class="ibx-t${t.unread ? " new" : ""}${(t.draft ? t.draft_id : t.id) === I.openId ? " on" : ""}" ${t.draft ? `data-draft="${esc(t.draft_id)}"` : `data-thread="${esc(t.id)}"`}>
           <span class="ibx-tw"><b>${t.draft ? `<em class="ibx-dr">Draft</em> ` : ""}${esc(t.who || "")}</b>${t.count > 1 ? `<small>${t.count}</small>` : ""}<time>${esc(short(t.date))}</time></span>
           <span class="ibx-ts">${t.starred ? `<i class="ibx-star" aria-label="Starred">★</i>` : ""}${t.files ? ic("clip", "ibx-ic sm") : ""}${esc(t.subject)}</span>
-          <span class="ibx-tp">${esc(t.snippet)}</span></button></li>`).join("")}</ul>
+          <span class="ibx-tp">${esc(unent(t.snippet))}</span></button></li>`).join("")}</ul>
       ${I.loading ? `<p class="ibx-none">Loading…</p>` : !I.threads.length && !I.listErr ? `<p class="ibx-none">${I.q ? "Nothing matches that search." : I.folder === "inbox" ? "No email in the inbox." : "Nothing here."}</p>` : ""}
       ${I.next && !I.loading ? `<div class="ibx-more"><button type="button" class="ibx-lnk" data-a="more">Load more</button></div>` : ""}`;
     $("ibx-sf").onsubmit = e => { e.preventDefault(); I.q = $("ibx-q").value.trim(); loadList(); };

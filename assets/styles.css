@@ -196,7 +196,7 @@ tr.remote td{animation:remote 1.8s var(--ease-out)}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rail-dim);margin-right:7px;vertical-align:1px;position:relative}
 .dot.live{background:var(--accent)}
 .dot.busy{background:var(--accent);animation:boot-pulse .9s ease-in-out infinite}
-.prog .ct.warn{position:relative;padding-left:12px}
+.prog .ct.warn{position:relative;padding-left:11px}
 .prog .ct.warn::before,.prog .ct.warn::after{content:"";position:absolute;left:0;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--accent)}
 .prog .ct.warn::after{animation:nameplate-pulse 2.4s var(--ease-out) infinite}
 
@@ -264,12 +264,12 @@ tr.remote td{animation:remote 1.8s var(--ease-out)}
 .entry .t{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .entry .stu{border:0;background:none;padding:0;color:var(--navy);font-weight:600;cursor:pointer;text-align:left;font-size:14px}
 .entry .stu:hover{text-decoration:underline;text-underline-offset:3px}
-.entry .ar{color:var(--muted)}
+.entry .ar{color:var(--muted);min-width:0;overflow-wrap:anywhere}
 .entry .what b{font-weight:600}
 .entry .ft{white-space:nowrap}
 .entry .from{color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
 .entry .arrow{color:var(--muted);margin:0 4px}
-.entry .meta{color:var(--muted);font-size:12px;text-align:right}
+.entry .meta{color:var(--muted);font-size:12px;text-align:right;min-width:0;overflow-wrap:anywhere}
 .entry .meta .by{color:var(--ink);font-weight:500}
 .sync{display:block;font-size:12px}
 .sync.pend{color:var(--due)}
