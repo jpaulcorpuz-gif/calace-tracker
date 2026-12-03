@@ -57,7 +57,9 @@ async function staff(req: Request): Promise<Staff> {
   const email = await emailOf(req);
   const { data: st } = await db.from("staff").select("full_name, role, active, permissions").eq("email", email).maybeSingle();
   if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
-  return { email, name: (st.full_name as string) || email, admin: st.role === "admin", perm: Number((st.permissions ?? {}).inbox ?? 0) };
+  // No saved level: use the role's starting access, as Staff & permissions shows it (app.js ROLE_PRESETS).
+  const preset: Record<string, number> = { office: 2, viewer: 1, instructor: 0 };
+  return { email, name: (st.full_name as string) || email, admin: st.role === "admin", perm: Number((st.permissions ?? {}).inbox ?? preset[st.role as string] ?? 0) };
 }
 async function student(req: Request) {
   const email = await emailOf(req);
