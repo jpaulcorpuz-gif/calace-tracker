@@ -210,6 +210,8 @@ function avColor(key) { let h = 0; for (const ch of String(key || "")) h = (h * 
 function avatar(name, key) { return `<span class="av" style="--av:${avColor(key || name)}" aria-hidden="true">${esc(initials(name))}</span>`; }
 function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+// Gmail snippets arrive HTML-encoded ("yesterday&#39;s"): decode as plain text (a textarea never runs markup), then esc() again.
+function unent(v) { const t = document.createElement("textarea"); t.innerHTML = String(v == null ? "" : v); return t.value; }
 function num(v) { const n = parseFloat(v); return isFinite(n) ? n : 0; }
 function money(n) { return "$" + Math.round(num(n)).toLocaleString("en-US"); }
 function lab(arr, k) { return (arr.find(x => x[0] === k) || [k, k])[1]; }
@@ -2401,7 +2403,9 @@ function drawStuComms(s) {
   box.innerHTML = cmShell(s); wireCmShell(s);
   const d = CM.data; if (!d) { $("cm-body").innerHTML = `<div class="skel"><i></i><i></i></div>`; return; }
   const q = CM.q.trim().toLowerCase(), all = d.items.filter(it => cmMatch(it, q) && cmFilterOk(it));
-  const notes = (d.errors || []).length ? `<div class="cm-notes">${d.errors.map(e => `<p>${esc(e)}</p>`).join("")}</div>` : "";
+  // Quo limits how often it can be asked; say so plainly instead of its raw API message.
+  const friendly = e => /rate limit/i.test(e) ? "Texts and calls couldn't load just now because Quo is busy. Close and reopen this tab in a minute." : e;
+  const notes = (d.errors || []).length ? `<div class="cm-notes">${d.errors.map(e => `<p>${esc(friendly(e))}</p>`).join("")}</div>` : "";
   let body = "";
   if (CM.filter === "sms") body = cmSms(s, all.filter(i => i.kind === "sms"), d);
   else if (CM.filter === "calls") body = cmCalls(s, all.filter(i => i.kind === "call" || i.kind === "voicemail"), d);
@@ -2416,7 +2420,7 @@ function cmTimeline(list) {
   let day = "", out = `<div class="cm-sub"><b>Communication timeline</b><small>Newest first</small></div>`;
   list.slice(0, 120).forEach(it => {
     const dd = cmDay(it.at); if (dd !== day) { day = dd; out += `<p class="cm-day">${esc(dd)}</p>`; }
-    const line = it.kind === "email" ? `<b>${esc(it.subject)}</b><small>${esc(it.snippet || "")}</small><em>Gmail${it.direction !== "incoming" && it.by ? " · Sent by " + esc(it.by) + (it.mailbox ? " (" + esc(it.mailbox) + ")" : "") : ""}${it.atts ? ` · ${it.atts} attachment${it.atts === 1 ? "" : "s"}` : ""}</em>`
+    const line = it.kind === "email" ? `<b>${esc(it.subject)}</b><small>${esc(unent(it.snippet || ""))}</small><em>Gmail${it.direction !== "incoming" && it.by ? " · Sent by " + esc(it.by) + (it.mailbox ? " (" + esc(it.mailbox) + ")" : "") : ""}${it.atts ? ` · ${it.atts} attachment${it.atts === 1 ? "" : "s"}` : ""}</em>`
       : it.kind === "sms" ? `<b>${esc(it.direction === "incoming" ? "Student → CAL ACE" : (it.by || "CAL ACE") + " → Student")}</b><small>${esc(it.text || (it.media && it.media.length ? "Photo" : ""))}</small><em>Quo${it.status ? " · " + esc(lab([["delivered", "Delivered"], ["received", "Received"], ["sent", "Sent"], ["failed", "Failed"], ["undelivered", "Not delivered"], ["queued", "Sending"]], it.status)) : ""}</em>`
       : `<b>${esc(cmMissed(it) ? "Not answered" : it.kind === "voicemail" ? "Left a voicemail" : (it.by ? (it.direction === "incoming" ? "Answered by " : "By ") + it.by : "Call") + (it.duration ? " · " + cmDur(it.duration) : ""))}</b>
          <small>${esc(it.summary ? it.summary.points.join(" ") : it.voicemail && it.voicemail.transcript ? it.voicemail.transcript : "")}</small><em>Quo${it.voicemail || it.duration > 0 ? " · Recording available" : ""}</em>`;
@@ -2461,7 +2465,7 @@ function cmVoicemails(list) {
 function cmEmails(s, list) {
   return `<div class="cm-sub"><span><b>Email conversations</b><small>CAL ACE mailbox${CM.status && CM.status.gmail && CM.status.gmail.account ? " · " + esc(CM.status.gmail.account) : ""} · includes emails staff sent from their own work email</small></span><button class="cm-new" type="button" data-cmmail="new">+ Compose</button></div>`
     + (list.length ? list.map(m => { const full = CM.open[m.id] && CM.mail[m.id];
-      if (!CM.open[m.id]) return `<button type="button" class="cm-card" data-cmtoggle="${esc(m.id)}"><span class="cm-ic">${icon("mail")}</span><span class="cm-txt"><b>${esc(m.subject)}</b><small>${esc(m.direction === "incoming" ? m.from : (m.by ? "Sent by " + m.by : "Sent") + (m.mailbox ? " from " + m.mailbox : "") + " to " + s.first_name)} · ${esc(cmTime(m.at))}</small><small>${esc(m.snippet || "")}</small></span>${m.atts ? `<span class="cm-time">📎 ${m.atts}</span>` : ""}</button>`;
+      if (!CM.open[m.id]) return `<button type="button" class="cm-card" data-cmtoggle="${esc(m.id)}"><span class="cm-ic">${icon("mail")}</span><span class="cm-txt"><b>${esc(m.subject)}</b><small>${esc(m.direction === "incoming" ? m.from : (m.by ? "Sent by " + m.by : "Sent") + (m.mailbox ? " from " + m.mailbox : "") + " to " + s.first_name)} · ${esc(cmTime(m.at))}</small><small>${esc(unent(m.snippet || ""))}</small></span>${m.atts ? `<span class="cm-time">📎 ${m.atts}</span>` : ""}</button>`;
       if (!full) return `<div class="cm-mail"><p class="small-note">Opening…</p></div>`;
       return `<div class="cm-mail"><div class="cm-mh"><span class="av" style="--av:${avColor(full.from)}">${esc(initials(full.from.replace(/<.*>/, "") || "?"))}</span><span><b>${esc(full.from.replace(/<.*>/, "").replace(/"/g, "").trim() || full.from)}</b><small>To: ${esc(full.to)}${full.cc ? " · Cc: " + esc(full.cc) : ""}</small></span><small class="cm-time">${esc(cmTime(full.date))}</small><button class="x" type="button" data-cmtoggle="${esc(m.id)}" aria-label="Close email">×</button></div>
         <h4>${esc(full.subject || "(no subject)")}</h4>
@@ -2533,7 +2537,7 @@ async function renderComms() {
       return `<button type="button" class="cmp-row${!e.read_at && e.direction === "incoming" ? " new" : ""}${cmMissed(it) ? " miss" : ""}" data-cmev="${e.id}">
         <span class="av" style="--av:${avColor(e.who || e.phone || "?")}">${esc(initials(e.who && !/^\+/.test(e.who) ? e.who : "?"))}</span>
         <span class="cmp-main"><b>${esc(e.who || e.phone || e.email || "Unknown")}${e.student_id ? "" : ` <small class="cc-tag mute">Not in the tracker</small>`}</b>
-          <small><span class="cm-k">${cmIcon(it)}${esc(e.title || cmTitle(it))}</span> ${esc(e.preview || "")}</small></span>
+          <small><span class="cm-k">${cmIcon(it)}${esc(e.title || cmTitle(it))}</span> ${esc(unent(e.preview || ""))}</small></span>
         <span class="cm-time">${esc(cmTime(e.occurred_at))}</span></button>`; }).join("")}</div>`
       : `<div class="empty"><h3>${CM.feed === "unread" ? "All caught up" : "Nothing here yet"}</h3><p>${q.ready || g.can_read ? "New texts, calls, voicemails and emails from students show up here as they arrive." : "Once Quo and the mailbox are connected, new activity from students shows up here."}</p></div>`}</div>`;
   w.querySelectorAll("[data-cmfeed]").forEach(b => b.onclick = () => { CM.feed = b.dataset.cmfeed; renderComms(); });
