@@ -239,3 +239,10 @@
 .cg-rad label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;cursor:pointer;font-weight:600}
 .cg-rad label:has(input:checked){border-color:var(--teal);background:var(--mint)}
 @media (max-width:640px){.cg-bar .cg-pick{min-width:0;flex:1 1 100%}.cg-tbl .cg-n{min-width:140px}}
+/* ---------- LMS v2 part 5: schedule sheet import ---------- */
+.ci-names{max-height:40vh;overflow:auto}
+.ci-names li select{max-width:58%;min-width:0}
+.ci-names li span{min-width:0}.ci-names li small{color:var(--muted);margin-left:4px}
+.ci-names li.bad{border-color:var(--due);background:var(--due-soft)}
+.ci-plan{margin:8px 0 0;padding-left:20px;display:grid;gap:4px}
+.ci-plan li.warn{color:var(--ink);background:var(--due-soft);border-radius:8px;padding:4px 8px;list-style:none;margin-left:-20px}
