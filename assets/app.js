@@ -89,7 +89,7 @@ function pageAllowed(p) {
   if (p === "materials") return can("training");
   if (p === "grades") return can("training");
   if (p === "members") return can("training");
-  if (p === "library" || p === "classrooms" || p === "classroom") return isAdmin();   // LMS v2: admins only until it is released
+  if (p === "library" || p === "classrooms" || p === "classroom" || p === "lprogram") return isAdmin();   // LMS v2: admins only until it is released
   if (p === "chat") return !!S.me;   // every staff member can message
   if (p === "inbox") return !!S.me;  // the school mailbox needs the inbox permission; anyone can read their own work email
   if (p === "drive") return isAdmin();
@@ -163,13 +163,14 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
 const $ = id => document.getElementById(id);
 // Line icons for the sidebar (24px grid, drawn with currentColor).
 const ICONS = {
+  play: '<circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/>',
   home: '<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/>',
   laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19.5h20"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.8a3.2 3.2 0 0 1 0 6.2M21 20c0-2.7-1.6-5-4-5.7"/>',
@@ -485,7 +486,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -542,6 +543,7 @@ function renderHeader() {
     library: ["Library", "LMS v2 preview (admins only). Programs are the templates for future classrooms."],
     classrooms: [LC.roomList === "active" ? "Active Classrooms" : "Archived Classrooms", "LMS v2 preview (admins only). One classroom per start date, schedule and clinical site."],
     classroom: ["Classroom", "LMS v2 preview (admins only). Class Feed, Learning Hub, Attendance, Scores and Class Members."],
+    lprogram: ["Program", "LMS v2 preview (admins only). The Library program's Learning Hub: the template every new classroom copies."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
@@ -549,7 +551,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3480,7 +3482,7 @@ function renderLms() {
    Library (titled "Program"): one card per program, the template for its future classrooms. Classrooms: one per start
    date + schedule + clinical site. Cards have an admin-only ⋯ menu (Move, Edit, Copy, Archive / Restore, Trash).
    Visible to admins only until LMS v2 is released (pageAllowed). */
-const LC = { programs: null, rooms: null, missing: false, lib: "active", roomList: "active", room: null, tab: "feed", q: "", fProg: "", fMonth: "", fYear: "", members: null, sched: {} };
+const LC = { programs: null, rooms: null, prog: null, missing: false, lib: "active", roomList: "active", room: null, tab: "feed", q: "", fProg: "", fMonth: "", fYear: "", members: null, sched: {} };
 const LC_COLORS = [["#117361", "Teal"], ["#183b50", "Navy"], ["#265ee3", "Blue"], ["#b7791f", "Gold"], ["#6b46c1", "Purple"], ["#d63384", "Pink"], ["#b42318", "Red"], ["#64748b", "Gray"]];
 const LC_TRACK = { weekday: "Weekday", weekend: "Weekend", in_person: "In-Person" };
 const LC_SUB = { weekday: "Online theory + weekday clinicals", weekend: "Online theory + Saturday & Sunday clinicals", in_person: "Classroom theory + clinical training" };
@@ -3569,7 +3571,7 @@ function lcSubnav(active) {
 }
 function lcWireSubnav(w) {
   w.querySelectorAll("[data-lcgo]").forEach(b => b.onclick = () => {
-    const g = b.dataset.lcgo; closeDrawer();
+    const g = b.dataset.lcgo; closeDrawer(); QZ.ed = null;
     if (g === "library") S.page = "library"; else { S.page = "classrooms"; LC.roomList = g; }
     try { localStorage.setItem("calace.program", S.page); } catch (e) {} render(); routeAnim();
   });
@@ -3602,7 +3604,7 @@ async function renderLibrary() {
   lcWireSubnav(w); if (LC.missing) return;
   w.querySelectorAll("[data-lclib]").forEach(b => b.onclick = () => { LC.lib = b.dataset.lclib; renderLibrary(); });
   $("lc-q").oninput = e => { LC.q = e.target.value; const pos = e.target.selectionStart; renderLibrary(); const i = $("lc-q"); i.focus(); try { i.setSelectionRange(pos, pos); } catch (x) {} };
-  w.querySelectorAll("[data-lcpo]").forEach(b => b.onclick = () => { LC.fProg = b.dataset.lcpo; LC.roomList = "active"; S.page = "classrooms"; render(); routeAnim(); });
+  w.querySelectorAll("[data-lcpo]").forEach(b => b.onclick = () => { LC.prog = +b.dataset.lcpo; QZ.ed = null; S.page = "lprogram"; try { localStorage.setItem("calace.lcprog", String(LC.prog)); localStorage.setItem("calace.program", "lprogram"); } catch (e) {} render(); routeAnim(); });
   if (!admin) return;
   $("lc-newprog").onclick = () => lcProgramDrawer(null);
   $("lc-newroom").onclick = () => lcRoomDrawer(null);
@@ -3623,9 +3625,11 @@ async function renderLibrary() {
 }
 async function lcCopyProgram(p) {
   const sort = Math.max(0, ...LC.programs.filter(x => x.status === "active").map(x => x.sort)) + 1;
-  const { error } = await sb.from("lms_programs").insert({ name: `Copy of ${p.name}`, description: p.description, program: p.program, color: p.color, sort, copied_from: p.id });
+  const { data, error } = await sb.from("lms_programs").insert({ name: `Copy of ${p.name}`, description: p.description, program: p.program, color: p.color, sort, copied_from: p.id }).select().single();
   if (error) return toast(errText(error));
-  await lcLoad(true); LC.lib = "active"; render(); toast(`Copy created: Copy of ${p.name}. Its curriculum is copied over once the Learning Hub is built (part 2).`);
+  const cp = await sb.rpc("lms_copy_content", { p_from_program: p.id, p_from_classroom: null, p_to_program: data.id, p_to_classroom: null });
+  await lcLoad(true); LC.lib = "active"; render();
+  toast(cp.error ? `Copy created, but its curriculum wasn't copied: ${errText(cp.error)}` : `Copy created: Copy of ${p.name}, with ${cp.data.topics} topics, ${cp.data.resources} resources and ${cp.data.quizzes} quizzes.`);
 }
 function lcProgramDrawer(p) {
   const isNew = !p;
@@ -3805,7 +3809,12 @@ function lcRoomDrawer(_, from) {
     const b = $("lr-save"); b.disabled = true;
     const { data, error } = await sb.from("lms_classrooms").insert(row).select().single();
     if (error) { b.disabled = false; return fail(/lms_classrooms_unit|duplicate/i.test(error.message) ? "A classroom already uses this start date, schedule and site." : errText(error)); }
-    closeDrawer(); await lcLoad(true); toast(`${name} created with ${lcRoster(data).length} students.`); lcOpenRoom(data.id);
+    // Its own copy of the curriculum: from the classroom being copied, or from the Library program.
+    b.textContent = "Copying the curriculum…";
+    const cp = await sb.rpc("lms_copy_content", from ? { p_from_program: null, p_from_classroom: from.id, p_to_program: null, p_to_classroom: data.id } : { p_from_program: st.prog, p_from_classroom: null, p_to_program: null, p_to_classroom: data.id });
+    closeDrawer(); await lcLoad(true); LC.tab = "hub";
+    toast(`${name} created with ${lcRoster(data).length} students${cp.error ? `. The curriculum wasn't copied (${errText(cp.error)}); use "Copy the program's curriculum" in its Learning Hub.` : ` and ${cp.data.topics} topics, ${cp.data.resources} resources and ${cp.data.quizzes} quizzes.`}`);
+    lcOpenRoom(data.id);
   };
 }
 
@@ -3833,16 +3842,16 @@ async function renderClassroom() {
       <p>${esc(p ? p.name : "")} · ${esc(LC_TRACK[r.track])} · ${esc(fmtDate(r.start_date))} – ${esc(fmtDate(r.end_date))} · ${roster.length} ${roster.length === 1 ? "student" : "students"}</p></div>
       ${admin ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-set">Classroom settings</button><button type="button" class="ghost" id="lc-col">Customize color</button>${lcDots('id="lc-more"', "More actions")}</div>` : ""}</header>
     <div class="tabs lc-tabs" role="tablist" aria-label="Classroom">${LC_TABS.map(([k, l]) => `<button type="button" role="tab" data-lctab="${k}" aria-selected="${LC.tab === k}" aria-pressed="${LC.tab === k}">${l}</button>`).join("")}</div>
-    <div id="lc-tab" class="lc-tabbody"></div></div>`;
+    <div id="lc-tab" class="lc-tabbody" style="--c:${esc(((S.page === "lprogram" ? lcProg(LC.prog) : lcRoom(LC.room)) || {}).color || "#117361")}"></div></div>`;
   lcWireSubnav(w);
-  $("lc-back").onclick = () => { S.page = "classrooms"; LC.roomList = r.status === "active" ? "active" : r.status; render(); routeAnim(); };
-  w.querySelectorAll("[data-lctab]").forEach(b => b.onclick = () => { LC.tab = b.dataset.lctab; renderClassroom(); });
+  $("lc-back").onclick = () => { QZ.ed = null; S.page = "classrooms"; LC.roomList = r.status === "active" ? "active" : r.status; render(); routeAnim(); };
+  w.querySelectorAll("[data-lctab]").forEach(b => b.onclick = () => { LC.tab = b.dataset.lctab; QZ.ed = null; renderClassroom(); });
   if (admin) { $("lc-set").onclick = () => lcEditRoom(r); $("lc-col").onclick = () => lcColorDrawer("lms_classrooms", r); $("lc-more").onclick = e => lcMenu(e.currentTarget, lcRoomMenu(r, null)); }
   const t = $("lc-tab");
   if (LC.tab === "members") return lcMembersTab(t, r, roster);
+  if (LC.tab === "hub") return lhRender(t, { classroom_id: r.id }, () => { if (S.page === "classroom") renderClassroom(); });
   const soon = (title, text, btn, page) => `<div class="lc-empty"><b>${title}</b><p>${text}</p>${btn ? `<button type="button" class="ghost" data-lcuse="${page}">${btn}</button>` : ""}</div>`;
   t.innerHTML = LC.tab === "feed" ? soon("Class Feed is coming next.", "Posts, pinned announcements, comments and replies for this classroom arrive in LMS v2 part 3. The Student Portal's Announcements page stays as it is.")
-    : LC.tab === "hub" ? soon("The Learning Hub is part 2.", "This classroom's own copy of the modules, lessons, materials and quizzes arrives in part 2. Until then the shared Program Materials are used.", pageAllowed("materials") ? "Open Program Materials" : "", "materials")
     : LC.tab === "attendance" ? soon("Attendance for this classroom", `Theory, Clinicals and Make-up for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. Clinical groups and facilities move in here in part 4.`, pageAllowed("attendance") ? "Open attendance" : "", "attendance")
     : soon("Scores for this classroom", `Module quizzes and the final exam for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. The Complete Gradebook moves in here in part 8.`, pageAllowed("grades") ? "Open grades" : "", "grades");
   t.querySelectorAll("[data-lcuse]").forEach(b => b.onclick = () => lcUseRoom(r, b.dataset.lcuse));
@@ -3900,6 +3909,243 @@ function lcMemberDrawer(r, kind, roster) {
     closeDrawer(); await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast(`${isS ? "Student" : "Instructor"} added. It's in the log.`);
   };
   setTimeout(() => (isS ? $("mm-q") : $("mm-name")).focus(), 50);
+}
+
+// A Library program's own page: its Learning Hub, the template every new classroom copies.
+async function renderLProgram() {
+  const w = $("wrap"); if (!w || S.page !== "lprogram") return;
+  if (!LC.programs) { w.innerHTML = `<div class="lc-page"><p class="small-note">Loading…</p></div>`; await lcLoad(); if (S.page !== "lprogram") return; }
+  if (!LC.prog) { try { LC.prog = +localStorage.getItem("calace.lcprog") || null; } catch (e) {} }
+  const p = lcProg(LC.prog); if (!p || LC.missing) { S.page = "library"; return render(); }
+  const n = LC.rooms.filter(r => r.program_id === p.id && r.status !== "trash").length;
+  w.innerHTML = `<div class="lc-page">${lcSubnav("library")}
+    <button type="button" class="lnk lc-back" id="lc-back">← Library</button>
+    <header class="lc-hero" style="--c:${esc(p.color)}"><div><span class="lc-kicker">${esc(lcProgLabel(p))} · Library program</span><h2>${esc(p.name)}</h2>
+      <p>${esc(p.description || "")}${p.description ? " · " : ""}${n} ${n === 1 ? "classroom" : "classrooms"}. New classrooms copy this curriculum; changes here don't reach classrooms that already exist.</p></div>
+      ${isAdmin() ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-pedit">Edit program</button><button type="button" class="ghost" id="lc-pcol">Color</button></div>` : ""}</header>
+    <div id="lc-tab" class="lc-tabbody" style="--c:${esc(((S.page === "lprogram" ? lcProg(LC.prog) : lcRoom(LC.room)) || {}).color || "#117361")}"></div></div>`;
+  lcWireSubnav(w);
+  $("lc-back").onclick = () => { QZ.ed = null; S.page = "library"; render(); routeAnim(); };
+  if ($("lc-pedit")) { $("lc-pedit").onclick = () => lcProgramDrawer(p); $("lc-pcol").onclick = () => lcColorDrawer("lms_programs", p); }
+  lhRender($("lc-tab"), { program_id: p.id }, () => { if (S.page === "lprogram") renderLProgram(); });
+}
+/* ---------------- LMS v2 · Part 2: the Learning Hub ----------------
+   The same hub serves a Library program (the template) and a classroom (its own independent copy).
+   Topics (modules) expand to show compact resource cards. Topic ⋯: Rename, Add learning resource, Move up/down, Delete
+   (when empty). Resource ⋯: Edit, Delete, Copy link, Move up/down. Quizzes are resources too and open the quiz builder.
+   Preview as Student shows only what students would see (published, or scheduled and already showing). */
+const LH = { key: "", owner: null, topics: [], res: [], quizzes: [], qn: {}, open: new Set(), preview: false, missing: false };
+const LH_KINDS = { slides: ["Presentation", "laptop", "#c2410c"], reading: ["Learning material", "book", "#117361"], video: ["Video", "play", "#b42318"], lesson: ["Lesson", "sparkle", "#6b46c1"],
+  link: ["Web link", "link", "#265ee3"], file: ["File", "file", "#475569"], quiz: ["Assessment", "award", "#183b50"] };
+const lhKeyOf = o => o.classroom_id ? `c${o.classroom_id}` : `p${o.program_id}`;
+const lhLive = x => x.status === "published" || (x.status === "scheduled" && x.publish_at && new Date(x.publish_at) <= new Date());
+const lhOwnerQ = (q, o) => o.classroom_id ? q.eq("classroom_id", o.classroom_id) : q.eq("program_id", o.program_id);
+async function lhLoad(owner, force) {
+  const key = lhKeyOf(owner); if (!force && LH.key === key) return;
+  const qq = owner.classroom_id ? sb.from("quizzes").select("*").eq("classroom_id", owner.classroom_id) : sb.from("quizzes").select("*").eq("lms_program_id", owner.program_id);
+  const [t, r, q] = await Promise.all([lhOwnerQ(sb.from("lms_topics").select("*"), owner).order("sort").order("id"), lhOwnerQ(sb.from("lms_resources").select("*"), owner).order("sort").order("id"), qq]);
+  LH.missing = !!(t.error || r.error); LH.topics = t.data || []; LH.res = r.data || []; LH.quizzes = q.data || [];
+  const ids = LH.quizzes.map(x => x.id); LH.qn = {};
+  if (ids.length) { const { data } = await sb.from("quiz_questions").select("quiz_id, points").in("quiz_id", ids); (data || []).forEach(x => { const c = LH.qn[x.quiz_id] || (LH.qn[x.quiz_id] = { n: 0, pts: 0 }); c.n++; c.pts += num(x.points); }); }
+  if (LH.key !== key) { LH.open = new Set(); LH.preview = false; }
+  LH.key = key; LH.owner = owner;
+}
+const lhOwnerRow = o => o.classroom_id ? { classroom_id: o.classroom_id } : { program_id: o.program_id };
+const lhProgramKind = o => { const p = o.classroom_id ? lcProg((lcRoom(o.classroom_id) || {}).program_id) : lcProg(o.program_id); return p && p.program !== "other" ? p.program : "hybrid"; };
+// Re-number a list's sort after moving one item.
+async function lhReorder(table, list, id, dir) {
+  const ids = list.map(x => x.id), i = ids.indexOf(id), j = i + dir; if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  const res = await Promise.all(ids.map((x, k) => (list.find(r => r.id === x) || {}).sort === k + 1 ? null : sb.from(table).update({ sort: k + 1 }).eq("id", x)).filter(Boolean));
+  const bad = res.find(r => r && r.error); if (bad) toast(errText(bad.error));
+}
+async function lhOpenRes(x, again) {
+  if (x.kind === "quiz") return lhQuiz(x.quiz_id, null, again);
+  if (x.url && !x.file_path) { window.open(x.url, "_blank", "noopener"); return; }
+  const win = window.open("", "_blank");
+  const { data, error } = await sb.storage.from("materials").createSignedUrl(x.file_path, 3600);
+  if (error || !data) { if (win) win.close(); toast(errText(error || new Error("Couldn't open the file."))); return; }
+  if (win) win.location = data.signedUrl; else window.open(data.signedUrl, "_blank", "noopener");
+}
+async function lhCopyLink(x) {
+  let link = x.url, note = "Link copied.";
+  if (x.file_path && !x.url) { const { data, error } = await sb.storage.from("materials").createSignedUrl(x.file_path, 3600); if (error || !data) return toast(errText(error || new Error("Couldn't make a link."))); link = data.signedUrl; note = "Link copied. A file link works for 1 hour."; }
+  try { await navigator.clipboard.writeText(link); toast(note); } catch (e) { await askText({ title: "Copy this link", text: "Your browser didn't allow copying. Select the link and copy it.", value: link, rows: 2, ok: "Done", required: false }); }
+}
+// The hub itself, drawn into `t`. again() re-draws the page it lives on.
+async function lhRender(t, owner, again) {
+  if (LH.key !== lhKeyOf(owner)) { t.innerHTML = `<p class="small-note">Loading…</p>`; await lhLoad(owner); }
+  if (QZ.ed && QZ.ed.ctx && QZ.ed.ctx.key === lhKeyOf(owner)) return qzEditor(t, can("training", 2));
+  const ed = can("training", 2) && !LH.preview, pv = LH.preview;
+  if (LH.missing) { t.innerHTML = `<div class="lc-empty"><b>The Learning Hub isn't set up yet.</b><p>Run the Learning Hub SQL (migration 53) in Supabase, then reload.</p></div>`; return; }
+  const topics = LH.topics, room = owner.classroom_id ? lcRoom(owner.classroom_id) : null;
+  const shownRes = tp => LH.res.filter(x => x.topic_id === tp.id && (!pv || (lhLive(x) && (x.kind !== "quiz" || ((LH.quizzes.find(q => q.id === x.quiz_id) || {}).status === "published")))));
+  const stat = x => { if (x.kind === "quiz") { const q = LH.quizzes.find(z => z.id === x.quiz_id) || {}; return q.status === "published" ? ["✓ Published", "ok"] : ["Draft", "due"]; }
+    return x.status === "draft" ? ["Draft", "due"] : x.status === "scheduled" && !lhLive(x) ? [`Shows ${new Date(x.publish_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`, "go"] : ["✓ Published", "ok"]; };
+  const sub = x => { if (x.kind === "quiz") { const c = LH.qn[x.quiz_id] || { n: 0, pts: 0 }; return `Assessment · ${c.n} ${c.n === 1 ? "question" : "questions"} · ${+c.pts.toFixed(2)} pts`; } return LH_KINDS[x.kind][0] + (x.file_name ? ` · ${x.file_name}` : x.url ? ` · ${matHost(x.url)}` : ""); };
+  const card = x => { const [l, ic, c] = LH_KINDS[x.kind] || LH_KINDS.link, [st, sc] = stat(x);
+    return `<div class="lh-res" style="--k:${c}"><button type="button" class="lh-open" data-lhopen="${x.id}"><span class="lh-ic">${icon(ic)}</span><span class="lh-tx"><b>${esc(x.title)}</b><small>${esc(sub(x))}</small>${pv ? "" : `<em class="pill ${sc}">${esc(st)}</em>`}</span></button>${ed ? lcDots(`data-lhrm="${x.id}"`, `Actions for ${x.title}`) : ""}</div>`; };
+  const topic = (tp, i) => { const list = shownRes(tp), open = LH.open.has(tp.id), n = list.length;
+    return `<section class="lh-topic${open ? " open" : ""}"><div class="lh-th"><button type="button" class="lh-tog" data-lhtog="${tp.id}" aria-expanded="${open}">
+        <span class="lh-num">${tp.module ? String(tp.module).padStart(2, "0") : icon(tp.title === "Final Examination" ? "award" : "folder")}</span>
+        <span class="lh-tt">${tp.module ? `<small>Module ${String(tp.module).padStart(2, "0")}</small>` : ""}<b>${esc(tp.title)}</b><small>${n} learning ${n === 1 ? "resource" : "resources"}</small></span><span class="lh-chev" aria-hidden="true">▾</span></button>
+        ${ed ? lcDots(`data-lhtm="${tp.id}"`, `Actions for ${tp.title}`) : ""}</div>
+      ${open ? `<div class="lh-body">${n ? `<div class="lh-grid">${list.map(card).join("")}</div>` : `<p class="small-note">${pv ? "Nothing here for students yet." : "No learning resources yet."}</p>`}
+        ${ed ? `<button type="button" class="lh-add" data-lhadd="${tp.id}">＋ Add learning resource</button>` : ""}</div>` : ""}</section>`; };
+  const vis = pv ? topics.filter(tp => shownRes(tp).length) : topics;
+  t.innerHTML = `<div class="lh">
+    <div class="lh-bar"><h3>Learning Hub</h3><div class="lc-actions">
+      ${ed ? `<button type="button" class="primary" id="lh-addc" aria-haspopup="menu">+ Add Content ▾</button><button type="button" class="ghost" id="lh-addq">+ Add Quiz</button>` : ""}
+      ${can("training", 2) ? `<button type="button" class="ghost" id="lh-pv" aria-pressed="${pv}">${pv ? "Exit student preview" : "Preview as Student"}</button>` : ""}
+      ${topics.length ? `<button type="button" class="lnk" id="lh-all">${LH.open.size >= topics.length ? "Collapse all" : "Expand all"}</button>` : ""}</div></div>
+    ${pv ? `<p class="lh-pvnote">Previewing as a student: only published resources and quizzes show, without staff menus.</p>` : ""}
+    ${vis.length ? vis.map(topic).join("") : `<div class="lc-empty"><b>${pv ? "Students wouldn't see anything yet." : "No topics yet."}</b>${!pv && room ? `<p>Copy the Library program's modules, resources and quizzes into this classroom, or add topics one by one.</p>${ed ? `<button type="button" class="ghost" id="lh-fill">Copy the program's curriculum</button>` : ""}` : !pv ? `<p>Add a topic or module with + Add Content.</p>` : ""}</div>`}
+  </div>`;
+  t.querySelectorAll("[data-lhtog]").forEach(b => b.onclick = () => { const id = +b.dataset.lhtog; LH.open.has(id) ? LH.open.delete(id) : LH.open.add(id); lhRender(t, owner, again); });
+  if ($("lh-all")) $("lh-all").onclick = () => { if (LH.open.size >= topics.length) LH.open.clear(); else topics.forEach(tp => LH.open.add(tp.id)); lhRender(t, owner, again); };
+  if ($("lh-pv")) $("lh-pv").onclick = () => { LH.preview = !LH.preview; if (LH.preview) topics.forEach(tp => LH.open.add(tp.id)); lhRender(t, owner, again); };
+  t.querySelectorAll("[data-lhopen]").forEach(b => b.onclick = () => lhOpenRes(LH.res.find(x => x.id === +b.dataset.lhopen), again));
+  const reload = async msg => { await lhLoad(owner, true); again(); if (msg) toast(msg); };
+  if ($("lh-fill")) $("lh-fill").onclick = async () => {
+    if (!(await askConfirm({ title: "Copy the program's curriculum?", text: `Every topic, resource and quiz from ${esc((lcProg(room.program_id) || {}).name || "the program")} is copied into this classroom. The copy is this classroom's own: later edits don't change the Library.`, ok: "Copy" }))) return;
+    const { data, error } = await sb.rpc("lms_copy_content", { p_from_program: room.program_id, p_from_classroom: null, p_to_program: null, p_to_classroom: room.id });
+    if (error) return toast(errText(error)); await reload(`Copied ${data.topics} topics, ${data.resources} resources and ${data.quizzes} quizzes.`);
+  };
+  if (!ed) return;
+  $("lh-addc").onclick = e => lcMenu(e.currentTarget, [{ label: "Topic or module", run: () => lhTopicDrawer(owner, null, reload) }, { label: "Learning resource", off: !topics.length, run: () => lhResDrawer(owner, null, topics[0].id, reload) }, { label: "Quiz", off: !topics.length, run: () => lhQuiz(null, topics.find(x => x.module) || topics[0], again) }]);
+  $("lh-addq").onclick = () => topics.length ? lhQuiz(null, topics.find(x => x.module && !LH.quizzes.some(q => !q.archived && !q.is_final && q.module === x.module)) || topics[0], again) : toast("Add a topic first.");
+  t.querySelectorAll("[data-lhadd]").forEach(b => b.onclick = () => lhResDrawer(owner, null, +b.dataset.lhadd, reload));
+  t.querySelectorAll("[data-lhtm]").forEach(b => b.onclick = () => {
+    const tp = topics.find(x => x.id === +b.dataset.lhtm), i = topics.indexOf(tp), n = LH.res.filter(x => x.topic_id === tp.id).length;
+    lcMenu(b, [{ label: "Rename topic", run: async () => { const v = await askText({ title: "Rename topic", label: "Topic name", value: tp.title, rows: 1, ok: "Save", need: "Enter a name." }); if (!v) return; const { error } = await sb.from("lms_topics").update({ title: v }).eq("id", tp.id); if (error) return toast(errText(error)); reload("Renamed."); } },
+      { label: "Edit module number", run: () => lhTopicDrawer(owner, tp, reload) },
+      { label: "Add learning resource", run: () => lhResDrawer(owner, null, tp.id, reload) },
+      { label: "Move up", off: i <= 0, run: async () => { await lhReorder("lms_topics", topics, tp.id, -1); reload(); } },
+      { label: "Move down", off: i >= topics.length - 1, run: async () => { await lhReorder("lms_topics", topics, tp.id, 1); reload(); } }, "-",
+      { label: n ? `Delete topic (move its ${n} ${n === 1 ? "resource" : "resources"} first)` : "Delete topic", danger: true, off: !!n, run: async () => { if (!(await askConfirm({ title: `Delete ${tp.title}?`, text: "The empty topic is removed.", ok: "Delete", danger: true }))) return; const { error } = await sb.from("lms_topics").delete().eq("id", tp.id); if (error) return toast(errText(error)); reload("Topic deleted."); } }]);
+  });
+  t.querySelectorAll("[data-lhrm]").forEach(b => b.onclick = () => {
+    const x = LH.res.find(r => r.id === +b.dataset.lhrm), sib = LH.res.filter(r => r.topic_id === x.topic_id), i = sib.indexOf(x);
+    lcMenu(b, [{ label: x.kind === "quiz" ? "Edit quiz" : "Edit", run: () => x.kind === "quiz" ? lhQuiz(x.quiz_id, null, again) : lhResDrawer(owner, x, x.topic_id, reload) },
+      { label: "Copy link", off: x.kind === "quiz", run: () => lhCopyLink(x) },
+      { label: "Move up", off: i <= 0, run: async () => { await lhReorder("lms_resources", sib, x.id, -1); reload(); } },
+      { label: "Move down", off: i >= sib.length - 1, run: async () => { await lhReorder("lms_resources", sib, x.id, 1); reload(); } }, "-",
+      { label: "Delete", danger: true, run: () => lhDelete(x, reload) }]);
+  });
+}
+async function lhDelete(x, reload) {
+  if (x.kind === "quiz") {
+    const q = LH.quizzes.find(z => z.id === x.quiz_id) || {};
+    const { count } = await sb.from("quiz_attempts").select("id", { count: "exact", head: true }).eq("quiz_id", x.quiz_id);
+    if (count) {
+      if (!(await askConfirm({ title: `Retire ${q.title || x.title}?`, text: `Students have taken it ${count} ${count === 1 ? "time" : "times"}. It's kept with their scores but leaves the Learning Hub.`, ok: "Retire quiz", danger: true }))) return;
+      const a = await sb.from("quizzes").update({ archived: true, status: "draft" }).eq("id", x.quiz_id); if (a.error) return toast(errText(a.error));
+      const b = await sb.from("lms_resources").delete().eq("id", x.id); if (b.error) return toast(errText(b.error));
+    } else {
+      if (!(await askConfirm({ title: `Delete ${q.title || x.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
+      const { error } = await sb.from("quizzes").delete().eq("id", x.quiz_id); if (error) return toast(errText(error));   // its card goes with it
+    }
+    return reload("Done.");
+  }
+  if (!(await askConfirm({ title: `Delete ${x.title}?`, text: "It's removed from this Learning Hub only. Other classrooms and the Library keep their own copies.", ok: "Delete", danger: true }))) return;
+  const { error } = await sb.from("lms_resources").delete().eq("id", x.id); if (error) return toast(errText(error));
+  if (x.file_path) {   // remove the file only when nothing else uses it
+    const [a, b] = await Promise.all([sb.from("lms_resources").select("id", { count: "exact", head: true }).eq("file_path", x.file_path), sb.from("materials").select("id", { count: "exact", head: true }).eq("file_path", x.file_path)]);
+    if (!a.count && !b.count) await sb.storage.from("materials").remove([x.file_path]);
+  }
+  reload("Deleted.");
+}
+function lhTopicDrawer(owner, tp, reload) {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${tp ? "Edit topic" : "Add a topic or module"}</h2><p>Topics hold this Learning Hub's resources and quizzes</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      ${field("lt-title", "Topic name", tp ? tp.title : "", "text", "w")}
+      ${field("lt-mod", "Module number (optional, 1 to 99)", tp && tp.module ? tp.module : "", "number")}
+    </div><p class="small-note">A module number links the topic's quiz to that module in the gradebook (modules 1 to 17 make up the overall grade).</p></section></form>
+    <div class="df"><button class="primary" type="button" id="lt-save">${tp ? "Save" : "Add topic"}</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  $("lt-save").onclick = async () => {
+    const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
+    const title = $("lt-title").value.trim(), mv = $("lt-mod").value.trim(), module = mv ? Math.round(+mv) : null;
+    if (!title) return fail("Enter the topic name."); if (mv && !(module >= 1 && module <= 99)) return fail("The module number must be 1 to 99.");
+    if (module && LH.topics.some(x => x.module === module && (!tp || x.id !== tp.id))) return fail(`Module ${module} is already used here.`);
+    const { error } = tp ? await sb.from("lms_topics").update({ title, module }).eq("id", tp.id)
+      : await sb.from("lms_topics").insert({ ...lhOwnerRow(owner), title, module, sort: Math.max(0, ...LH.topics.map(x => x.sort)) + 1 });
+    if (error) return fail(errText(error));
+    closeDrawer(); reload(tp ? "Saved." : "Topic added.");
+  };
+  setTimeout(() => $("lt-title").focus(), 50);
+}
+function lhResDrawer(owner, x, topicId, reload) {
+  const isNew = !x, kinds = Object.entries(LH_KINDS).filter(([k]) => k !== "quiz" && k !== "file");
+  const st = { up: !!(x && x.file_path) };
+  const pt = d => d ? new Date(d).toLocaleString("sv-SE", { timeZone: "America/Los_Angeles" }).slice(0, 16).replace(" ", "T") : "";
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${isNew ? "Add learning resource" : "Edit learning resource"}</h2><p>${esc((LH.topics.find(t => t.id === topicId) || {}).title || "")}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      ${field("lr2-title", "Title", x ? x.title : "", "text", "w")}
+      ${sel("lr2-kind", "Type", x ? (x.kind === "file" ? "reading" : x.kind) : "slides", kinds.map(([k, v]) => [k, v[0]]))}
+      ${sel("lr2-topic", "Topic", topicId, LH.topics.map(t => [t.id, (t.module ? `Module ${t.module}: ` : "") + t.title]))}
+      <div class="f w"><span class="lbl">Where it is</span><div class="tabs" role="group"><button type="button" data-src="link" aria-pressed="${!st.up}">Link (Google Drive, YouTube, web)</button><button type="button" data-src="file" aria-pressed="${st.up}">Upload a file</button></div></div>
+      <div class="f w" id="lr2-urlf"${st.up ? " hidden" : ""}><label for="lr2-url">Link</label><input id="lr2-url" type="url" placeholder="https://" value="${esc(x && x.url || "")}"></div>
+      <div class="f w" id="lr2-filef"${st.up ? "" : " hidden"}><label for="lr2-file">File (up to 25 MB)${x && x.file_name ? ` <small>now: ${esc(x.file_name)}</small>` : ""}</label><input id="lr2-file" type="file"></div>
+      <div class="f w"><label for="lr2-desc">Description (optional)</label><textarea id="lr2-desc" rows="2">${esc(x && x.description || "")}</textarea></div>
+      ${sel("lr2-st", "Students see it", x ? x.status : "draft", [["draft", "Not yet (draft)"], ["published", "Now (published)"], ["scheduled", "From a date and time"]])}
+      <div class="f" id="lr2-atf"${x && x.status === "scheduled" ? "" : " hidden"}><label for="lr2-at">Show from (Pacific)</label><input id="lr2-at" type="datetime-local" value="${esc(pt(x && x.publish_at))}"></div>
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="lr2-save">${isNew ? "Add" : "Save"}</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  document.querySelectorAll("[data-src]").forEach(b => b.onclick = () => { st.up = b.dataset.src === "file"; document.querySelectorAll("[data-src]").forEach(y => y.setAttribute("aria-pressed", String(y === b))); $("lr2-urlf").hidden = st.up; $("lr2-filef").hidden = !st.up; });
+  $("lr2-st").onchange = e => { $("lr2-atf").hidden = e.target.value !== "scheduled"; };
+  $("lr2-save").onclick = async () => {
+    const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; b.disabled = false; b.textContent = isNew ? "Add" : "Save"; };
+    const b = $("lr2-save"), title = $("lr2-title").value.trim(), status = $("lr2-st").value, file = $("lr2-file").files[0];
+    if (!title) return fail("Enter a title.");
+    const row = { title, kind: $("lr2-kind").value, topic_id: +$("lr2-topic").value, description: $("lr2-desc").value.trim() || null, status, publish_at: null };
+    if (status === "scheduled") { const v = $("lr2-at").value; if (!v) return fail("Pick when students start seeing it."); row.publish_at = ptISO(v.slice(0, 10), v.slice(11, 16)); }
+    let oldPath = null;
+    if (st.up) {
+      if (!file && !(x && x.file_path)) return fail("Choose a file.");
+      if (file && file.size > 26214400) return fail("That file is over 25 MB. Share it from Google Drive as a link instead.");
+    } else { const u = $("lr2-url").value.trim(); if (!/^https?:\/\/\S+$/i.test(u)) return fail("Enter a link that starts with https://"); row.url = u; row.file_path = row.file_name = row.file_size = null; if (x && x.file_path) oldPath = x.file_path; }
+    b.disabled = true; b.textContent = "Saving…";
+    try {
+      if (st.up && file) {
+        const path = `lms/${lhKeyOf(owner)}/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_").slice(-80)}`;
+        const up = await sb.storage.from("materials").upload(path, file, { contentType: file.type || "application/octet-stream" }); if (up.error) throw up.error;
+        if (x && x.file_path) oldPath = x.file_path; Object.assign(row, { file_path: path, file_name: file.name, file_size: file.size, url: null });
+      }
+      if (isNew) row.sort = Math.max(0, ...LH.res.filter(r => r.topic_id === row.topic_id).map(r => r.sort)) + 1;
+      else if (row.topic_id !== x.topic_id) row.sort = Math.max(0, ...LH.res.filter(r => r.topic_id === row.topic_id).map(r => r.sort)) + 1;
+      const { error } = isNew ? await sb.from("lms_resources").insert({ ...lhOwnerRow(owner), ...row }) : await sb.from("lms_resources").update(row).eq("id", x.id);
+      if (error) { if (row.file_path && (!x || row.file_path !== x.file_path)) await sb.storage.from("materials").remove([row.file_path]); throw error; }
+      if (oldPath) { const [a, c] = await Promise.all([sb.from("lms_resources").select("id", { count: "exact", head: true }).eq("file_path", oldPath), sb.from("materials").select("id", { count: "exact", head: true }).eq("file_path", oldPath)]); if (!a.count && !c.count) await sb.storage.from("materials").remove([oldPath]); }
+      LH.open.add(row.topic_id); closeDrawer(); reload(isNew ? "Added." : "Saved.");
+    } catch (e) { fail(errText(e)); }
+  };
+  setTimeout(() => $("lr2-title").focus(), 50);
+}
+// Open the quiz builder for a v2 quiz (or a new one in a topic).
+async function lhQuiz(id, topic, again) {
+  const owner = LH.owner, key = lhKeyOf(owner);
+  const ctx = { key, owner, program: lhProgramKind(owner), back: "Back to the Learning Hub", redraw: again,
+    topics: LH.topics, close: () => { QZ.ed = null; again(); },
+    saved: async (qid, qz, isNew, topicId) => {
+      if (isNew) { const sort = Math.max(0, ...LH.res.filter(r => r.topic_id === topicId).map(r => r.sort)) + 1;
+        const { error } = await sb.from("lms_resources").insert({ ...lhOwnerRow(owner), topic_id: topicId, kind: "quiz", quiz_id: qid, title: qz.title, status: qz.status === "published" ? "published" : "draft", sort }); if (error) throw error; }
+      else { const { error } = await sb.from("lms_resources").update({ title: qz.title, status: qz.status === "published" ? "published" : "draft", ...(topicId ? { topic_id: topicId } : {}) }).eq("quiz_id", qid); if (error) throw error; }
+      LH.open.add(topicId); await lhLoad(owner, true);
+    } };
+  if (id) {
+    const qz = LH.quizzes.find(x => x.id === id); const { data, error } = await sb.from("quiz_questions").select("*").eq("quiz_id", id).order("seq").order("id");
+    if (error) return toast(errText(error));
+    const r = LH.res.find(x => x.quiz_id === id);
+    QZ.ed = { quiz: { ...qz }, topic_id: r ? r.topic_id : null, qs: (data || []).map(x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer, points: num(x.points) || 1, feedback: x.feedback || "" })), removed: [], ctx };
+  } else {
+    const mod = topic && topic.module, fin = !mod && /final/i.test((topic && topic.title) || "");
+    QZ.ed = { quiz: { program: ctx.program, module: mod || null, is_final: fin, title: fin ? "Final Examination" : mod ? `Module ${mod} Quiz: ${topic.title}` : `${(topic && topic.title) || "New"} Quiz`, instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, topic_id: topic ? topic.id : null, qs: [], removed: [], ctx };
+  }
+  window.scrollTo({ top: 0 }); again();
 }
 
 /* ---------------- Academic Workspace (LMS, staff only) ----------------
@@ -4476,7 +4722,7 @@ const matSees = (m, cohortId) => m.audience === "program" || (m.audience === "co
   || (m.audience === "students" && S.students.some(s => s.cohort_id === cohortId && (m.student_ids || []).includes(s.id)));
 const matAudience = m => m.audience === "program" ? (m.program === "all" ? "All programs" : "Whole program") : m.audience === "cohorts" ? `${(m.cohort_ids || []).length} ${(m.cohort_ids || []).length === 1 ? "start date" : "start dates"}` : `${(m.student_ids || []).length} ${(m.student_ids || []).length === 1 ? "student" : "students"}`;
 async function matLoad() {
-  const [m, q, n] = await Promise.all([sb.from("materials").select("*").order("sort").order("id"), sb.from("quizzes").select("*").order("id"), sb.from("quiz_questions").select("id, quiz_id")]);
+  const [m, q, n] = await Promise.all([sb.from("materials").select("*").order("sort").order("id"), sb.from("quizzes").select("*").is("classroom_id", null).is("lms_program_id", null).order("id"), sb.from("quiz_questions").select("id, quiz_id")]);
   MAT.missing = !!m.error; S.materials = m.data || [];
   QZ.missing = !!q.error; S.quizzes = q.data || []; QZ.counts = {}; (n.data || []).forEach(x => { QZ.counts[x.quiz_id] = (QZ.counts[x.quiz_id] || 0) + 1; });
 }
@@ -4676,120 +4922,164 @@ async function qzOpen(id, d) {
   if (id) {
     const qz = S.quizzes.find(x => x.id === id); const { data, error } = await sb.from("quiz_questions").select("*").eq("quiz_id", id).order("seq").order("id");
     if (error) { toast(errText(error)); return; }
-    QZ.ed = { quiz: { ...qz }, qs: (data || []).map(x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer })), removed: [] };
+    QZ.ed = { quiz: { ...qz }, qs: (data || []).map(x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer, points: num(x.points) || 1, feedback: x.feedback || "" })), removed: [] };
   } else {
     const mod = d.module, name = mod ? MODULES[mod - 1] : "";
     QZ.ed = { quiz: { program: ATTN.program, module: mod || null, is_final: !!d.is_final, title: d.is_final ? "Final Examination" : `Module ${mod} Quiz: ${name}`, instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, qs: [], removed: [] };
   }
   window.scrollTo({ top: 0 }); renderMaterials();
 }
+// The quiz builder. Used by Program Materials (the current LMS) and by the LMS v2 Learning Hub (QZ.ed.ctx is set:
+// the quiz belongs to a Library program or a classroom and sits in one of its topics).
+// Each question: the question, 2 to 8 answers, the correct one, points (default 1) and optional feedback.
+// Changing questions never changes past attempts: each attempt keeps a snapshot of what the student saw.
 function qzEditor(w, edit) {
-  const E = QZ.ed, qz = E.quiz, dis = edit ? "" : " disabled";
+  const E = QZ.ed, qz = E.quiz, X = E.ctx || null, dis = edit ? "" : " disabled";
   const letter = j => String.fromCharCode(65 + j);
+  const totalPts = E.qs.reduce((t, q) => t + (num(q.points) > 0 ? num(q.points) : 1), 0);
+  const topicOpts = X ? X.topics.map(t => [t.id, (t.module ? `Module ${t.module}: ` : "") + t.title]) : [];
   w.innerHTML = `<div class="mat-page qz-page">
     ${QZ.missing ? `<p class="warn-note">Run the Quizzes SQL in Supabase to turn on quizzes.</p>` : ""}
-    <button class="lnk" type="button" id="qz-back">‹ Back to Program Materials</button>
-    <div class="ws-card"><h3>${qz.id ? "Edit" : "New"} ${qz.is_final ? "final exam" : `module ${qz.module} quiz`}</h3>
+    <button class="lnk" type="button" id="qz-back">‹ ${X ? esc(X.back) : "Back to Program Materials"}</button>
+    <div class="ws-card"><h3>${qz.id ? "Edit" : "New"} ${qz.is_final ? "final exam" : qz.module ? `module ${qz.module} quiz` : "quiz"}</h3>
       <div class="fg qz-set">
         ${field("qz-title", "Title", qz.title, "text", "w")}
-        ${sel("qz-prog", "Program", qz.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
+        ${X ? sel("qz-topic", "Topic", E.topic_id || "", topicOpts) + sel("qz-type", "Counts as", qz.is_final ? "final" : "module", [["module", "Module quiz (the topic's module number)"], ["final", "Final exam"]]) : sel("qz-prog", "Program", qz.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
         ${field("qz-time", "Time limit in minutes (blank = none)", qz.time_limit_min || "", "number")}
         ${sel("qz-show", "After a student submits", qz.show_answers, QZ_SHOW)}
         ${sel("qz-status", "Status", qz.status, [["draft", "Draft: students can't see it"], ["published", "Published: students can take it"]])}
         <div class="f"><span class="lbl">Order</span><label class="chk"><input type="checkbox" id="qz-shuffle"${qz.shuffle ? " checked" : ""}${dis}> Shuffle questions and answers for each attempt</label></div>
         <div class="f w"><label for="qz-instr">Instructions <small>(optional, shown before the quiz starts)</small></label><textarea id="qz-instr" rows="2"${dis}>${esc(qz.instructions || "")}</textarea></div>
       </div>
-      <p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up. ${qz.is_final ? "The final exam is pass/fail on its own." : "Module quizzes make up the overall grade."} Students can retake as often as they need; the official score is the higher of the first two attempts, or the first later passing attempt if both fail.</p></div>
-    <div class="ws-check-h qz-qhead"><h3>Questions · ${E.qs.length}</h3>${edit ? `<div class="ws-acts"><button class="ghost" type="button" id="qz-paste">Paste from Excel</button><button class="ghost" type="button" id="qz-add">+ Add question</button></div>` : ""}</div>
+      <p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up. ${qz.is_final ? "The final exam is pass/fail on its own." : "Module quizzes make up the overall grade."} Students can retake as often as they need; the official score is the higher of the first two attempts, or the first later passing attempt if both fail. Editing questions never changes past scores or attempts.</p></div>
+    <div class="ws-check-h qz-qhead"><h3>Questions · ${E.qs.length} <small class="qz-tot">· ${+totalPts.toFixed(2)} ${totalPts === 1 ? "point" : "points"} total</small></h3>${edit ? `<div class="ws-acts"><button class="ghost" type="button" id="qz-paste">Import Questions</button><button class="ghost" type="button" id="qz-add">+ Add question</button></div>` : ""}</div>
     ${E.qs.map((q, i) => `<div class="qz-q" data-qi="${i}"><div class="qz-qh"><b>Question ${i + 1}</b>${edit ? `<span><button class="lnk" type="button" data-qmove="${i}:-1"${i ? "" : " disabled"} aria-label="Move up">↑</button><button class="lnk" type="button" data-qmove="${i}:1"${i < E.qs.length - 1 ? "" : " disabled"} aria-label="Move down">↓</button><button class="lnk danger" type="button" data-qdel="${i}">Remove</button></span>` : ""}</div>
       <textarea class="qz-prompt" data-qp="${i}" rows="2" placeholder="Type the question"${dis}>${esc(q.prompt)}</textarea>
       <ol class="qz-ch">${q.choices.map((c, j) => `<li><label class="qz-ok" title="Correct answer"><input type="radio" name="qa-${i}" value="${j}"${q.answer === j ? " checked" : ""}${dis}><span>${letter(j)}</span></label><input type="text" data-qc="${i}:${j}" value="${esc(c)}" placeholder="Answer ${letter(j)}"${dis}>${edit && q.choices.length > 2 ? `<button class="lnk" type="button" data-qcdel="${i}:${j}" aria-label="Remove answer ${letter(j)}">×</button>` : ""}</li>`).join("")}</ol>
-      ${edit && q.choices.length < 8 ? `<button class="lnk" type="button" data-qcadd="${i}">+ Add answer</button>` : ""}<small class="qz-hint">Pick the correct answer with the circle on its left.</small></div>`).join("") || `<p class="small-note">No questions yet. Add them one by one, or paste rows from Excel.</p>`}
+      ${edit && q.choices.length < 8 ? `<button class="lnk" type="button" data-qcadd="${i}">+ Add answer</button>` : ""}<small class="qz-hint">Pick the correct answer with the circle on its left.</small>
+      <div class="qz-extra"><label>Points <input type="number" min="0.25" step="0.25" data-qpt="${i}" value="${esc(q.points == null ? 1 : q.points)}"${dis}></label><label class="qz-fb">Feedback <small>(optional, shown with the answers)</small><input type="text" data-qfb="${i}" value="${esc(q.feedback || "")}" placeholder="Why this answer is right"${dis}></label></div></div>`).join("") || `<p class="small-note">No questions yet. Add them one by one, or import them from a CSV file or pasted rows.</p>`}
     ${edit ? `<div class="qz-foot"><button class="primary" type="button" id="qz-save">Save quiz</button><button class="ghost" type="button" id="qz-cancel">Cancel</button>${qz.id ? `<button class="danger" type="button" id="qz-del">Delete quiz</button>` : ""}<span class="err" id="qz-err" hidden></span></div>` : ""}</div>`;
-  const close = () => { QZ.ed = null; renderMaterials(); };
+  const close = () => { if (X) X.close(); else { QZ.ed = null; renderMaterials(); } };
   $("qz-back").onclick = close;
   if (!edit) { w.querySelectorAll("input,select,textarea").forEach(x => x.disabled = true); return; }
   $("qz-cancel").onclick = close;
   // Typing keeps the draft in memory; adding, removing or moving re-draws.
-  const grab = () => { qz.title = $("qz-title").value; qz.program = $("qz-prog").value; qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.show_answers = $("qz-show").value; qz.status = $("qz-status").value; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
+  const grab = () => { qz.title = $("qz-title").value; if (X) { E.topic_id = +$("qz-topic").value || null; const t = X.topics.find(x => x.id === E.topic_id); qz.is_final = $("qz-type").value === "final"; qz.module = qz.is_final ? null : (t && t.module) || null; } else qz.program = $("qz-prog").value;
+    qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.show_answers = $("qz-show").value; qz.status = $("qz-status").value; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
   w.querySelectorAll("[data-qp]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qp].prompt = t.value; });
   w.querySelectorAll("[data-qc]").forEach(t => t.oninput = () => { const [i, j] = t.dataset.qc.split(":").map(Number); E.qs[i].choices[j] = t.value; });
+  w.querySelectorAll("[data-qpt]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qpt].points = t.value; const tot = E.qs.reduce((s, q) => s + (num(q.points) > 0 ? num(q.points) : 1), 0); const el = w.querySelector(".qz-tot"); if (el) el.textContent = `· ${+tot.toFixed(2)} ${tot === 1 ? "point" : "points"} total`; });
+  w.querySelectorAll("[data-qfb]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qfb].feedback = t.value; });
   w.querySelectorAll(".qz-ch input[type=radio]").forEach(r => r.onchange = () => { E.qs[+r.name.slice(3)].answer = +r.value; });
   const redraw = () => { grab(); qzEditor(w, edit); };
-  $("qz-add").onclick = () => { E.qs.push({ prompt: "", choices: ["", "", "", ""], answer: -1 }); redraw(); setTimeout(() => { const t = w.querySelector(`[data-qp="${E.qs.length - 1}"]`); if (t) { t.focus(); t.scrollIntoView({ block: "center" }); } }, 30); };
+  if (X) { $("qz-topic").onchange = redraw; $("qz-type").onchange = redraw; }
+  $("qz-add").onclick = () => { E.qs.push({ prompt: "", choices: ["", "", "", ""], answer: -1, points: 1, feedback: "" }); redraw(); setTimeout(() => { const t = w.querySelector(`[data-qp="${E.qs.length - 1}"]`); if (t) { t.focus(); t.scrollIntoView({ block: "center" }); } }, 30); };
   w.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => { const [q] = E.qs.splice(+b.dataset.qdel, 1); if (q.id) E.removed.push(q.id); redraw(); });
   w.querySelectorAll("[data-qmove]").forEach(b => b.onclick = () => { const [i, dir] = b.dataset.qmove.split(":").map(Number); const [q] = E.qs.splice(i, 1); E.qs.splice(i + dir, 0, q); redraw(); });
   w.querySelectorAll("[data-qcadd]").forEach(b => b.onclick = () => { E.qs[+b.dataset.qcadd].choices.push(""); redraw(); });
   w.querySelectorAll("[data-qcdel]").forEach(b => b.onclick = () => { const [i, j] = b.dataset.qcdel.split(":").map(Number), q = E.qs[i]; q.choices.splice(j, 1); if (q.answer === j) q.answer = -1; else if (q.answer > j) q.answer--; redraw(); });
-  $("qz-paste").onclick = () => { grab(); qzPasteDrawer(); };
+  $("qz-paste").onclick = () => { grab(); qzPasteDrawer(() => qzEditor(w, edit)); };
   const fail = m => { const e = $("qz-err"); e.hidden = false; e.textContent = m; };
   $("qz-save").onclick = async () => {
     grab();
     if (!qz.title.trim()) return fail("Give the quiz a title.");
+    if (X && !E.topic_id) return fail("Pick the topic it belongs to.");
+    if (X && !qz.is_final && !qz.module) return fail("This topic has no module number. Give the topic a module number (topic ⋯ › Edit module number), or make this the final exam.");
     const rows = [];
     for (let i = 0; i < E.qs.length; i++) {
-      const q = E.qs[i], keep = q.choices.map((c, j) => [String(c).trim(), j]).filter(([c]) => c);
+      const q = E.qs[i], keep = q.choices.map((c, j) => [String(c).trim(), j]).filter(([c]) => c), pts = q.points === "" || q.points == null ? 1 : num(q.points);
       if (!String(q.prompt).trim()) return fail(`Question ${i + 1} has no question text.`);
       if (keep.length < 2) return fail(`Question ${i + 1} needs at least 2 answers.`);
       const ans = keep.findIndex(([, j]) => j === q.answer); if (ans < 0) return fail(`Pick the correct answer for question ${i + 1}.`);
-      rows.push({ id: q.id, seq: i + 1, prompt: String(q.prompt).trim(), choices: keep.map(([c]) => c), answer: ans });
+      if (!(pts > 0)) return fail(`Question ${i + 1}: points must be more than 0.`);
+      rows.push({ id: q.id, seq: i + 1, prompt: String(q.prompt).trim(), choices: keep.map(([c]) => c), answer: ans, points: Math.round(pts * 100) / 100, feedback: String(q.feedback || "").trim() || null });
     }
     if (qz.status === "published" && !rows.length) return fail("Add at least one question before publishing.");
     $("qz-save").disabled = true; $("qz-save").textContent = "Saving…";
     try {
-      const meta = { program: qz.program, module: qz.is_final ? null : qz.module, is_final: qz.is_final, title: qz.title.trim(), instructions: (qz.instructions || "").trim() || null, time_limit_min: qz.time_limit_min, shuffle: qz.shuffle, show_answers: qz.show_answers, status: qz.status };
-      let id = qz.id;
+      const meta = { program: X ? X.program : qz.program, module: qz.is_final ? null : qz.module, is_final: qz.is_final, title: qz.title.trim(), instructions: (qz.instructions || "").trim() || null, time_limit_min: qz.time_limit_min, shuffle: qz.shuffle, show_answers: qz.show_answers, status: qz.status };
+      if (X) Object.assign(meta, X.owner.classroom_id ? { classroom_id: X.owner.classroom_id } : { lms_program_id: X.owner.program_id });
+      let id = qz.id; const isNew = !id;
       if (id) { const { error } = await sb.from("quizzes").update(meta).eq("id", id); if (error) throw error; }
       else { const { data, error } = await sb.from("quizzes").insert(meta).select().single(); if (error) throw error; id = data.id; }
       if (E.removed.length) { const { error } = await sb.from("quiz_questions").delete().in("id", E.removed); if (error) throw error; }
       for (const r of rows.filter(r => r.id)) { const { id: qid, ...rest } = r; const { error } = await sb.from("quiz_questions").update(rest).eq("id", qid); if (error) throw error; }
       const fresh = rows.filter(r => !r.id).map(({ id: _, ...rest }) => ({ ...rest, quiz_id: id }));
       for (let i = 0; i < fresh.length; i += 500) { const { error } = await sb.from("quiz_questions").insert(fresh.slice(i, i + 500)); if (error) throw error; }
-      QZ.ed = null; await matLoad(); renderMaterials(); toast(qz.status === "published" ? "Quiz saved and published." : "Quiz saved as a draft.");
-    } catch (e) { $("qz-save").disabled = false; $("qz-save").textContent = "Save quiz"; fail(/quizzes_one/.test(e.message || "") ? "This program already has a quiz for that module. Edit that one instead." : errText(e)); }
+      if (X) { await X.saved(id, meta, isNew, E.topic_id); QZ.ed = null; X.redraw(); }
+      else { QZ.ed = null; await matLoad(); renderMaterials(); }
+      toast(qz.status === "published" ? "Quiz saved and published." : "Quiz saved as a draft.");
+    } catch (e) { $("qz-save").disabled = false; $("qz-save").textContent = "Save quiz"; fail(/quizzes_one/.test(e.message || "") ? (qz.is_final ? "There's already a final exam here. Edit that one instead." : "There's already a quiz for that module here. Edit that one instead.") : errText(e)); }
   };
   if ($("qz-del")) $("qz-del").onclick = async () => {
     const { count } = await sb.from("quiz_attempts").select("id", { count: "exact", head: true }).eq("quiz_id", qz.id);
     if (count) {
       if (!(await askConfirm({ title: `Retire ${qz.title}?`, text: `Students have taken it ${count} ${count === 1 ? "time" : "times"}, so it's kept with their scores but hidden. You can then make a new quiz for this ${qz.is_final ? "final" : "module"}.`, ok: "Retire quiz", danger: true }))) return;
       const { error } = await sb.from("quizzes").update({ archived: true, status: "draft" }).eq("id", qz.id); if (error) return fail(errText(error));
+      if (X) await sb.from("lms_resources").delete().eq("quiz_id", qz.id);
     } else {
       if (!(await askConfirm({ title: `Delete ${qz.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
       const { error } = await sb.from("quizzes").delete().eq("id", qz.id); if (error) return fail(errText(error));
     }
-    QZ.ed = null; await matLoad(); renderMaterials(); toast("Done.");
+    if (X) { await lhLoad(X.owner, true); QZ.ed = null; X.redraw(); } else { QZ.ed = null; await matLoad(); renderMaterials(); }
+    toast("Done.");
   };
 }
-// Rows pasted from Excel or a CSV file: Question, Answer A, Answer B, … , Correct (a letter like B, or the answer text).
+// Rows from a CSV file or pasted from Excel / Google Sheets. With a header row, columns are found by name
+// (Question, A/B/C/D or Choice 1…, Correct, Points, Feedback). Without one: Question, four answers, Correct, then
+// optional Points and Feedback; older pastes (Question, 2 to 8 answers, Correct last) still work.
+// Correct is a letter (A, B, C…) or the exact answer text. Returns the good rows and an error per bad line.
 function qzParseRows(text) {
   const rows = [], bad = [];
   const split = l => { if (l.includes("\t")) return l.split("\t").map(x => x.trim());
     const out = []; let cur = "", q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === ",") { out.push(cur.trim()); cur = ""; } else cur += ch; } out.push(cur.trim()); return out; };
-  text.split(/\r?\n/).filter(l => l.trim()).forEach((l, n) => {
-    const c = split(l).filter((x, i, a) => i < a.length - 1 || x !== "");   // ignore one trailing empty cell
-    if (n === 0 && /^(question|prompt)$/i.test(c[0]) ) return;   // header row
-    const key = c[c.length - 1], prompt = c[0], choices = c.slice(1, -1).filter(Boolean);
-    let ans = /^[A-Ha-h]$/.test(key) ? key.toUpperCase().charCodeAt(0) - 65 : choices.findIndex(x => x.toLowerCase() === String(key).toLowerCase());
-    if (!prompt || choices.length < 2 || choices.length > 8 || !(ans >= 0 && ans < choices.length)) { bad.push(n + 1); return; }
-    rows.push({ prompt, choices, answer: ans });
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+  let map = null;
+  const keyOf = (key, choices) => /^[A-Ha-h]$/.test(key || "") ? key.toUpperCase().charCodeAt(0) - 65 : choices.findIndex(x => x.toLowerCase() === String(key || "").toLowerCase());
+  lines.forEach((l, n) => {
+    if (!l.trim()) return;
+    const c = split(l);
+    if (!rows.length && !bad.length && !map && /^(question|prompt|questions)$/i.test(c[0])) {   // header row: map the columns by name
+      const h = c.map(x => x.toLowerCase().trim());
+      map = { q: 0, ch: h.map((x, i) => /^(([a-h])|choice ?\d|answer ?[a-h1-8]|option ?[a-h1-8])$/.test(x) ? i : -1).filter(i => i > 0), key: h.findIndex(x => /^(correct|correct answer|answer key|key)$/.test(x)), pts: h.findIndex(x => /^points?$/.test(x)), fb: h.findIndex(x => /^(feedback|explanation)$/.test(x)) };
+      if (map.key < 0 || map.ch.length < 2) map = null;
+      return;
+    }
+    let prompt, choices, key, pts = "", fb = "";
+    if (map) { prompt = c[map.q]; choices = map.ch.map(i => c[i] || "").filter(Boolean); key = c[map.key]; pts = map.pts >= 0 ? c[map.pts] || "" : ""; fb = map.fb >= 0 ? c[map.fb] || "" : ""; }
+    else {
+      const t = c.slice(); while (t.length && t[t.length - 1] === "") t.pop();
+      const four = t.length >= 6 && t.length <= 8 && keyOf(t[5], t.slice(1, 5)) >= 0;
+      if (four) { prompt = t[0]; choices = t.slice(1, 5).filter(Boolean); key = t[5]; pts = t[6] || ""; fb = t[7] || ""; }
+      else { prompt = t[0]; choices = t.slice(1, -1).filter(Boolean); key = t[t.length - 1]; }
+    }
+    const ans = keyOf(key, choices), p = pts === "" ? 1 : Number(pts);
+    const why = !prompt ? "no question" : choices.length < 2 ? "needs at least 2 answers" : choices.length > 8 ? "more than 8 answers" : !(ans >= 0 && ans < choices.length) ? `the correct answer "${key || ""}" isn't one of its answers` : !(p > 0) ? `points "${pts}" isn't a number above 0` : "";
+    if (why) { bad.push({ line: n + 1, why }); return; }
+    rows.push({ prompt, choices, answer: ans, points: p, feedback: fb });
   });
   return { rows, bad };
 }
-function qzPasteDrawer() {
+function qzPasteDrawer(back) {
+  const done = back || renderMaterials;
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
-    <div class="dh"><div><h2 id="dh-title">Paste questions</h2><p>${esc(QZ.ed.quiz.title)}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="dh"><div><h2 id="dh-title">Import questions</h2><p>${esc(QZ.ed.quiz.title)}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     <form class="db" autocomplete="off"><section>
-      <p class="small-note">Copy rows from Excel or Google Sheets (or a CSV file) with these columns: <b>Question</b>, then each answer (2 to 8 columns), then the <b>Correct</b> answer as a letter (A, B, C…) or its exact text. A header row is skipped.</p>
-      <div class="f w"><label for="qp-rows">Rows</label><textarea id="qp-rows" rows="12" placeholder="Which is a sign of distress?&#9;Calm breathing&#9;Chest pain&#9;Steady pulse&#9;Warm skin&#9;B"></textarea></div>
-      <p class="small-note" id="qp-sum"></p></section></form>
+      <p class="small-note">Upload a CSV file or paste rows from Excel or Google Sheets. Columns: <b>Question</b>, <b>A</b>, <b>B</b>, <b>C</b>, <b>D</b>, <b>Correct</b> (a letter or the answer's exact text), then optional <b>Points</b> (1 if blank) and <b>Feedback</b>. A header row with those names is read by name.</p>
+      <div class="f w"><label for="qp-file">CSV file</label><input id="qp-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></div>
+      <div class="f w"><label for="qp-rows">Or paste rows</label><textarea id="qp-rows" rows="10" placeholder="Question,A,B,C,D,Correct,Points,Feedback&#10;Which is a sign of distress?,Calm breathing,Chest pain,Steady pulse,Warm skin,B,1,Chest pain needs a nurse right away"></textarea></div>
+      <div id="qp-sum" aria-live="polite"></div></section></form>
     <div class="df"><button class="primary" type="button" id="qp-add" disabled>Add questions</button><button class="ghost" type="button" data-close="1">Cancel</button></div></div>`;
   const upd = () => { const { rows, bad } = qzParseRows($("qp-rows").value); $("qp-add").disabled = !rows.length || bad.length > 0;
-    $("qp-sum").textContent = !rows.length && !bad.length ? "" : `${rows.length} ${rows.length === 1 ? "question" : "questions"} ready.${bad.length ? ` Fix line ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? "…" : ""}: each needs a question, 2 to 8 answers and the correct answer.` : ""}`; };
+    $("qp-add").textContent = rows.length ? `Add ${rows.length} ${rows.length === 1 ? "question" : "questions"}` : "Add questions";
+    $("qp-sum").innerHTML = !rows.length && !bad.length ? "" : `<p class="small-note"><b>${rows.length}</b> ${rows.length === 1 ? "question" : "questions"} ready${rows.length ? ` · ${+rows.reduce((t, r) => t + r.points, 0).toFixed(2)} points` : ""}.</p>${bad.length ? `<div class="warn-note"><b>Fix ${bad.length} ${bad.length === 1 ? "row" : "rows"} before adding:</b><ul class="qp-bad">${bad.slice(0, 12).map(b => `<li>Line ${b.line}: ${esc(b.why)}</li>`).join("")}${bad.length > 12 ? `<li>…and ${bad.length - 12} more</li>` : ""}</ul></div>` : ""}`; };
   $("qp-rows").oninput = upd;
-  $("qp-add").onclick = () => { const { rows } = qzParseRows($("qp-rows").value); QZ.ed.qs.push(...rows); closeDrawer(); renderMaterials(); toast(`${rows.length} questions added. Save the quiz to keep them.`); };
+  $("qp-file").onchange = async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 2097152) return toast("That file is over 2 MB."); $("qp-rows").value = await f.text(); upd(); };
+  $("qp-add").onclick = () => { const { rows } = qzParseRows($("qp-rows").value); QZ.ed.qs.push(...rows); closeDrawer(); done(); toast(`${rows.length} questions added. Save the quiz to keep them.`); };
   setTimeout(() => $("qp-rows").focus(), 50);
 }
+
 
 // ---- Gradebook
 const GR = { show: "all", key: "", data: null, sel: new Set() };
@@ -6699,7 +6989,7 @@ function renderChat() {
 }
 function renderMain() {
   if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);

@@ -441,7 +441,7 @@ function dueFor(q: Record<string, unknown>, items: Record<string, unknown>[], dl
 }
 async function quizContext(s: Record<string, unknown>, track: string) {
   const [{ data: qs }, { data: dls }, { data: ps }, cfg] = await Promise.all([
-    db.from("quizzes").select("*").in("program", [String(s.program), "all"]).eq("status", "published").eq("archived", false),
+    db.from("quizzes").select("*").in("program", [String(s.program), "all"]).eq("status", "published").eq("archived", false).is("classroom_id", null).is("lms_program_id", null),   // LMS v2 quizzes stay staff-only until it is released
     db.from("quiz_deadlines").select("*").or(`student_id.eq.${s.id}${s.cohort_id ? `,cohort_id.eq.${s.cohort_id}` : ""}`),
     s.cohort_id ? db.from("program_schedules").select("published").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null }),
     lmsCfg()]);

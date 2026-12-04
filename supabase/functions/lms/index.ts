@@ -89,7 +89,7 @@ async function quizState(ids?: string[]) {
   const paid = new Set(pays.filter(p => (p.status ?? "confirmed") === "confirmed" && Number(p.amount) > 0).map(p => p.student_id));
   const people = studs.filter(s => paid.has(s.id) && ["hybrid", "in_person"].includes(s.program));
   const [quizzes, dls, scheds] = await Promise.all([
-    everyRow("quizzes", "*", q => q.eq("status", "published").eq("archived", false)),
+    everyRow("quizzes", "*", q => q.eq("status", "published").eq("archived", false).is("classroom_id", null).is("lms_program_id", null)),   // not LMS v2 quizzes yet
     everyRow("quiz_deadlines", "*"),
     everyRow("program_schedules", "id, cohort_id, track, published", q => q.gt("version", 0))]);
   const atts = people.length ? await everyRow("quiz_attempts", "id, quiz_id, student_id, attempt_no, status, score, adjusted_score", q => q.in("student_id", people.map(s => s.id)).neq("status", "voided")) : [];
