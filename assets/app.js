@@ -4092,6 +4092,352 @@ function fdPostDrawer(r, kind, x, again) {
   setTimeout(() => msg.focus(), 50);
 }
 
+/* ---------------- LMS v2 · Part 4: Clinical groups and facilities ----------------
+   The classroom's Attendance tab: Theory (the existing attendance page), Clinicals and Make-up. A classroom has clinical
+   groups; each group has a facility, an instructor and a shift. Students are assigned to a group from a date (a transfer
+   adds a new assignment, so history stays). Each date's attendance keeps that day's facility and instructor.
+   Admins manage facilities, groups, facility changes and assignments; Attendance & exams edit records dates and attendance. */
+const CG = { room: null, fac: [], groups: [], moves: [], assign: [], sess: [], att: [], missing: false, gid: null, sub: "clin" };
+const CG_NEED = 100;   // clinical hours a student needs
+const CG_ST = { present: ["✓", "Present"], partial: ["½", "Partial"], absent: ["A", "Absent"], excused: ["E", "Excused"], pending: ["P", "Pending"] };
+
+async function cgLoad(r, force) {
+  if (CG.room === r.id && !force) return;
+  const [f, g, a] = await Promise.all([
+    sb.from("lms_facilities").select("*").order("name"),
+    sb.from("lms_clinical_groups").select("*").eq("classroom_id", r.id).order("sort").order("id"),
+    sb.from("lms_clinical_assign").select("*").eq("classroom_id", r.id).order("effective")]);
+  CG.missing = !!(f.error || g.error || a.error);
+  CG.fac = f.data || []; CG.groups = g.data || []; CG.assign = a.data || [];
+  const ids = CG.groups.map(x => x.id);
+  if (ids.length) {
+    const [m, s] = await Promise.all([
+      sb.from("lms_clinical_moves").select("*").in("group_id", ids).order("effective"),
+      sb.from("lms_clinical_sessions").select("*").in("group_id", ids).order("day").order("shift_start")]);
+    CG.moves = m.data || []; CG.sess = s.data || [];
+    const sids = CG.sess.map(x => x.id);
+    CG.att = [];
+    for (let i = 0; i < sids.length; i += 200) {
+      const { data } = await sb.from("lms_clinical_att").select("*").in("session_id", sids.slice(i, i + 200));
+      CG.att.push(...(data || []));
+    }
+  } else { CG.moves = []; CG.sess = []; CG.att = []; }
+  CG.room = r.id;
+  if (!CG.groups.some(x => x.id === CG.gid)) CG.gid = CG.groups.length ? CG.groups[0].id : null;
+}
+const cgFac = id => CG.fac.find(f => f.id === id) || null;
+const cgT = t => { if (!t) return ""; const [H, M] = t.split(":").map(Number); return `${H % 12 || 12}:${String(M).padStart(2, "0")} ${H < 12 ? "AM" : "PM"}`; };
+const cgShift = x => `${cgT(x.shift_start)} – ${cgT(x.shift_end)}`;
+const cgHrs = n => { const v = Math.round(num(n) * 100) / 100; return String(v); };
+const cgGroupName = g => { const i = CG.groups.indexOf(g), f = cgFac(cgFacIdAt(g, ISO_TODAY)); return `Group ${i + 1} · ${f ? f.name : "Facility"}`; };
+function cgFacIdAt(g, day) { let id = g.facility_id; CG.moves.filter(m => m.group_id === g.id && m.effective <= day).forEach(m => { id = m.facility_id; }); return id; }
+function cgGroupAt(sid, day) { let gid = null; CG.assign.filter(a => a.student_id === sid && a.effective <= day).forEach(a => { gid = a.group_id; }); return gid; }
+const cgRec = (sid, sess) => CG.att.find(a => a.session_id === sess.id && a.student_id === sid) || null;
+// Is this student due at this date? Group dates: in the group that day and not moved elsewhere. Individual dates: theirs only.
+const cgDue = (sid, sess) => sess.student_id ? sess.student_id === sid
+  : cgGroupAt(sid, sess.day) === sess.group_id && !CG.sess.some(o => o.replaces === sess.id && o.student_id === sid);
+function cgStatus(sid, sess) {
+  if (!cgDue(sid, sess)) return "none";
+  const a = cgRec(sid, sess); if (a) return a.status;
+  return sess.day < ISO_TODAY ? "pending" : sess.day === ISO_TODAY ? "today" : "future";
+}
+const cgEarned = sid => CG.att.filter(a => a.student_id === sid).reduce((t, a) => t + num(a.credited_hours), 0);
+const cgPerson = s => `${s.last_name}, ${s.first_name}`;
+
+async function cgRender(t, r) {
+  if (CG.room !== r.id) t.innerHTML = `<p class="small-note">Loading…</p>`;
+  await cgLoad(r);
+  if (S.page !== "classroom" || LC.tab !== "attendance" || LC.room !== r.id) return;
+  const admin = isAdmin(), edit = can("training", 2), roster = lcRoster(r);
+  const sub = `<div class="seg-mini cg-sub" role="group" aria-label="Attendance type">${[["theory", "Theory"], ["clin", "Clinicals"], ["makeup", "Make-up"]]
+    .map(([k, l]) => `<button type="button" data-cgsub="${k}" aria-pressed="${CG.sub === k}">${l}</button>`).join("")}</div>`;
+  const wire = () => t.querySelectorAll("[data-cgsub]").forEach(b => b.onclick = () => { CG.sub = b.dataset.cgsub; cgRender(t, r); });
+  if (CG.missing) { t.innerHTML = `${sub}<p class="warn-note">Run the clinical groups SQL (migration 55) in Supabase to turn this on.</p>`; return wire(); }
+  if (CG.sub === "theory") {
+    t.innerHTML = `${sub}<div class="lc-empty"><b>Theory attendance</b><p>Theory attendance for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])} is on the Attendance page (Zoom sync, check-ins and verification).</p>
+      ${pageAllowed("attendance") ? `<button type="button" class="ghost" id="cg-theory">Open theory attendance</button>` : ""}</div>`;
+    wire(); if ($("cg-theory")) $("cg-theory").onclick = () => lcUseRoom(r, "attendance"); return;
+  }
+  const g = CG.groups.find(x => x.id === CG.gid) || null;
+  const bar = `<div class="cg-bar">${sub}
+    ${CG.groups.length ? `<div class="f cg-pick"><label for="cg-g">Clinical group</label><select id="cg-g">${CG.groups.map(x => `<option value="${x.id}"${x.id === CG.gid ? " selected" : ""}>${esc(cgGroupName(x))}${x.instructor ? " · " + esc(x.instructor) : ""}</option>`).join("")}</select></div>` : ""}
+    <span class="cg-sp"></span>
+    ${admin ? `<button type="button" class="ghost" id="cg-fac">Facilities</button><button type="button" class="primary" id="cg-add">+ Add clinical group</button>` : ""}</div>`;
+  if (!g) {
+    t.innerHTML = `${bar}<div class="lc-empty"><b>No clinical groups yet</b><p>${admin ? "Add a group for each facility and instructor, then assign students to it." : "An admin sets up the clinical groups for this classroom."}</p></div>`;
+    wire(); if (admin) { $("cg-fac").onclick = () => cgFacilities(r, t); $("cg-add").onclick = () => cgGroupDrawer(r, t, null); }
+    return;
+  }
+  const mk = CG.sub === "makeup";
+  const cols = CG.sess.filter(x => x.group_id === g.id && x.makeup === mk);
+  const ids = new Set(CG.assign.filter(a => a.group_id === g.id).map(a => a.student_id));
+  CG.sess.filter(x => x.group_id === g.id && x.student_id).forEach(x => ids.add(x.student_id));
+  const people = S.students.filter(s => ids.has(s.id)).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
+  const fNow = cgFac(cgFacIdAt(g, ISO_TODAY)), next = CG.moves.filter(m => m.group_id === g.id && m.effective > ISO_TODAY);
+  const now = people.filter(s => cgGroupAt(s.id, ISO_TODAY > r.start_date ? ISO_TODAY : r.start_date) === g.id).length;
+  const pend = people.reduce((n, s) => n + cols.filter(c => cgStatus(s.id, c) === "pending").length, 0);
+  const unassigned = roster.filter(s => !CG.assign.some(a => a.student_id === s.id)).length;
+  const md = d => { const x = new Date(d + "T00:00:00"); return `${x.toLocaleDateString("en-US", { weekday: "short" })}<br>${x.getMonth() + 1}/${x.getDate()}`; };
+  const colName = c => { const who = c.student_id ? S.students.find(s => s.id === c.student_id) : null; return who ? `${who.first_name} only` : ""; };
+  const cell = (s, c) => {
+    const st = cgStatus(s.id, c), a = cgRec(s.id, c);
+    if (st === "none") return `<td class="cg-c none" title="Not scheduled with this group on this date">—</td>`;
+    const [sym, lab] = CG_ST[st] || [st === "today" ? "•" : "", st === "today" ? "Today" : "Upcoming"];
+    const tip = [fmtDate(c.day), lab, a ? `${cgHrs(a.credited_hours)} h` : "", a && a.note ? a.note : ""].filter(Boolean).join(" · ");
+    return `<td class="cg-c ${st}${a && a.note ? " noted" : ""}" title="${esc(tip)}"${edit ? ` data-cgc="${esc(s.id)}|${c.id}" tabindex="0" role="button" aria-label="${esc(s.first_name + " " + s.last_name + ": " + tip)}"` : ""}>${sym}</td>`;
+  };
+  t.innerHTML = `${bar}
+    <section class="cg-head">
+      <div class="cg-hd"><div><h3>${esc(fNow ? fNow.name : "Facility")}</h3>
+        <p class="cg-addr">${esc(fNow ? fNow.address : "")}${fNow && fNow.phone ? ` · ${esc(fNow.phone)}` : ""}</p>
+        <p class="cg-meta">${esc(g.instructor || "Instructor to be added")} · ${esc(cgShift(g))} · ${cgHrs(g.hours)} h per shift${g.phone ? ` · ${esc(g.phone)}` : ""}</p>
+        ${next.map(m => `<p class="cg-next">${icon("calendar")} Moves to <b>${esc((cgFac(m.facility_id) || {}).name || "another facility")}</b> from ${esc(fmtDate(m.effective))}</p>`).join("")}</div>
+        ${edit ? lcDots('id="cg-more"', "Clinical group actions") : ""}</div>
+      <div class="cg-chips"><span>${now} ${now === 1 ? "student" : "students"}</span><span>${cols.length} ${mk ? "make-up" : "clinical"} ${cols.length === 1 ? "date" : "dates"}</span>${pend ? `<span class="warn">${pend} pending</span>` : ""}${admin && unassigned ? `<span class="warn">${unassigned} in this classroom not in a group yet</span>` : ""}</div>
+    </section>
+    ${!people.length ? `<div class="lc-empty"><b>No students in this group yet</b><p>${admin ? "Use ⋯ › Assign or transfer students." : "An admin assigns students to clinical groups."}</p></div>`
+    : !cols.length ? `<div class="lc-empty"><b>No ${mk ? "make-up" : "clinical"} dates yet</b><p>${edit ? `Use ⋯ › ${mk ? "Individual date adjustment to add a make-up date" : "Manage clinical dates"}.` : "Staff add the dates."}</p></div>`
+    : `<div class="cg-wrap"><table class="cg-tbl"><thead><tr><th class="cg-n" scope="col">Student</th>
+        ${cols.map(c => `<th scope="col" class="${c.day === ISO_TODAY ? "today" : ""}${c.student_id ? " solo" : ""}" title="${esc(fmtDate(c.day) + " · " + cgShift(c) + " · " + cgHrs(c.hours) + " h" + (c.student_id ? " · " + colName(c) : ""))}">${md(c.day)}${c.student_id ? `<small>${esc(colName(c))}</small>` : ""}</th>`).join("")}
+        <th scope="col" class="cg-h">Hours</th></tr></thead>
+      <tbody>${people.map(s => { const h = cgEarned(s.id), gNow = cgGroupAt(s.id, ISO_TODAY > r.start_date ? ISO_TODAY : r.start_date), moved = gNow && gNow !== g.id ? CG.groups.find(x => x.id === gNow) : null;
+        return `<tr><th scope="row" class="cg-n"><span>${esc(cgPerson(s))}</span>${moved ? `<small>Now in ${esc(cgGroupName(moved))}</small>` : s.student_code ? `<small>${esc(s.student_code)}</small>` : ""}</th>
+        ${cols.map(c => cell(s, c)).join("")}<td class="cg-h${h >= CG_NEED ? " done" : ""}"><b>${cgHrs(h)}</b>/${CG_NEED}</td></tr>`; }).join("")}</tbody></table></div>
+      <p class="cg-key">${Object.values(CG_ST).map(([s, l]) => `<span><b>${s}</b> ${l}</span>`).join("")}<span><b>—</b> Not scheduled</span> · Hours count every clinical date in this classroom.</p>`}`;
+  wire();
+  $("cg-g").onchange = e => { CG.gid = +e.target.value; cgRender(t, r); };
+  if (admin) { $("cg-fac").onclick = () => cgFacilities(r, t); $("cg-add").onclick = () => cgGroupDrawer(r, t, null); }
+  if (edit) $("cg-more").onclick = e => lcMenu(e.currentTarget, [
+    { label: "Manage clinical dates", run: () => cgDatesDrawer(r, t, g) },
+    { label: "Individual date adjustment", run: () => cgSoloDrawer(r, t, g) },
+    admin && "-",
+    admin && { label: "Assign or transfer students", run: () => cgAssignDrawer(r, t, g) },
+    admin && { label: "Schedule facility change", run: () => cgMoveDrawer(r, t, g) },
+    admin && { label: "Edit group settings", run: () => cgGroupDrawer(r, t, g) },
+    "-",
+    { label: "Daily sign-in sheets (coming in part 6)", off: true, run: () => {} },
+    admin && !CG.sess.some(x => x.group_id === g.id) && !CG.assign.some(a => a.group_id === g.id) && "-",
+    admin && !CG.sess.some(x => x.group_id === g.id) && !CG.assign.some(a => a.group_id === g.id) && { label: "Delete group", danger: true, run: async () => {
+      if (!await askConfirm({ title: "Delete this clinical group?", text: `${cgGroupName(g)} has no dates or students, so nothing else changes.`, ok: "Delete", danger: true })) return;
+      const { error } = await sb.from("lms_clinical_groups").delete().eq("id", g.id); if (error) return toast(errText(error));
+      await cgLoad(r, true); cgRender(t, r); toast("Group deleted."); } }]);
+  t.querySelectorAll("[data-cgc]").forEach(c => { const go = () => { const [sid, id] = c.dataset.cgc.split("|"); cgRecordDrawer(r, t, g, S.students.find(s => s.id === sid), CG.sess.find(x => x.id === +id)); };
+    c.onclick = go; c.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+}
+
+/* drawer shell shared by the clinical drawers */
+function cgDrawer(title, sub, body, okLabel) {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${esc(title)}</h2>${sub ? `<p>${esc(sub)}</p>` : ""}</div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off" onsubmit="return false">${body}</form>
+    <div class="df">${okLabel ? `<button class="primary" type="button" id="cg-ok">${esc(okLabel)}</button>` : ""}<button class="ghost" type="button" data-close="1">${okLabel ? "Cancel" : "Close"}</button><span class="err" id="save-err" hidden></span></div></div>`;
+  const fail = (m, b, l) => { const e = $("save-err"); e.hidden = !m; e.textContent = m || ""; if (b) { b.disabled = false; b.textContent = l; } };
+  return fail;
+}
+const cgShiftMins = (a, b) => { const [h1, m1] = a.split(":").map(Number), [h2, m2] = b.split(":").map(Number); return h2 * 60 + m2 - h1 * 60 - m1; };
+const cgCheckShift = (a, b, h) => !a || !b ? "Enter the shift's start and end." : cgShiftMins(a, b) <= 0 ? "The shift ends after it starts." : !(h > 0) ? "Hours must be more than 0." : h * 60 > cgShiftMins(a, b) ? "Hours can't be more than the shift's length." : "";
+
+/* facility directory */
+function cgFacilities(r, t, editId) {
+  const x = editId === "new" ? { name: "", address: "", phone: "", active: true } : editId ? cgFac(editId) : null;
+  const list = CG.fac.map(f => `<li class="cg-fl${f.active ? "" : " off"}"><div><b>${esc(f.name)}</b>${f.active ? "" : ` <span class="pill off">Inactive</span>`}<small>${esc(f.address)}${f.phone ? ` · ${esc(f.phone)}` : ""}</small></div><button type="button" class="lnk" data-cgfe="${f.id}">Edit</button></li>`).join("");
+  const form = x ? `<section><h3>${editId === "new" ? "Add facility" : "Edit facility"}</h3><div class="fg">
+      ${field("cf-name", "Facility name", x.name, "text", "w")}${field("cf-addr", "Full address", x.address, "text", "w")}${field("cf-phone", "Scheduling phone", x.phone || "", "tel")}
+      ${editId !== "new" ? `<label class="fd-chk"><input type="checkbox" id="cf-act"${x.active ? " checked" : ""}> Active (shown when adding groups)</label>` : ""}</div></section>` : "";
+  const fail = cgDrawer("Clinical facilities", "The directory every classroom uses", `${form}<section><h3>Directory <small>${CG.fac.length}</small></h3>${x ? "" : `<button type="button" class="ghost" id="cf-new">+ Add facility</button>`}<ul class="cg-flist">${list || `<li class="small-note">No facilities yet.</li>`}</ul></section>`, x ? "Save facility" : "");
+  document.querySelectorAll("[data-cgfe]").forEach(b => b.onclick = () => cgFacilities(r, t, +b.dataset.cgfe));
+  if ($("cf-new")) $("cf-new").onclick = () => cgFacilities(r, t, "new");
+  if (x) $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), row = { name: $("cf-name").value.trim(), address: $("cf-addr").value.trim(), phone: $("cf-phone").value.trim() || null };
+    if (!row.name || !row.address) return fail("Enter the facility name and full address.");
+    if ($("cf-act")) row.active = $("cf-act").checked;
+    b.disabled = true; b.textContent = "Saving…";
+    const { error } = editId === "new" ? await sb.from("lms_facilities").insert(row) : await sb.from("lms_facilities").update(row).eq("id", x.id);
+    if (error) return fail(/duplicate/i.test(error.message) ? "That facility is already in the directory." : errText(error), b, "Save facility");
+    await cgLoad(r, true); cgRender(t, r); cgFacilities(r, t); toast("Facility saved.");
+  };
+  setTimeout(() => { const f = $("cf-name"); if (f) f.focus(); }, 50);
+}
+
+/* add or edit a group */
+function cgGroupDrawer(r, t, g) {
+  const has = g && CG.sess.some(x => x.group_id === g.id);
+  const facs = CG.fac.filter(f => f.active || (g && f.id === g.facility_id));
+  if (!facs.length) { toast("Add a facility first."); return cgFacilities(r, t, "new"); }
+  const x = g || { facility_id: facs[0].id, instructor: "", shift_start: "07:00", shift_end: "15:30", hours: 8, phone: "" };
+  const fail = cgDrawer(g ? "Edit group settings" : "Add clinical group", r.name, `<section><div class="fg">
+      ${sel("cg-f", "Facility", x.facility_id, facs.map(f => [f.id, f.name]), "w")}
+      ${has ? `<p class="small-note w">This group has dates, so its facility is set. Use ⋯ › Schedule facility change instead.</p>` : ""}
+      ${field("cg-i", "Clinical instructor", x.instructor, "text", "w")}
+      ${field("cg-s", "Shift starts", (x.shift_start || "").slice(0, 5), "time")}${field("cg-e", "Shift ends", (x.shift_end || "").slice(0, 5), "time")}
+      ${field("cg-h", "Hours per shift", cgHrs(x.hours), "number")}${field("cg-p", "Instructor phone", x.phone || "", "tel")}
+      <p class="small-note w">Hours per shift are what a full day counts toward the ${CG_NEED} clinical hours (usually the shift minus the meal break).</p></div></section>`, g ? "Save" : "Add group");
+  if (has) $("cg-f").disabled = true;
+  $("cg-h").step = "0.25"; $("cg-h").min = "0.25";
+  $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), lbl = b.textContent, row = { instructor: $("cg-i").value.trim(), shift_start: $("cg-s").value, shift_end: $("cg-e").value, hours: num($("cg-h").value), phone: $("cg-p").value.trim() || null };
+    const bad = cgCheckShift(row.shift_start, row.shift_end, row.hours); if (bad) return fail(bad);
+    if (!has) row.facility_id = +$("cg-f").value;
+    b.disabled = true; b.textContent = "Saving…";
+    const res = g ? await sb.from("lms_clinical_groups").update(row).eq("id", g.id).select().single()
+      : await sb.from("lms_clinical_groups").insert({ ...row, classroom_id: r.id, sort: CG.groups.length + 1 }).select().single();
+    if (res.error) return fail(errText(res.error), b, lbl);
+    CG.gid = res.data.id; closeDrawer(); await cgLoad(r, true); cgRender(t, r); toast(g ? "Group saved." : "Group added.");
+  };
+}
+
+/* the group's clinical dates */
+function cgDatesDrawer(r, t, g) {
+  const rows = CG.sess.filter(x => x.group_id === g.id && !x.student_id);
+  const used = x => CG.att.some(a => a.session_id === x.id) || CG.sess.some(o => o.replaces === x.id);
+  const fail = cgDrawer("Manage clinical dates", cgGroupName(g), `<section><h3>Add a date</h3><div class="fg">
+      ${field("cd-d", "Date", "", "date")}${field("cd-h", "Hours", cgHrs(g.hours), "number")}
+      ${field("cd-s", "Shift starts", g.shift_start.slice(0, 5), "time")}${field("cd-e", "Shift ends", g.shift_end.slice(0, 5), "time")}
+      <label class="fd-chk w"><input type="checkbox" id="cd-mk"> Make-up date for the whole group</label>
+      <div class="w"><button type="button" class="ghost" id="cd-add">Add date</button> <button type="button" class="ghost" id="cd-sched">Add the Program Schedule's clinical days</button></div></div></section>
+    <section><h3>Dates <small>${rows.length}</small></h3><ul class="cg-dl">${rows.map(x => `<li><span><b>${esc(fmtDate(x.day))}</b> ${esc(cgShift(x))} · ${cgHrs(x.hours)} h${x.makeup ? ` <span class="pill">Make-up</span>` : ""}</span>
+      ${used(x) ? `<small>Has attendance</small>` : `<button type="button" class="lnk" data-cdx="${x.id}">Remove</button>`}</li>`).join("") || `<li class="small-note">No dates yet.</li>`}</ul></section>`, "");
+  $("cd-h").step = "0.25";
+  const again = async m => { await cgLoad(r, true); cgRender(t, r); cgDatesDrawer(r, t, CG.groups.find(x => x.id === g.id)); if (m) toast(m); };
+  $("cd-add").onclick = async () => {
+    const row = { group_id: g.id, day: $("cd-d").value, shift_start: $("cd-s").value, shift_end: $("cd-e").value, hours: num($("cd-h").value), makeup: $("cd-mk").checked };
+    if (!row.day) return fail("Pick a date.");
+    const bad = cgCheckShift(row.shift_start, row.shift_end, row.hours); if (bad) return fail(bad);
+    const { error } = await sb.from("lms_clinical_sessions").insert(row);
+    if (error) return fail(/duplicate/i.test(error.message) ? "That date and start time is already on the list." : errText(error));
+    again("Date added.");
+  };
+  $("cd-sched").onclick = async () => {
+    const b = $("cd-sched"); b.disabled = true;
+    const { data, error } = await sb.from("class_days").select("day, kind").eq("cohort_id", r.cohort_id).eq("track", r.track).in("kind", ["clin", "cmk"]).order("day");
+    b.disabled = false; if (error) return fail(errText(error));
+    const have = new Set(rows.map(x => x.day + "|" + x.shift_start.slice(0, 5)));
+    const add = (data || []).filter(d => !have.has(d.day + "|" + g.shift_start.slice(0, 5)))
+      .map(d => ({ group_id: g.id, day: d.day, shift_start: g.shift_start, shift_end: g.shift_end, hours: g.hours, makeup: d.kind === "cmk" }));
+    if (!add.length) return fail((data || []).length ? "All of the Program Schedule's clinical days are already here." : "The Program Schedule has no clinical days for this start date and schedule yet.");
+    if (!await askConfirm({ title: `Add ${add.length} clinical ${add.length === 1 ? "date" : "dates"}?`, text: `From the Program Schedule for ${fmtDate(r.start_date)} · ${LC_TRACK[r.track]}, ${cgShift(g)}, ${cgHrs(g.hours)} h each.`, ok: "Add dates" })) return;
+    const { error: e2 } = await sb.from("lms_clinical_sessions").insert(add);
+    if (e2) return fail(errText(e2));
+    again(`${add.length} ${add.length === 1 ? "date" : "dates"} added.`);
+  };
+  document.querySelectorAll("[data-cdx]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("lms_clinical_sessions").delete().eq("id", +b.dataset.cdx);
+    if (error) return fail(errText(error)); again("Date removed.");
+  });
+}
+
+/* one student's moved date or make-up date */
+function cgSoloDrawer(r, t, g) {
+  const ppl = S.students.filter(s => CG.assign.some(a => a.group_id === g.id && a.student_id === s.id)).sort((a, b) => cgPerson(a).localeCompare(cgPerson(b)));
+  if (!ppl.length) return toast("Assign students to this group first.");
+  const groupDates = CG.sess.filter(x => x.group_id === g.id && !x.student_id);
+  const mine = CG.sess.filter(x => x.group_id === g.id && x.student_id);
+  const fail = cgDrawer("Individual date adjustment", cgGroupName(g), `<section><div class="fg">
+      ${sel("cs-st", "Student", ppl[0].id, ppl.map(s => [s.id, cgPerson(s)]), "w")}
+      ${sel("cs-rep", "This replaces", "", [["", "Nothing (an extra make-up date)"], ...groupDates.map(x => [x.id, `${fmtDate(x.day)} · ${cgShift(x)}`])], "w")}
+      ${field("cs-d", "New date", "", "date")}${field("cs-h", "Hours", cgHrs(g.hours), "number")}
+      ${field("cs-s", "Shift starts", g.shift_start.slice(0, 5), "time")}${field("cs-e", "Shift ends", g.shift_end.slice(0, 5), "time")}
+      <label class="fd-chk w"><input type="checkbox" id="cs-mk" checked> Show under Make-up</label>
+      <p class="small-note w">A replaced date shows "—" for this student; the new date counts instead.</p></div></section>
+    <section><h3>Individual dates <small>${mine.length}</small></h3><ul class="cg-dl">${mine.map(x => { const s = S.students.find(y => y.id === x.student_id), o = CG.sess.find(y => y.id === x.replaces), used = CG.att.some(a => a.session_id === x.id);
+      return `<li><span><b>${esc(s ? cgPerson(s) : "Student")}</b> ${esc(fmtDate(x.day))} · ${esc(cgShift(x))}${o ? ` · replaces ${esc(fmtDate(o.day))}` : " · extra"}</span>${used ? `<small>Has attendance</small>` : `<button type="button" class="lnk" data-csx="${x.id}">Remove</button>`}</li>`; }).join("") || `<li class="small-note">None yet.</li>`}</ul></section>`, "Add date");
+  $("cs-h").step = "0.25";
+  $("cs-rep").onchange = () => { $("cs-mk").checked = !$("cs-rep").value; };
+  const again = async m => { await cgLoad(r, true); cgRender(t, r); cgSoloDrawer(r, t, CG.groups.find(x => x.id === g.id)); if (m) toast(m); };
+  $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), row = { group_id: g.id, student_id: $("cs-st").value, replaces: +$("cs-rep").value || null, day: $("cs-d").value, shift_start: $("cs-s").value, shift_end: $("cs-e").value, hours: num($("cs-h").value), makeup: $("cs-mk").checked };
+    if (!row.day) return fail("Pick the new date.");
+    const bad = cgCheckShift(row.shift_start, row.shift_end, row.hours); if (bad) return fail(bad);
+    b.disabled = true; b.textContent = "Saving…";
+    const { error } = await sb.from("lms_clinical_sessions").insert(row);
+    if (error) return fail(errText(error), b, "Add date");
+    again("Date added.");
+  };
+  document.querySelectorAll("[data-csx]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("lms_clinical_sessions").delete().eq("id", +b.dataset.csx);
+    if (error) return fail(errText(error)); again("Date removed.");
+  });
+}
+
+/* assign or transfer students into this group from a date */
+function cgAssignDrawer(r, t, g) {
+  const roster = lcRoster(r).sort((a, b) => cgPerson(a).localeCompare(cgPerson(b)));
+  const first = !CG.assign.length, def = first || ISO_TODAY < r.start_date ? r.start_date : ISO_TODAY;
+  const cur = s => { const id = cgGroupAt(s.id, "9999-12-31"); return id ? CG.groups.find(x => x.id === id) : null; };
+  const hist = CG.assign.filter(a => a.group_id === g.id).slice().reverse();
+  const fail = cgDrawer("Assign or transfer students", `Into ${cgGroupName(g)}`, `<section><div class="fg">
+      ${field("ca-d", "Effective from", def, "date")}
+      <p class="small-note w">Dates before this stay with the student's earlier group. Attendance already recorded on or after it blocks a transfer.</p></div>
+      <div class="cg-ck"><label class="fd-chk"><input type="checkbox" id="ca-all"> Select everyone not in a group yet</label>
+      ${roster.map(s => { const c = cur(s); return `<label class="fd-chk${c && c.id === g.id ? " off" : ""}"><input type="checkbox" data-cas="${esc(s.id)}"${c && c.id === g.id ? " disabled" : ""}> ${esc(cgPerson(s))} <small>${c ? (c.id === g.id ? "already here" : esc(cgGroupName(c))) : "not in a group"}</small></label>`; }).join("") || `<p class="small-note">No students in this classroom yet.</p>`}</div></section>
+    <section><h3>Assignment history <small>${hist.length}</small></h3><ul class="cg-dl">${hist.map(a => { const s = S.students.find(y => y.id === a.student_id);
+      return `<li><span><b>${esc(s ? cgPerson(s) : "Student")}</b> from ${esc(fmtDate(a.effective))}</span><button type="button" class="lnk" data-cax="${a.id}">Remove</button></li>`; }).join("") || `<li class="small-note">None yet.</li>`}</ul></section>`, "Assign");
+  $("ca-all").onchange = e => document.querySelectorAll("[data-cas]").forEach(c => { if (!c.disabled && !cur(S.students.find(s => s.id === c.dataset.cas))) c.checked = e.target.checked; });
+  const again = async m => { await cgLoad(r, true); cgRender(t, r); cgAssignDrawer(r, t, CG.groups.find(x => x.id === g.id)); if (m) toast(m); };
+  $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), day = $("ca-d").value, ids = [...document.querySelectorAll("[data-cas]:checked")].map(c => c.dataset.cas);
+    if (!day) return fail("Pick the effective date."); if (!ids.length) return fail("Tick at least one student.");
+    b.disabled = true; b.textContent = "Saving…";
+    const { error } = await sb.from("lms_clinical_assign").insert(ids.map(id => ({ classroom_id: r.id, student_id: id, group_id: g.id, effective: day })));
+    if (error) return fail(/duplicate/i.test(error.message) ? "A student already has an assignment starting that day. Remove it first or pick another date." : errText(error), b, "Assign");
+    again(`${ids.length} ${ids.length === 1 ? "student" : "students"} assigned.`);
+  };
+  document.querySelectorAll("[data-cax]").forEach(b => b.onclick = async () => {
+    if (!await askConfirm({ title: "Remove this assignment?", text: "The student goes back to their earlier group from that date (or to no group).", ok: "Remove", danger: true })) return;
+    const { error } = await sb.from("lms_clinical_assign").delete().eq("id", +b.dataset.cax);
+    if (error) return toast(errText(error)); again("Assignment removed.");
+  });
+}
+
+/* move the group to another facility from a date */
+function cgMoveDrawer(r, t, g) {
+  const facs = CG.fac.filter(f => f.active), list = CG.moves.filter(m => m.group_id === g.id);
+  const fail = cgDrawer("Schedule facility change", cgGroupName(g), `<section><div class="fg">
+      ${sel("cm-f", "New facility", "", facs.map(f => [f.id, f.name]), "w")}${field("cm-d", "Effective from", ISO_TODAY, "date")}
+      <p class="small-note w">Dates before this keep the current facility. Recorded attendance always keeps the facility of its day.</p></div></section>
+    <section><h3>Scheduled changes <small>${list.length}</small></h3><ul class="cg-dl">${list.map(m => `<li><span><b>${esc((cgFac(m.facility_id) || {}).name || "Facility")}</b> from ${esc(fmtDate(m.effective))}</span><button type="button" class="lnk" data-cmx="${m.id}">Cancel</button></li>`).join("") || `<li class="small-note">None.</li>`}</ul></section>`, "Schedule change");
+  const again = async m => { await cgLoad(r, true); cgRender(t, r); cgMoveDrawer(r, t, CG.groups.find(x => x.id === g.id)); if (m) toast(m); };
+  $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), row = { group_id: g.id, facility_id: +$("cm-f").value, effective: $("cm-d").value };
+    if (!row.effective) return fail("Pick the effective date.");
+    if (row.facility_id === cgFacIdAt(g, row.effective)) return fail("The group is already at that facility on that date.");
+    b.disabled = true; b.textContent = "Saving…";
+    const { error } = await sb.from("lms_clinical_moves").insert(row);
+    if (error) return fail(/duplicate/i.test(error.message) ? "There's already a change on that date. Cancel it first." : errText(error), b, "Schedule change");
+    again("Facility change scheduled.");
+  };
+  document.querySelectorAll("[data-cmx]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("lms_clinical_moves").delete().eq("id", +b.dataset.cmx);
+    if (error) return fail(errText(error)); again("Facility change cancelled.");
+  });
+}
+
+/* one student's record on one date */
+function cgRecordDrawer(r, t, g, s, c) {
+  if (!s || !c) return;
+  const a = cgRec(s.id, c), st0 = a ? a.status : "pending", f = a ? cgFac(a.facility_id) : cgFac(cgFacIdAt(g, c.day));
+  const fail = cgDrawer(`${s.first_name} ${s.last_name}`, `${fmtDate(c.day)} · ${cgShift(c)} · ${f ? f.name : ""}${a && a.instructor ? " · " + a.instructor : g.instructor ? " · " + g.instructor : ""}`, `<section><div class="fg">
+      <div class="f w"><span class="lbl">Status</span><div class="cg-rad" role="radiogroup">${["pending", "present", "partial", "absent", "excused"].map(k => `<label><input type="radio" name="cr-st" value="${k}"${k === st0 ? " checked" : ""}> ${CG_ST[k][1]}</label>`).join("")}</div></div>
+      ${field("cr-h", `Credited hours (up to ${cgHrs(c.hours)})`, a ? cgHrs(a.credited_hours) : cgHrs(c.hours), "number")}
+      <div class="f w"><label for="cr-n">Note</label><textarea id="cr-n" rows="3" placeholder="Optional, e.g. left at 12:00 for an appointment">${esc(a && a.note ? a.note : "")}</textarea></div>
+      ${a ? `<p class="small-note w">Last marked by ${esc(a.marked_by)} on ${esc(new Date(a.marked_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }))}.</p>` : c.day > ISO_TODAY ? `<p class="small-note w">This date hasn't happened yet.</p>` : ""}</div></section>`, "Save");
+  const h = $("cr-h"); h.step = "0.25"; h.min = "0"; h.max = String(c.hours);
+  const sync = () => { const k = document.querySelector("[name=cr-st]:checked").value;
+    h.disabled = k !== "partial"; if (k === "present") h.value = cgHrs(c.hours); else if (k !== "partial") h.value = "0"; else if (!(num(h.value) > 0) || num(h.value) >= num(c.hours)) h.value = ""; };
+  document.querySelectorAll("[name=cr-st]").forEach(x => x.onchange = sync); sync();
+  $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), k = document.querySelector("[name=cr-st]:checked").value, hrs = num(h.value), note = $("cr-n").value.trim() || null;
+    if (k === "partial" && !(hrs > 0 && hrs < num(c.hours))) return fail(`Partial hours are more than 0 and less than ${cgHrs(c.hours)}.`);
+    b.disabled = true; b.textContent = "Saving…";
+    const res = k === "pending" ? (a ? await sb.from("lms_clinical_att").delete().eq("id", a.id) : { error: null })
+      : a ? await sb.from("lms_clinical_att").update({ status: k, credited_hours: hrs, note }).eq("id", a.id)
+      : await sb.from("lms_clinical_att").insert({ session_id: c.id, student_id: s.id, status: k, credited_hours: hrs, note });
+    if (res.error) return fail(errText(res.error), b, "Save");
+    closeDrawer(); await cgLoad(r, true); cgRender(t, r); toast("Saved.");
+  };
+}
+
 /* ---------------- one classroom ---------------- */
 function lcOpenRoom(id) { LC.room = id; S.page = "classroom"; try { localStorage.setItem("calace.lcroom", String(id)); localStorage.setItem("calace.program", "classroom"); } catch (e) {} render(); routeAnim(); }
 // Point the existing LMS tools (Attendance, Grades, Program Materials) at this classroom's start date and schedule.
@@ -4125,9 +4471,9 @@ async function renderClassroom() {
   if (LC.tab === "members") return lcMembersTab(t, r, roster);
   if (LC.tab === "hub") return lhRender(t, { classroom_id: r.id }, () => { if (S.page === "classroom") renderClassroom(); });
   if (LC.tab === "feed") return fdRender(t, r);
+  if (LC.tab === "attendance") return cgRender(t, r);
   const soon = (title, text, btn, page) => `<div class="lc-empty"><b>${title}</b><p>${text}</p>${btn ? `<button type="button" class="ghost" data-lcuse="${page}">${btn}</button>` : ""}</div>`;
-  t.innerHTML = LC.tab === "attendance" ? soon("Attendance for this classroom", `Theory, Clinicals and Make-up for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. Clinical groups and facilities move in here in part 4.`, pageAllowed("attendance") ? "Open attendance" : "", "attendance")
-    : soon("Scores for this classroom", `Module quizzes and the final exam for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. The Complete Gradebook moves in here in part 8.`, pageAllowed("grades") ? "Open grades" : "", "grades");
+  t.innerHTML = soon("Scores for this classroom", `Module quizzes and the final exam for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. The Complete Gradebook moves in here in part 8.`, pageAllowed("grades") ? "Open grades" : "", "grades");
   t.querySelectorAll("[data-lcuse]").forEach(b => b.onclick = () => lcUseRoom(r, b.dataset.lcuse));
 }
 async function lcMembersTab(t, r, roster) {
