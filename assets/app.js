@@ -170,6 +170,8 @@ try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(
 const $ = id => document.getElementById(id);
 // Line icons for the sidebar (24px grid, drawn with currentColor).
 const ICONS = {
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M5 20h14"/>',
   play: '<circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/>',
   home: '<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/>',
   laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19.5h20"/>',
@@ -3818,6 +3820,278 @@ function lcRoomDrawer(_, from) {
   };
 }
 
+/* ---------------- Class Feed (LMS v2 part 3) ----------------
+   Posts, announcements (pin to the top), comments and threaded replies for one classroom.
+   Comments take emoji, a sticker or GIF (built-in set in assets/feed/), photos and @mentions of classmates.
+   Files live in the private "materials" bucket under lms/feed/c<classroom>/. Removing keeps the entry as "removed". */
+const FD = { room: null, rows: null, missing: false, drafts: {}, open: new Set(), urls: {}, urlsAt: 0 };
+const FEED_MEDIA = {
+  sticker: [["great-job", "Great job"], ["you-got-this", "You got this"], ["nice-work", "Nice work"], ["high-five", "High five"], ["study-time", "Study time"], ["well-done", "Well done"]],
+  gif: [["thank-you", "Thank you"], ["lets-go", "Let's go!"], ["congrats", "Congrats!"], ["good-luck", "Good luck"], ["nice", "Nice!"], ["wow", "Wow!"]] };
+const FEED_EMOJI = [["😀", "Smile"], ["😂", "Laugh"], ["😊", "Happy"], ["❤️", "Heart"], ["👍", "Thumbs up"], ["👏", "Clap"], ["🙌", "Celebrate"], ["🎉", "Party"],
+  ["🙏", "Thank you"], ["✅", "Check"], ["💡", "Idea"], ["💪", "Strong"], ["🩺", "Stethoscope"], ["📚", "Books"], ["🤔", "Thinking"], ["👀", "Eyes"]];
+const FD_IMG = /^image\/(png|jpe?g|webp|gif)$/i;
+const fdMediaSrc = m => { const [k, s] = String(m || "").split(":"); return FEED_MEDIA[k] && FEED_MEDIA[k].some(x => x[0] === s) ? `assets/feed/${k}-${s}.${k === "gif" ? "gif" : "png"}` : ""; };
+const fdMediaName = m => { const [k, s] = String(m || "").split(":"); return ((FEED_MEDIA[k] || []).find(x => x[0] === s) || [0, ""])[1]; };
+const fdSize = n => !n ? "" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const fdInitials = s => String(s || "?").replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean).map(w => w[0]).slice(0, 2).join("").toUpperCase() || "?";
+const fdNames = r => [...new Set(lcRoster(r).map(s => `${s.first_name} ${s.last_name}`.trim()).filter(Boolean))];
+const fdLinkLabel = u => { try { const h = new URL(u).hostname.replace(/^www\./, ""); return /(^|\.)youtu\.?be/.test(h) ? "YouTube" : /^(drive|docs)\.google\./.test(h) ? "Google Drive" : h; } catch (e) { return u; } };
+function fdWhen(s) {
+  const d = new Date(s), now = new Date(), m = (now - d) / 6e4;
+  if (m < 1) return "Just now"; if (m < 60) return `${Math.floor(m)} min ago`;
+  if (d.toDateString() === now.toDateString()) return `Today ${fmtTime(s)}`;
+  return d.toLocaleString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}), hour: "numeric", minute: "2-digit" });
+}
+// Basic formatting: **bold**, *italic*, __underline__, "- " bullet lines, web links and @mentions of classmates.
+function fdFormat(text, names) {
+  const inline = s => esc(s).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_\n]+)__/g, "<u>$1</u>").replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+    .replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  const out = []; let list = [];
+  for (const line of String(text || "").split("\n")) {
+    if (/^- /.test(line)) { list.push(`<li>${inline(line.slice(2))}</li>`); continue; }
+    if (list.length) { out.push(`<ul>${list.join("")}</ul>`); list = []; }
+    if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list.length) out.push(`<ul>${list.join("")}</ul>`);
+  let html = out.join("");
+  const ns = (names || []).map(esc).sort((a, b) => b.length - a.length);
+  if (ns.length && html.includes("@")) html = html.replace(new RegExp("@(?:" + ns.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?![\\p{L}\\p{M}0-9])", "gu"), m => `<span class="fd-at">${m}</span>`);
+  return html;
+}
+async function fdLoad(r, force) {
+  if (!force && FD.room === r.id && FD.rows) return;
+  const { data, error } = await sb.from("lms_feed").select("*").eq("classroom_id", r.id).order("created_at").order("id");
+  FD.missing = !!error; FD.rows = data || [];
+  if (FD.room !== r.id) { FD.drafts = {}; FD.open = new Set(); }
+  FD.room = r.id;
+}
+// Photos are private: fill in one-hour links after drawing.
+async function fdSign(t) {
+  if (Date.now() - FD.urlsAt > 50 * 6e4) { FD.urls = {}; FD.urlsAt = Date.now(); }
+  const imgs = [...t.querySelectorAll("img[data-fdpath]")], need = [...new Set(imgs.map(i => i.dataset.fdpath).filter(p => !FD.urls[p]))];
+  if (need.length) { const { data } = await sb.storage.from("materials").createSignedUrls(need, 3600); (data || []).forEach(x => { if (x.signedUrl && x.path) FD.urls[x.path] = x.signedUrl; }); }
+  imgs.forEach(i => { const u = FD.urls[i.dataset.fdpath]; if (u && i.src !== u) i.src = u; });
+}
+async function fdOpenFile(path) {
+  const win = window.open("", "_blank");
+  const { data, error } = await sb.storage.from("materials").createSignedUrl(path, 3600);
+  if (error || !data) { if (win) win.close(); return toast(errText(error || new Error("Couldn't open the file."))); }
+  if (win) win.location = data.signedUrl; else window.open(data.signedUrl, "_blank", "noopener");
+}
+async function fdUpload(r, files) {
+  const done = [];
+  try {
+    for (const f of files) {
+      const path = `lms/feed/c${r.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${f.name.replace(/[^\w.\-]+/g, "_").slice(-60)}`;
+      const up = await sb.storage.from("materials").upload(path, f, { contentType: f.type || "application/octet-stream" }); if (up.error) throw up.error;
+      done.push({ path, name: f.name, size: f.size, type: f.type || "" });
+    }
+    return done;
+  } catch (e) { if (done.length) await sb.storage.from("materials").remove(done.map(x => x.path)); throw e; }
+}
+function fdAttach(x) {
+  const links = (x.links || []).filter(u => /^https?:\/\//i.test(u)), files = x.files || [], media = fdMediaSrc(x.media);
+  const pics = files.filter(f => FD_IMG.test(f.type || "")), docs = files.filter(f => !FD_IMG.test(f.type || ""));
+  if (!links.length && !files.length && !media) return "";
+  return `${media ? `<img class="fd-media" src="${media}" alt="${esc(fdMediaName(x.media))}" width="148" height="82">` : ""}
+    ${pics.length ? `<div class="fd-pics">${pics.map(f => `<button type="button" class="fd-pic" data-fdfile="${esc(f.path)}" aria-label="Open photo ${esc(f.name)}"><img data-fdpath="${esc(f.path)}" alt="${esc(f.name)}"></button>`).join("")}</div>` : ""}
+    ${links.length || docs.length ? `<ul class="fd-files">${links.map(u => { const l = fdLinkLabel(u);
+      return `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${icon(l === "YouTube" ? "play" : l === "Google Drive" ? "folder" : "link")}<span>${esc(l)}</span><small>${esc(u.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 48))}</small></a></li>`; }).join("")}
+      ${docs.map(f => `<li><button type="button" data-fdfile="${esc(f.path)}">${icon("file")}<span>${esc(f.name)}</span><small>${fdSize(f.size)}</small></button></li>`).join("")}</ul>` : ""}`;
+}
+function fdComposer(postId, replyTo) {
+  const k = `${postId}:${replyTo || 0}`, d = FD.drafts[k] || (FD.drafts[k] = { text: "", files: [], media: null, err: "" });
+  const label = replyTo ? "Write a reply" : "Add a class comment";
+  return `<form class="fd-comp" data-fdk="${k}" novalidate><span class="fd-av" aria-hidden="true">${esc(fdInitials(S.me.full_name || S.me.email))}</span>
+    <div class="fd-ed"><textarea rows="1" aria-label="${label}" placeholder="${label}… Type @ to mention">${esc(d.text)}</textarea>
+      <ul class="fd-atl" role="listbox" aria-label="Mention a classmate" hidden></ul>
+      <div class="fd-tools" role="group" aria-label="Add to your ${replyTo ? "reply" : "comment"}">
+        <button type="button" data-fdpick="emoji" aria-label="Emoji" title="Emoji" aria-expanded="false">☺</button>
+        <button type="button" data-fdpick="sticker" aria-label="Stickers" title="Stickers" aria-expanded="false">✦</button>
+        <button type="button" data-fdpick="gif" aria-label="GIFs" title="GIFs" aria-expanded="false"><span class="fd-gif">GIF</span></button>
+        <button type="button" class="fd-cam" data-fdcam aria-label="Add photo" title="Add photo">${icon("camera")}</button>
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div>
+      <div class="fd-picker" hidden></div>
+      ${d.media || d.files.length ? `<div class="fd-pend">${d.media ? `<span><img src="${fdMediaSrc(d.media)}" alt="${esc(fdMediaName(d.media))}"><button type="button" class="lnk" data-fdunmedia>Remove</button></span>` : ""}${d.files.map((f, i) => `<span><img src="${f.preview}" alt="${esc(f.file.name)}"><button type="button" class="lnk" data-fdunfile="${i}">Remove</button></span>`).join("")}</div>` : ""}
+      ${d.err ? `<p class="err" role="alert">${esc(d.err)}</p>` : ""}
+    </div><button type="submit" class="primary fd-send">${replyTo ? "Reply" : "Send"}</button></form>`;
+}
+function fdPicker(panel, kind, q) {
+  const list = kind === "emoji" ? FEED_EMOJI.map(([e, l]) => `<button type="button" class="fd-emo" data-fdemo="${e}" aria-label="${l}" title="${l}">${e}</button>`)
+    : FEED_MEDIA[kind].filter(([, n]) => n.toLowerCase().includes(String(q || "").trim().toLowerCase())).map(([s, n]) => `<button type="button" class="fd-mc" data-fdmedia="${kind}:${s}" aria-label="${esc(n)}" title="${esc(n)}"><img src="${fdMediaSrc(kind + ":" + s)}" alt="" width="74" height="41"></button>`);
+  return list.join("") || `<p class="small-note">No ${kind === "gif" ? "GIFs" : "stickers"} match.</p>`;
+}
+async function fdRender(t, r) {
+  if (FD.room !== r.id || !FD.rows) { t.innerHTML = `<p class="small-note">Loading…</p>`; await fdLoad(r); if (!t.isConnected) return; }
+  if (FD.missing) { t.innerHTML = `<div class="lc-empty"><b>The Class Feed isn't set up yet.</b><p>Run the Class Feed SQL (migration 54) in Supabase, then reload.</p></div>`; return; }
+  const ed = can("training", 2), names = fdNames(r), again = () => { if (t.isConnected) fdRender(t, r); };
+  const posts = FD.rows.filter(x => !x.post_id).sort((a, b) => (b.pinned - a.pinned) || String(b.created_at).localeCompare(String(a.created_at)));
+  const kids = id => FD.rows.filter(x => x.post_id === id);
+  const av = x => `<span class="fd-av${x.author_kind === "student" ? " stu" : ""}" aria-hidden="true">${esc(fdInitials(x.author_name || x.author_email))}</span>`;
+  const gone = x => `${x.post_id ? "Comment" : x.kind === "announcement" ? "Announcement" : "Post"} removed${x.removed_by && x.removed_by !== x.author_email ? " by a moderator" : ""}`;
+  const dots = x => ed ? lcDots(`data-fdm="${x.id}"`, `${x.post_id ? "Comment" : "Post"} actions`) : "";
+  const comment = (post, c) => c.removed_at ? `<div class="fd-c fd-gone"><small>${gone(c)}</small>${dots(c)}</div>`
+    : `<div class="fd-c">${av(c)}<div class="fd-cb"><div class="fd-ch"><span><b>${esc(c.author_name || c.author_email)}</b>${c.author_kind === "student" ? ` <span class="pill">Student</span>` : ""} <small>${esc(fdWhen(c.created_at))}${c.edited_at ? " · Edited" : ""}</small></span>${dots(c)}</div>
+      ${c.body ? `<div class="fd-body">${fdFormat(c.body, names)}</div>` : ""}${fdAttach(c)}
+      ${ed && !post.removed_at ? `<button type="button" class="lnk fd-rep" data-fdreply="${c.id}" aria-expanded="${FD.open.has(c.id)}">${FD.open.has(c.id) ? "Cancel reply" : "Reply"}</button>` : ""}
+      ${ed && !post.removed_at && FD.open.has(c.id) ? fdComposer(post.id, c.id) : ""}</div></div>`;
+  const branch = (post, c) => { const ch = kids(post.id).filter(y => y.reply_to === c.id); return comment(post, c) + (ch.length ? `<div class="fd-kids">${ch.map(y => branch(post, y)).join("")}</div>` : ""); };
+  const card = x => { const cs = kids(x.id), live = cs.filter(c => !c.removed_at).length;
+    return `<article class="fd-post${x.kind === "announcement" ? " ann" : ""}${x.pinned ? " pin" : ""}">
+      <div class="fd-head">${av(x)}<div class="fd-who"><span><b>${esc(x.author_name || x.author_email)}</b>${x.author_kind === "student" ? ` <span class="pill">Student</span>` : ""}${x.kind === "announcement" ? ` <span class="pill go">Announcement</span>` : ""}${x.pinned ? ` <span class="pill ok">Pinned</span>` : ""}</span>
+        <small>${esc(fdWhen(x.created_at))}${x.edited_at ? " · Edited" : ""}</small></div>${dots(x)}</div>
+      ${x.removed_at ? `<p class="small-note fd-gone">${gone(x)}</p>` : `<div class="fd-body">${fdFormat(x.body, names)}</div>${fdAttach(x)}`}
+      <div class="fd-thread">${live ? `<p class="fd-count">${live} ${live === 1 ? "comment" : "comments"}</p>` : ""}
+        ${cs.filter(c => !c.reply_to).map(c => branch(x, c)).join("")}
+        ${ed && !x.removed_at ? fdComposer(x.id, null) : ""}</div></article>`; };
+  t.innerHTML = `<div class="fd">
+    <div class="lh-bar"><h3>Class Feed</h3><div class="lc-actions">${ed ? `<button type="button" class="ghost" id="fd-new">+ Create Post</button><button type="button" class="primary" id="fd-ann">+ Announcement</button>` : ""}</div></div>
+    <p class="small-note">Only this classroom's students and staff with Attendance &amp; exams access see this feed. Students join in once LMS v2 is released; the Student Portal's Announcements page stays separate.</p>
+    ${posts.length ? posts.map(card).join("") : `<div class="lc-empty"><b>No posts yet.</b><p>${ed ? "Share a welcome announcement or the first post with this classroom." : "Posts and announcements for this classroom show here."}</p></div>`}</div>`;
+  fdSign(t);
+  t.querySelectorAll("[data-fdfile]").forEach(b => b.onclick = () => fdOpenFile(b.dataset.fdfile));
+  if (!ed) return;
+  $("fd-new").onclick = () => fdPostDrawer(r, "post", null, again);
+  $("fd-ann").onclick = () => fdPostDrawer(r, "announcement", null, again);
+  t.querySelectorAll("[data-fdm]").forEach(b => b.onclick = () => lcMenu(b, fdMenu(r, FD.rows.find(x => x.id === +b.dataset.fdm), again)));
+  t.querySelectorAll("[data-fdreply]").forEach(b => b.onclick = () => { const id = +b.dataset.fdreply; FD.open.has(id) ? FD.open.delete(id) : FD.open.add(id); again();
+    if (FD.open.has(id)) setTimeout(() => { const f = t.querySelector(`form[data-fdk$=":${id}"] textarea`); if (f) f.focus(); }, 0); });
+  t.querySelectorAll("form.fd-comp").forEach(f => fdWireComposer(f, r, names, again));
+}
+function fdWireComposer(f, r, names, again) {
+  const k = f.dataset.fdk, [postId, replyTo] = k.split(":").map(Number), d = FD.drafts[k];
+  const ta = f.querySelector("textarea"), atl = f.querySelector(".fd-atl"), panel = f.querySelector(".fd-picker"), pick = f.querySelector('input[type="file"]');
+  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(220, ta.scrollHeight) + "px"; }; grow();
+  const tok = () => { const end = ta.selectionStart == null ? ta.value.length : ta.selectionStart, m = /(?:^|\s)@([\p{L}\p{M}0-9'’-]*(?: [\p{L}\p{M}0-9'’-]*)?)$/u.exec(ta.value.slice(0, end)); return m ? { start: end - m[1].length - 1, end, q: m[1].toLowerCase() } : null; };
+  const mention = () => { const x = tok(), hits = x ? names.filter(n => n.toLowerCase().includes(x.q)).slice(0, 8) : [];
+    atl.hidden = !hits.length; atl.innerHTML = hits.map(n => `<li><button type="button" data-fdname="${esc(n)}">@${esc(n)}</button></li>`).join("");
+    atl.querySelectorAll("[data-fdname]").forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => { const y = tok(); if (!y) return; ta.setRangeText("@" + b.dataset.fdname + " ", y.start, y.end, "end"); d.text = ta.value; atl.hidden = true; ta.focus(); }; }); };
+  ta.oninput = () => { d.text = ta.value; d.err = ""; grow(); mention(); };
+  ta.onclick = mention;
+  ta.onkeydown = e => { if (e.key === "Escape" && !atl.hidden) { e.preventDefault(); atl.hidden = true; } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); f.requestSubmit(); } };
+  f.querySelectorAll("[data-fdpick]").forEach(b => b.onclick = () => {
+    const kind = b.dataset.fdpick, same = !panel.hidden && panel.dataset.kind === kind;
+    f.querySelectorAll("[data-fdpick]").forEach(y => y.setAttribute("aria-expanded", String(!same && y === b)));
+    panel.hidden = same; if (same) return; panel.dataset.kind = kind;
+    panel.innerHTML = `<div class="fd-ph"><b>${{ emoji: "Emoji", sticker: "Stickers", gif: "GIFs" }[kind]}</b><button type="button" class="x" aria-label="Close picker">×</button></div>
+      ${kind === "gif" ? `<input type="search" class="fd-gs" aria-label="Search GIFs" placeholder="Search GIFs">` : ""}<div class="fd-pc">${fdPicker(panel, kind, "")}</div>`;
+    const wire = () => {
+      panel.querySelectorAll("[data-fdemo]").forEach(e => e.onclick = () => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart; ta.setRangeText(e.dataset.fdemo, s, ta.selectionEnd == null ? s : ta.selectionEnd, "end"); d.text = ta.value; ta.focus(); });
+      panel.querySelectorAll("[data-fdmedia]").forEach(e => e.onclick = () => { d.media = e.dataset.fdmedia; d.err = ""; again(); });
+    };
+    panel.querySelector(".x").onclick = () => { panel.hidden = true; b.setAttribute("aria-expanded", "false"); b.focus(); };
+    const gs = panel.querySelector(".fd-gs"); if (gs) { gs.oninput = () => { panel.querySelector(".fd-pc").innerHTML = fdPicker(panel, kind, gs.value); wire(); }; gs.focus(); }
+    wire();
+  });
+  f.querySelector("[data-fdcam]").onclick = () => pick.click();
+  pick.onchange = () => {
+    const files = [...pick.files]; pick.value = ""; if (!files.length) return;
+    if (files.some(x => !FD_IMG.test(x.type) || x.size > 10485760) || files.length + d.files.length > 4) { d.err = "Add up to 4 photos (JPG, PNG, WebP or GIF), 10 MB each."; return again(); }
+    files.forEach(x => d.files.push({ file: x, preview: URL.createObjectURL(x) })); d.err = ""; again();
+  };
+  const un = f.querySelector("[data-fdunmedia]"); if (un) un.onclick = () => { d.media = null; again(); };
+  f.querySelectorAll("[data-fdunfile]").forEach(b => b.onclick = () => { const [x] = d.files.splice(+b.dataset.fdunfile, 1); if (x) URL.revokeObjectURL(x.preview); again(); });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const body = ta.value.trim(), btn = f.querySelector(".fd-send");
+    if (!body && !d.files.length && !d.media) { d.err = "Write something, or add a photo, sticker or GIF."; return again(); }
+    btn.disabled = true; btn.textContent = "Sending…";
+    let up = [];
+    try {
+      up = await fdUpload(r, d.files.map(x => x.file));
+      const { error } = await sb.from("lms_feed").insert({ classroom_id: r.id, post_id: postId, reply_to: replyTo || null, kind: "comment", body, files: up, media: d.media });
+      if (error) throw error;
+      d.files.forEach(x => URL.revokeObjectURL(x.preview)); delete FD.drafts[k]; if (replyTo) FD.open.delete(replyTo);
+      await fdLoad(r, true); again();
+    } catch (err) { if (up.length) await sb.storage.from("materials").remove(up.map(x => x.path)); d.text = ta.value; d.err = errText(err); again(); }
+  };
+}
+function fdMenu(r, x, again) {
+  const mine = String(x.author_email || "").toLowerCase() === String(S.me.email || "").toLowerCase(), what = x.post_id ? "comment" : x.kind === "announcement" ? "announcement" : "post";
+  const save = async (patch, msg) => { const { error } = await sb.from("lms_feed").update(patch).eq("id", x.id); if (error) return toast(errText(error)); await fdLoad(r, true); again(); toast(msg); };
+  if (x.removed_at) return [{ label: "Restore", run: () => save({ removed_at: null }, "Restored.") }];
+  const items = [];
+  if (x.kind === "announcement") items.push({ label: x.pinned ? "Unpin" : "Pin to the top", run: () => save({ pinned: !x.pinned }, x.pinned ? "Unpinned." : "Pinned to the top.") });
+  if (mine) items.push({ label: "Edit", run: () => x.post_id ? fdEditComment(r, x, again) : fdPostDrawer(r, x.kind, x, again) });
+  if (items.length) items.push("-");
+  items.push({ label: mine ? `Delete ${what}` : `Remove ${what} (moderate)`, danger: true, run: async () => {
+    if (!(await askConfirm({ title: mine ? `Delete this ${what}?` : `Remove ${x.author_name || "this person"}'s ${what}?`, text: `It shows as "${what} removed"${x.post_id ? "" : " and takes no new comments"}. Replies stay. Staff can restore it from its ⋯ menu.`, ok: mine ? "Delete" : "Remove", danger: true }))) return;
+    save({ removed_at: new Date().toISOString() }, "Removed."); } });
+  return items;
+}
+async function fdEditComment(r, x, again) {
+  const v = await askText({ title: "Edit comment", label: "Comment", value: x.body, rows: 4, ok: "Save", required: !(x.media || (x.files || []).length), need: "Write something." });
+  if (v == null || v === x.body) return;
+  const { error } = await sb.from("lms_feed").update({ body: v }).eq("id", x.id); if (error) return toast(errText(error));
+  await fdLoad(r, true); again(); toast("Saved.");
+}
+function fdPostDrawer(r, kind, x, again) {
+  const ann = kind === "announcement", what = ann ? "announcement" : "post";
+  const st = { links: x ? [...(x.links || [])] : [], keep: x ? [...(x.files || [])] : [], add: [] };
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${x ? `Edit ${what}` : ann ? "New announcement" : "Create post"}</h2><p>${esc(r.name)} · everyone in this classroom</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off"><section><div class="fg">
+      <div class="f w"><label for="fd-msg">Message</label>
+        <div class="fd-fmt" role="group" aria-label="Text formatting">${[["bold", "<b>B</b>", "Bold"], ["italic", "<i>I</i>", "Italic"], ["underline", "<u>U</u>", "Underline"], ["list", "•", "Bullet list"], ["clear", "T̸", "Clear formatting"]]
+          .map(([k, h, l]) => `<button type="button" data-fdfmt="${k}" title="${l}" aria-label="${l}">${h}</button>`).join("")}</div>
+        <textarea id="fd-msg" rows="7" placeholder="Write your ${what}…">${esc(x ? x.body : "")}</textarea></div>
+      <div class="f w"><span class="lbl">Attach</span><div class="fd-attach">
+        <button type="button" class="ghost" data-fdsrc="Google Drive">${icon("folder")} Google Drive</button>
+        <button type="button" class="ghost" data-fdsrc="YouTube">${icon("play")} YouTube</button>
+        <button type="button" class="ghost" data-fdsrc="Web">${icon("link")} Link</button>
+        <button type="button" class="ghost" id="fd-upb">${icon("upload")} Upload file</button><input type="file" id="fd-up" multiple hidden></div></div>
+      <div class="f w" id="fd-urlf" hidden><label for="fd-url" id="fd-urll">Link</label><div class="fd-urlrow"><input id="fd-url" type="url" placeholder="https://"><button type="button" class="ghost" id="fd-urladd">Add</button></div></div>
+      <ul class="fd-att w" id="fd-att"></ul>
+      ${ann && !x ? `<label class="fd-chk w"><input type="checkbox" id="fd-pin"> Pin to the top of the feed</label>` : ""}
+      <details class="fd-pvw w"><summary>Preview</summary><div id="fd-pv" class="fd-body"></div></details>
+    </div></section></form>
+    <div class="df"><button class="primary" type="button" id="fd-save">${x ? "Save" : ann ? "Post announcement" : "Post"}</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  const msg = $("fd-msg"), names = fdNames(r), pv = () => { $("fd-pv").innerHTML = fdFormat(msg.value, names) || `<p class="small-note">Nothing to preview yet.</p>`; };
+  const att = () => { $("fd-att").innerHTML = [...st.links.map((u, i) => `<li>${icon("link")}<span>${esc(fdLinkLabel(u))} · ${esc(u)}</span><button type="button" class="lnk" data-fdx="l${i}">Remove</button></li>`),
+      ...st.keep.map((f, i) => `<li>${icon("file")}<span>${esc(f.name)} <small>${fdSize(f.size)}</small></span><button type="button" class="lnk" data-fdx="k${i}">Remove</button></li>`),
+      ...st.add.map((f, i) => `<li>${icon("upload")}<span>${esc(f.name)} <small>${fdSize(f.size)} · uploads when you post</small></span><button type="button" class="lnk" data-fdx="a${i}">Remove</button></li>`)].join("");
+    $("fd-att").querySelectorAll("[data-fdx]").forEach(b => b.onclick = () => { const w = b.dataset.fdx[0], i = +b.dataset.fdx.slice(1); (w === "l" ? st.links : w === "k" ? st.keep : st.add).splice(i, 1); att(); }); };
+  const addUrl = () => { const u = $("fd-url").value.trim(); if (!u) return true;
+    if (!/^https?:\/\/\S+$/i.test(u)) { const e = $("save-err"); e.hidden = false; e.textContent = "Links start with https://"; return false; }
+    if (st.links.length >= 10) { const e = $("save-err"); e.hidden = false; e.textContent = "Up to 10 links."; return false; }
+    st.links.push(u); $("fd-url").value = ""; $("fd-urlf").hidden = true; $("save-err").hidden = true; att(); return true; };
+  msg.oninput = pv; pv(); att();
+  document.querySelectorAll("[data-fdfmt]").forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => {
+    const k = b.dataset.fdfmt, s = msg.selectionStart, en = msg.selectionEnd, mk = { bold: "**", italic: "*", underline: "__" }[k];
+    if (k === "clear") { const all = s === en, part = all ? msg.value : msg.value.slice(s, en), v = part.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/__([^_]+)__/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/^- /gm, ""); msg.setRangeText(v, all ? 0 : s, all ? msg.value.length : en, "select"); }
+    else if (k === "list") msg.setRangeText((msg.value.slice(s, en) || "List item").split("\n").map(l => "- " + l).join("\n"), s, en, "select");
+    else msg.setRangeText(`${mk}${msg.value.slice(s, en) || "text"}${mk}`, s, en, "select");
+    msg.focus(); pv(); }; });
+  document.querySelectorAll("[data-fdsrc]").forEach(b => b.onclick = () => { const s = b.dataset.fdsrc; $("fd-urlf").hidden = false; $("fd-urll").textContent = s === "Web" ? "Link" : `${s} link`;
+    $("fd-url").placeholder = s === "Google Drive" ? "https://drive.google.com/…" : s === "YouTube" ? "https://www.youtube.com/…" : "https://"; $("fd-url").focus(); });
+  $("fd-urladd").onclick = addUrl;
+  $("fd-url").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addUrl(); } };
+  $("fd-upb").onclick = () => $("fd-up").click();
+  $("fd-up").onchange = () => { const fs = [...$("fd-up").files]; $("fd-up").value = ""; const e = $("save-err");
+    if (fs.some(f => f.size > 26214400)) { e.hidden = false; e.textContent = "Files can be up to 25 MB. Share bigger ones from Google Drive as a link."; return; }
+    if (st.keep.length + st.add.length + fs.length > 10) { e.hidden = false; e.textContent = "Up to 10 files."; return; }
+    e.hidden = true; st.add.push(...fs); att(); };
+  $("fd-save").onclick = async () => {
+    const b = $("fd-save"), fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; b.disabled = false; b.textContent = x ? "Save" : ann ? "Post announcement" : "Post"; };
+    if (!addUrl()) return;
+    const body = msg.value.trim();
+    if (!body && !st.links.length && !st.keep.length && !st.add.length) return fail("Write a message or attach something.");
+    b.disabled = true; b.textContent = "Saving…";
+    let up = [];
+    try {
+      up = await fdUpload(r, st.add);
+      const row = { body, links: st.links, files: [...st.keep, ...up] };
+      const { error } = x ? await sb.from("lms_feed").update(row).eq("id", x.id) : await sb.from("lms_feed").insert({ ...row, classroom_id: r.id, kind, pinned: !!($("fd-pin") && $("fd-pin").checked) });
+      if (error) throw error;
+      if (x) { const old = (x.files || []).filter(f => !st.keep.some(k => k.path === f.path)).map(f => f.path); if (old.length) await sb.storage.from("materials").remove(old); }
+      closeDrawer(); await fdLoad(r, true); again(); toast(x ? "Saved." : ann ? "Announcement posted." : "Posted.");
+    } catch (e) { if (up.length) await sb.storage.from("materials").remove(up.map(f => f.path)); fail(errText(e)); }
+  };
+  setTimeout(() => msg.focus(), 50);
+}
+
 /* ---------------- one classroom ---------------- */
 function lcOpenRoom(id) { LC.room = id; S.page = "classroom"; try { localStorage.setItem("calace.lcroom", String(id)); localStorage.setItem("calace.program", "classroom"); } catch (e) {} render(); routeAnim(); }
 // Point the existing LMS tools (Attendance, Grades, Program Materials) at this classroom's start date and schedule.
@@ -3850,9 +4124,9 @@ async function renderClassroom() {
   const t = $("lc-tab");
   if (LC.tab === "members") return lcMembersTab(t, r, roster);
   if (LC.tab === "hub") return lhRender(t, { classroom_id: r.id }, () => { if (S.page === "classroom") renderClassroom(); });
+  if (LC.tab === "feed") return fdRender(t, r);
   const soon = (title, text, btn, page) => `<div class="lc-empty"><b>${title}</b><p>${text}</p>${btn ? `<button type="button" class="ghost" data-lcuse="${page}">${btn}</button>` : ""}</div>`;
-  t.innerHTML = LC.tab === "feed" ? soon("Class Feed is coming next.", "Posts, pinned announcements, comments and replies for this classroom arrive in LMS v2 part 3. The Student Portal's Announcements page stays as it is.")
-    : LC.tab === "attendance" ? soon("Attendance for this classroom", `Theory, Clinicals and Make-up for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. Clinical groups and facilities move in here in part 4.`, pageAllowed("attendance") ? "Open attendance" : "", "attendance")
+  t.innerHTML = LC.tab === "attendance" ? soon("Attendance for this classroom", `Theory, Clinicals and Make-up for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. Clinical groups and facilities move in here in part 4.`, pageAllowed("attendance") ? "Open attendance" : "", "attendance")
     : soon("Scores for this classroom", `Module quizzes and the final exam for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. The Complete Gradebook moves in here in part 8.`, pageAllowed("grades") ? "Open grades" : "", "grades");
   t.querySelectorAll("[data-lcuse]").forEach(b => b.onclick = () => lcUseRoom(r, b.dataset.lcuse));
 }
