@@ -246,3 +246,15 @@
 .ci-names li.bad{border-color:var(--due);background:var(--due-soft)}
 .ci-plan{margin:8px 0 0;padding-left:20px;display:grid;gap:4px}
 .ci-plan li.warn{color:var(--ink);background:var(--due-soft);border-radius:8px;padding:4px 8px;list-style:none;margin-left:-20px}
+/* ---------- LMS v2 part 6: daily sign-in sheets ---------- */
+.cg-tbl thead th .cg-dh{all:unset;display:block;cursor:pointer;text-align:center;border-radius:6px;padding:2px 4px;position:relative}
+.cg-tbl thead th .cg-dh:hover{background:color-mix(in srgb,var(--teal) 14%,transparent)}
+.cg-tbl thead th .cg-dh:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+.cg-sh{display:inline-grid;place-items:center;margin-top:2px;color:var(--due)}.cg-sh svg{width:13px;height:13px}
+.cg-sh.ok{color:var(--teal)}
+.cg-sinfo{background:var(--line-soft);border-radius:10px;padding:10px 12px}.cg-sinfo p{margin:0}.cg-sinfo p+p{margin-top:4px;color:var(--muted);font-size:14px}
+.cg-shf{flex-wrap:wrap}.cg-shf>span:first-child{display:grid;gap:2px;min-width:0}.cg-shf b{overflow-wrap:anywhere}
+.cg-shf small.ok{color:var(--teal);font-weight:700}
+.cg-acts{display:flex;gap:2px;flex-wrap:wrap}
+.cg-up{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}.cg-up small{color:var(--muted)}
+#csh-print svg,#csh-upb svg{width:16px;height:16px;vertical-align:-3px}

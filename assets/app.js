@@ -4097,7 +4097,7 @@ function fdPostDrawer(r, kind, x, again) {
    groups; each group has a facility, an instructor and a shift. Students are assigned to a group from a date (a transfer
    adds a new assignment, so history stays). Each date's attendance keeps that day's facility and instructor.
    Admins manage facilities, groups, facility changes and assignments; Attendance & exams edit records dates and attendance. */
-const CG = { room: null, fac: [], groups: [], moves: [], assign: [], sess: [], att: [], missing: false, gid: null, sub: "clin" };
+const CG = { room: null, fac: [], groups: [], moves: [], assign: [], sess: [], att: [], sheets: [], sheetDay: null, missing: false, gid: null, sub: "clin" };
 const CG_NEED = 100;   // clinical hours a student needs
 const CG_ST = { present: ["✓", "Present"], partial: ["½", "Partial"], absent: ["A", "Absent"], excused: ["E", "Excused"], pending: ["P", "Pending"] };
 
@@ -4116,12 +4116,13 @@ async function cgLoad(r, force) {
       sb.from("lms_clinical_sessions").select("*").in("group_id", ids).order("day").order("shift_start")]);
     CG.moves = m.data || []; CG.sess = s.data || [];
     const sids = CG.sess.map(x => x.id);
-    CG.att = [];
+    CG.att = []; CG.sheets = [];
     for (let i = 0; i < sids.length; i += 200) {
-      const { data } = await sb.from("lms_clinical_att").select("*").in("session_id", sids.slice(i, i + 200));
-      CG.att.push(...(data || []));
+      const [a, h] = await Promise.all([sb.from("lms_clinical_att").select("*").in("session_id", sids.slice(i, i + 200)),
+        sb.from("lms_clinical_sheets").select("*").in("session_id", sids.slice(i, i + 200)).order("uploaded_at")]);
+      CG.att.push(...(a.data || [])); CG.sheets.push(...(h.data || []));
     }
-  } else { CG.moves = []; CG.sess = []; CG.att = []; }
+  } else { CG.moves = []; CG.sess = []; CG.att = []; CG.sheets = []; }
   CG.room = r.id;
   if (!CG.groups.some(x => x.id === CG.gid)) CG.gid = CG.groups.length ? CG.groups[0].id : null;
 }
@@ -4198,7 +4199,8 @@ async function cgRender(t, r) {
     ${!people.length ? `<div class="lc-empty"><b>No students in this group yet</b><p>${admin ? "Use ⋯ › Import from schedule sheet, or Assign or transfer students." : "An admin assigns students to clinical groups."}</p></div>`
     : !cols.length ? `<div class="lc-empty"><b>No ${mk ? "make-up" : "clinical"} dates yet</b><p>${edit ? `Use ⋯ › ${mk ? "Individual date adjustment to add a make-up date" : "Manage clinical dates"}.` : "Staff add the dates."}</p></div>`
     : `<div class="cg-wrap"><table class="cg-tbl"><thead><tr><th class="cg-n" scope="col">Student</th>
-        ${cols.map(c => `<th scope="col" class="${c.day === ISO_TODAY ? "today" : ""}${c.student_id ? " solo" : ""}" title="${esc(fmtDate(c.day) + " · " + cgShift(c) + " · " + cgHrs(c.hours) + " h · " + (c.instructor || g.instructor || "") + (c.student_id ? " · " + colName(c) : ""))}">${md(c.day)}${c.student_id ? `<small>${esc(colName(c))}</small>` : ""}</th>`).join("")}
+        ${cols.map(c => { const sh = CG.sheets.filter(x => x.session_id === c.id), ok = sh.length && sh.every(x => x.checked_at);
+          return `<th scope="col" class="${c.day === ISO_TODAY ? "today" : ""}${c.student_id ? " solo" : ""}${sh.length ? " has-sheet" : ""}" title="${esc(fmtDate(c.day) + " · " + cgShift(c) + " · " + cgHrs(c.hours) + " h · " + (c.instructor || g.instructor || "") + (c.student_id ? " · " + colName(c) : "") + (sh.length ? ` · signed sheet on file${ok ? ", checked" : ""}` : "") + " · open the sign-in sheet")}"><button type="button" class="cg-dh" data-cgday="${c.id}">${md(c.day)}${c.student_id ? `<small>${esc(colName(c))}</small>` : ""}${sh.length ? `<i class="cg-sh${ok ? " ok" : ""}" aria-label="Signed sheet on file">${icon("file")}</i>` : ""}</button></th>`; }).join("")}
         <th scope="col" class="cg-h">Hours</th></tr></thead>
       <tbody>${people.map(s => { const h = cgEarned(s.id), gNow = cgGroupAt(s.id, ISO_TODAY > r.start_date ? ISO_TODAY : r.start_date), moved = gNow && gNow !== g.id ? CG.groups.find(x => x.id === gNow) : null;
         return `<tr><th scope="row" class="cg-n"><span>${esc(cgPerson(s))}</span>${moved ? `<small>Now in ${esc(cgGroupName(moved))}</small>` : s.student_code ? `<small>${esc(s.student_code)}</small>` : ""}</th>
@@ -4216,12 +4218,13 @@ async function cgRender(t, r) {
     admin && { label: "Schedule facility change", run: () => cgMoveDrawer(r, t, g) },
     admin && { label: "Edit group settings", run: () => cgGroupDrawer(r, t, g) },
     "-",
-    { label: "Daily sign-in sheets (coming in part 6)", off: true, run: () => {} },
+    { label: "Daily sign-in sheets", run: () => cgSheetsDrawer(r, t, g) },
     admin && !CG.sess.some(x => x.group_id === g.id) && !CG.assign.some(a => a.group_id === g.id) && "-",
     admin && !CG.sess.some(x => x.group_id === g.id) && !CG.assign.some(a => a.group_id === g.id) && { label: "Delete group", danger: true, run: async () => {
       if (!await askConfirm({ title: "Delete this clinical group?", text: `${cgGroupName(g)} has no dates or students, so nothing else changes.`, ok: "Delete", danger: true })) return;
       const { error } = await sb.from("lms_clinical_groups").delete().eq("id", g.id); if (error) return toast(errText(error));
       await cgLoad(r, true); cgRender(t, r); toast("Group deleted."); } }]);
+  t.querySelectorAll("[data-cgday]").forEach(b => b.onclick = () => cgSheetsDrawer(r, t, g, +b.dataset.cgday));
   t.querySelectorAll("[data-cgc]").forEach(c => { const go = () => { const [sid, id] = c.dataset.cgc.split("|"); cgRecordDrawer(r, t, g, S.students.find(s => s.id === sid), CG.sess.find(x => x.id === +id)); };
     c.onclick = go; c.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
 }
@@ -4291,7 +4294,7 @@ function cgGroupDrawer(r, t, g) {
 /* the group's clinical dates */
 function cgDatesDrawer(r, t, g) {
   const rows = CG.sess.filter(x => x.group_id === g.id && !x.student_id);
-  const used = x => CG.att.some(a => a.session_id === x.id) || CG.sess.some(o => o.replaces === x.id);
+  const used = x => CG.att.some(a => a.session_id === x.id) || CG.sess.some(o => o.replaces === x.id) || CG.sheets.some(h => h.session_id === x.id);
   const fail = cgDrawer("Manage clinical dates", cgGroupName(g), `<section><h3>Add a date</h3><div class="fg">
       ${field("cd-d", "Date", "", "date")}${field("cd-h", "Hours", cgHrs(g.hours), "number")}
       ${field("cd-s", "Shift starts", g.shift_start.slice(0, 5), "time")}${field("cd-e", "Shift ends", g.shift_end.slice(0, 5), "time")}
@@ -4299,7 +4302,7 @@ function cgDatesDrawer(r, t, g) {
       <label class="fd-chk w"><input type="checkbox" id="cd-mk"> Make-up date for the whole group</label>
       <div class="w"><button type="button" class="ghost" id="cd-add">Add date</button> <button type="button" class="ghost" id="cd-sched">Add the Program Schedule's clinical days</button></div></div></section>
     <section><h3>Dates <small>${rows.length}</small></h3><ul class="cg-dl">${rows.map(x => `<li><span><b>${esc(fmtDate(x.day))}</b> ${esc(cgShift(x))} · ${cgHrs(x.hours)} h${x.instructor ? ` · ${esc(x.instructor)}` : ""}${x.makeup ? ` <span class="pill">Make-up</span>` : ""}</span>
-      ${used(x) ? `<small>Has attendance</small>` : `<button type="button" class="lnk" data-cdx="${x.id}">Remove</button>`}</li>`).join("") || `<li class="small-note">No dates yet.</li>`}</ul></section>`, "");
+      ${used(x) ? `<small>${CG.att.some(a => a.session_id === x.id) ? "Has attendance" : "Has a signed sheet"}</small>` : `<button type="button" class="lnk" data-cdx="${x.id}">Remove</button>`}</li>`).join("") || `<li class="small-note">No dates yet.</li>`}</ul></section>`, "");
   $("cd-h").step = "0.25";
   const again = async m => { await cgLoad(r, true); cgRender(t, r); cgDatesDrawer(r, t, CG.groups.find(x => x.id === g.id)); if (m) toast(m); };
   $("cd-add").onclick = async () => {
@@ -4437,6 +4440,98 @@ function cgRecordDrawer(r, t, g, s, c) {
       : await sb.from("lms_clinical_att").insert({ session_id: c.id, student_id: s.id, status: k, credited_hours: hrs, note });
     if (res.error) return fail(errText(res.error), b, "Save");
     closeDrawer(); await cgLoad(r, true); cgRender(t, r); toast("Saved.");
+  };
+}
+
+/* ---------------- LMS v2 · Part 6: daily sign-in sheets ----------------
+   For one clinical date: print a dated sign-in sheet (that day's facility, instructor, shift and students), upload the
+   signed copy (private "materials" bucket, lms/clinical/c<room>/s<date>/...), mark it checked once the attendance in
+   the tracker matches it, and record everyone on it as Present in one step. */
+const cgSheetPeople = c => S.students.filter(s => cgDue(s.id, c)).sort((a, b) => cgPerson(a).localeCompare(cgPerson(b)));
+const CG_SHEET_TYPES = "application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif";
+
+function cgPrintSheet(r, g, c) {
+  const win = window.open("", "_blank");
+  if (!win) return toast("Allow pop-ups for this site to open the printable sheet.");
+  const f = cgFac(cgFacIdAt(g, c.day)), ppl = cgSheetPeople(c), ins = c.instructor || g.instructor || "";
+  const day = new Date(c.day + "T00:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+  const blank = Math.max(4, 14 - ppl.length);
+  const row = (n, s) => `<tr><td class="n">${n}</td><td class="nm">${s ? esc(cgPerson(s)) : ""}</td><td>${s && s.student_code ? esc(s.student_code) : ""}</td><td></td><td></td><td></td><td></td></tr>`;
+  win.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Clinical sign-in · ${esc(fmtDate(c.day))} · ${esc(f ? f.name : "")}</title>
+  <style>@page{size:letter landscape;margin:12mm}*{box-sizing:border-box}body{font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;color:#132836;margin:0;padding:18px}
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:3px solid #117361;padding-bottom:10px;margin-bottom:12px}
+  h1{font-size:20px;margin:0 0 2px}.k{color:#117361;font-weight:800;letter-spacing:.06em;text-transform:uppercase;font-size:11px}
+  .meta{display:grid;grid-template-columns:repeat(3,auto);gap:4px 22px;margin:0 0 12px}.meta b{display:block;font-size:11px;color:#5b6b78;text-transform:uppercase;letter-spacing:.04em}
+  table{border-collapse:collapse;width:100%}th,td{border:1px solid #8a99a6;padding:6px 8px;text-align:left}th{background:#e6f3ef;font-size:11px;text-transform:uppercase;letter-spacing:.03em}
+  td{height:34px}td.n{width:34px;text-align:center;color:#5b6b78}td.nm{width:24%;font-weight:600}
+  .foot{display:grid;grid-template-columns:2fr 1fr 1fr;gap:24px;margin-top:22px}.foot div{border-top:1px solid #132836;padding-top:4px;font-size:11px;color:#5b6b78}
+  .note{font-size:11px;color:#5b6b78;margin-top:10px}.bar{margin-bottom:12px}.bar button{font:inherit;padding:8px 14px;border-radius:8px;border:0;background:#117361;color:#fff;font-weight:700;cursor:pointer}
+  @media print{.bar{display:none}body{padding:0}}</style></head><body>
+  <div class="bar"><button onclick="window.print()">Print</button></div>
+  <header><div><span class="k">CAL ACE Nursing Academy</span><h1>Clinical Sign-In Sheet</h1><div>${esc(r.name)}</div></div>
+    <div style="text-align:right"><b style="font-size:16px">${esc(day)}</b><div>${esc(cgShift(c))} · ${cgHrs(c.hours)} clinical hours${c.makeup ? " · Make-up" : ""}</div></div></header>
+  <div class="meta"><div><b>Facility</b>${esc(f ? f.name : "")}</div><div><b>Address</b>${esc(f ? f.address : "")}</div><div><b>Clinical instructor</b>${esc(ins)}</div></div>
+  <table><thead><tr><th>#</th><th>Student</th><th>Student ID</th><th>Time in</th><th>Signature</th><th>Time out</th><th>Signature</th></tr></thead>
+  <tbody>${ppl.map((s, i) => row(i + 1, s)).join("")}${Array.from({ length: blank }, (_, i) => row(ppl.length + i + 1, null)).join("")}</tbody></table>
+  <p class="note">Students sign in on arrival and out when they leave. Write in anyone not listed (for example a make-up). Late arrivals and early departures: write the actual time.</p>
+  <div class="foot"><div>Clinical instructor signature</div><div>Printed name</div><div>Date</div></div>
+  <p class="note">Office use · Entered in the tracker by ________________ on ____________</p>
+  </body></html>`);
+  win.document.close();
+}
+
+function cgSheetsDrawer(r, t, g, sid) {
+  const dates = CG.sess.filter(x => x.group_id === g.id).sort((a, b) => a.day.localeCompare(b.day) || a.shift_start.localeCompare(b.shift_start));
+  if (!dates.length) return toast("Add clinical dates first (⋯ › Manage clinical dates).");
+  const c = dates.find(x => x.id === sid) || dates.find(x => x.id === CG.sheetDay) || dates.find(x => x.day === ISO_TODAY) || dates.slice().reverse().find(x => x.day <= ISO_TODAY) || dates[0];
+  CG.sheetDay = c.id;
+  const edit = can("training", 2), f = cgFac(cgFacIdAt(g, c.day)), ins = c.instructor || g.instructor, ppl = cgSheetPeople(c);
+  const files = CG.sheets.filter(x => x.session_id === c.id), done = ppl.filter(s => cgRec(s.id, c)).length;
+  const who = x => { const s = x.student_id ? S.students.find(y => y.id === x.student_id) : null; return s ? ` · ${s.first_name} only` : x.makeup ? " · Make-up" : ""; };
+  const when = ts => new Date(ts).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  const fail = cgDrawer("Daily sign-in sheets", cgGroupName(g), `<section><div class="fg">
+      ${sel("csh-day", "Clinical date", c.id, dates.map(x => [x.id, `${fmtDate(x.day)} · ${cgShift(x)}${who(x)}${CG.sheets.some(h => h.session_id === x.id) ? " · signed sheet on file" : ""}`]), "w")}
+      <div class="cg-sinfo w"><p><b>${esc(f ? f.name : "Facility")}</b> · ${esc(f ? f.address : "")}</p>
+        <p>${esc(ins || "Instructor to be added")} · ${esc(cgShift(c))} · ${cgHrs(c.hours)} h · ${ppl.length} ${ppl.length === 1 ? "student" : "students"}</p></div>
+      <div class="w"><button type="button" class="ghost" id="csh-print">${icon("file")} Print sign-in sheet</button></div></div></section>
+    <section><h3>Signed copy <small>${files.length}</small></h3>
+      <ul class="cg-dl">${files.map(h => `<li class="cg-shf"><span><b>${esc(h.name)}</b> <small>${fdSize(h.size)} · uploaded ${esc(when(h.uploaded_at))}</small>
+        ${h.checked_at ? `<small class="ok">Checked by ${esc(h.checked_by)} · ${esc(when(h.checked_at))}</small>` : `<small>Not checked yet</small>`}</span>
+        <span class="cg-acts"><button type="button" class="lnk" data-csho="${esc(h.path)}">Open</button>${edit ? `<button type="button" class="lnk" data-cshc="${h.id}">${h.checked_at ? "Uncheck" : "Mark checked"}</button><button type="button" class="lnk" data-cshx="${h.id}">Remove</button>` : ""}</span></li>`).join("") || `<li class="small-note">No signed copy yet.</li>`}</ul>
+      ${edit ? `<div class="cg-up"><button type="button" class="ghost" id="csh-upb">${icon("upload")} Upload signed copy</button><input type="file" id="csh-up" accept="${CG_SHEET_TYPES}" multiple hidden><small>PDF or photo, up to 25 MB each. Add one file per page if needed.</small></div>` : ""}</section>
+    <section><h3>Attendance for this date</h3><p class="small-note">${done} of ${ppl.length} recorded. Click a student's cell in the grid to set Absent, Partial or Excused, or to change hours.</p>
+      ${edit && c.day <= ISO_TODAY && done < ppl.length ? `<button type="button" class="ghost" id="csh-all">Mark the other ${ppl.length - done} as Present (${cgHrs(c.hours)} h)</button>` : ""}
+      ${c.day > ISO_TODAY ? `<p class="small-note">This date hasn't happened yet.</p>` : ""}</section>`, "");
+  const again = async m => { await cgLoad(r, true); cgRender(t, r); const g2 = CG.groups.find(x => x.id === g.id); if (g2) cgSheetsDrawer(r, t, g2, c.id); if (m) toast(m); };
+  $("csh-day").onchange = e => cgSheetsDrawer(r, t, g, +e.target.value);
+  $("csh-print").onclick = () => cgPrintSheet(r, g, c);
+  document.querySelectorAll("[data-csho]").forEach(b => b.onclick = () => fdOpenFile(b.dataset.csho));
+  document.querySelectorAll("[data-cshc]").forEach(b => b.onclick = async () => { const h = files.find(x => x.id === +b.dataset.cshc);
+    const { error } = await sb.from("lms_clinical_sheets").update({ checked_at: h.checked_at ? null : new Date().toISOString() }).eq("id", h.id);
+    if (error) return fail(errText(error)); again(h.checked_at ? "Marked not checked." : "Marked checked."); });
+  document.querySelectorAll("[data-cshx]").forEach(b => b.onclick = async () => { const h = files.find(x => x.id === +b.dataset.cshx);
+    if (!await askConfirm({ title: "Remove this signed copy?", text: `${h.name} is deleted from storage. Attendance already recorded stays.`, ok: "Remove", danger: true })) return;
+    const { error } = await sb.from("lms_clinical_sheets").delete().eq("id", h.id); if (error) return fail(errText(error));
+    await sb.storage.from("materials").remove([h.path]); again("Signed copy removed."); });
+  if ($("csh-upb")) { $("csh-upb").onclick = () => $("csh-up").click();
+    $("csh-up").onchange = async () => { const fs = [...$("csh-up").files]; $("csh-up").value = ""; if (!fs.length) return;
+      if (fs.some(x => x.size > 26214400)) return fail("Files can be up to 25 MB.");
+      if (fs.some(x => x.type && !CG_SHEET_TYPES.split(",").includes(x.type))) return fail("Upload a PDF or a photo (JPG, PNG, WebP or HEIC).");
+      const b = $("csh-upb"); b.disabled = true; b.textContent = "Uploading…"; let n = 0;
+      for (const x of fs) {
+        const path = `lms/clinical/c${r.id}/s${c.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${x.name.replace(/[^\w.\-]+/g, "_").slice(-60)}`;
+        const up = await sb.storage.from("materials").upload(path, x, { contentType: x.type || "application/octet-stream" });
+        if (up.error) { b.disabled = false; b.textContent = "Upload signed copy"; return fail(errText(up.error)); }
+        const { error } = await sb.from("lms_clinical_sheets").insert({ session_id: c.id, path, name: x.name, size: x.size, mime: x.type || null });
+        if (error) { await sb.storage.from("materials").remove([path]); b.disabled = false; b.textContent = "Upload signed copy"; return fail(errText(error)); }
+        n++;
+      }
+      again(n === 1 ? "Signed copy uploaded." : `${n} files uploaded.`); }; }
+  if ($("csh-all")) $("csh-all").onclick = async () => {
+    const left = ppl.filter(s => !cgRec(s.id, c));
+    if (!await askConfirm({ title: `Mark ${left.length} as Present?`, text: `${fmtDate(c.day)}: everyone on this date without a record gets Present with ${cgHrs(c.hours)} hours. Change anyone who was late, left early or was absent in the grid afterwards.`, ok: "Mark Present" })) return;
+    const { error } = await sb.from("lms_clinical_att").insert(left.map(s => ({ session_id: c.id, student_id: s.id, status: "present", credited_hours: c.hours })));
+    if (error) return fail(errText(error)); again(`${left.length} marked Present.`);
   };
 }
 
