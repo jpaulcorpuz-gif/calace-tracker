@@ -38,6 +38,7 @@
     mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     clip: '<path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3L15 7"/>',
     chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.2A8 8 0 1 1 20 12z"/><path d="M8.5 11h7M8.5 14.5h4.5"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.5M15 9.5v.5"/>',
     people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.8.3 5 2.6 5 5.8"/>'
   }[n] || "");
   const svg = (n, cls) => `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon(n)}</svg>`;
@@ -133,21 +134,21 @@
     catch (e) { if (e.status === 401) { await sb.auth.signOut(); return signIn("Please sign in again."); } if (e.status === 404) { await sb.auth.signOut(); return signIn(e.message); }
       app.innerHTML = `<div class="boot">${esc(e.message)} <button class="btn ghost sm" onclick="location.reload()">Try again</button></div>`; return; }
     $("who").hidden = false; $("who").textContent = DATA.student.first_name + " " + DATA.student.last_name; $("signout").hidden = false;
-    layout(); startChat(); mailCount();
+    const want = TAB; layout(); startChat(); mailCount(); loadRoom().then(() => { if (want === "room" && ROOM) go("room"); });
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["chat", "Chat", "chat"], ["inbox", "Inbox", "mail"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["room", "My Classroom", "grad"], ["chat", "Chat", "chat"], ["inbox", "Inbox", "mail"]];
   function layout() {
     if (CHAT.on && window.CalaceChat) { CalaceChat.unmount(); CHAT.on = false; }
     // Withdrawn or dropped students don't get the Attendance, LMS or Chat tabs.
-    const tabs = TABS.filter(([k]) => (k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn));
+    const tabs = TABS.filter(([k]) => ((k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn)) && (k !== "room" || ROOM));
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
     app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "chat" && CHAT.n ? `<i class="dot">${CHAT.n}</i>` : k === "inbox" && MAIL.n ? `<i class="dot">${MAIL.n}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
-    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, chat, inbox })[TAB]();
+    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, room, chat, inbox })[TAB]();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
   function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -830,8 +831,153 @@
       <div class="card"><h2>Questions?</h2><p class="muted">Text us at <a href="sms:+14082561347">(408) 256-1347</a> or email <a href="mailto:calace@cna.school">calace@cna.school</a>.</p></div>`);
   }
 
+  // ---------------------------------------------------------------- My Classroom (LMS v2)
+  // Shows only once CAL ACE releases classrooms to this student (the server answers { enabled: false } until then).
+  // Four parts: Class Feed, Learning Hub, My Clinicals and Class Members.
+  let ROOM = null, RV = "feed", FEED = null, FEED_DEBUG = null;
+  const FEED_MEDIA = { sticker: ["great-job", "you-got-this", "nice-work", "high-five", "study-time", "well-done"], gif: ["thank-you", "lets-go", "congrats", "good-luck", "nice", "wow"] };
+  const mediaSrc = m => { const [k, n] = String(m || "").split(":"); return FEED_MEDIA[k] && FEED_MEDIA[k].includes(n) ? `${BASE}feed/${k}-${n}.${k === "gif" ? "gif" : "png"}` : ""; };
+  const mediaName = m => String(m || "").split(":")[1].replace(/-/g, " ");
+  async function loadRoom() {
+    try { const r = await api("room"); ROOM = r.enabled ? r : null; } catch (e) { ROOM = null; }
+    // Add the tab without redrawing the page, so nothing the student is typing (or a quiz) is lost.
+    const nav = document.querySelector(".nav"), after = nav && nav.querySelector('[data-tab="lms"]');
+    if (ROOM && nav && !nav.querySelector('[data-tab="room"]')) {
+      const b = document.createElement("button"); b.type = "button"; b.dataset.tab = "room"; b.setAttribute("aria-current", "false");
+      b.innerHTML = `${svg("grad")}<span>My Classroom</span>`; b.onclick = () => go("room");
+      if (after) after.after(b); else nav.appendChild(b);
+    }
+  }
+  const hm12 = t => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return `${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""} ${h < 12 ? "AM" : "PM"}`; };
+  const shiftTxt = (a, b) => a && b ? `${hm12(a)} – ${hm12(b)}` : "";
+  const hrs = n => (Math.round(Number(n || 0) * 100) / 100) + (Number(n) === 1 ? " hour" : " hours");
+  const mapLink = a => a ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}" target="_blank" rel="noopener">${esc(a)}</a>` : `<span class="muted">Address coming soon</span>`;
+  const telLink = p => { const d = String(p || "").replace(/\D/g, ""); return d ? `<a href="tel:+1${d.slice(-10)}">${esc(p)}</a>` : ""; };
+  const ago = iso => { const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : s < 7 * 86400 ? Math.floor(s / 86400) + " d ago" : new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
+  const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)"']/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`).replace(/\n/g, "<br>");
+
+  function room() {
+    if (!ROOM || !ROOM.room) return pane(`<div class="card"><h2>My Classroom</h2><p class="muted">You aren't in a classroom yet. Text us at <a href="sms:+14082561347">(408) 256-1347</a> if you think that's a mistake.</p></div>`);
+    const R = ROOM.room, parts = [["feed", "Class Feed", "chat"], ["hub", "Learning Hub", "book"], ["clin", "My Clinicals", "pin"], ...(ROOM.members ? [["members", "Class Members", "people"]] : [])];
+    if (!parts.some(p => p[0] === RV)) RV = "feed";
+    pane(`<div class="card rm-head" style="--rc:${esc(R.color || "var(--accent)")}"><p class="eyebrow">My Classroom</p><h2>${esc(R.name)}</h2>
+        <p class="muted">${esc(R.program)}${R.start ? ` · Starts ${shortDate(R.start)}` : ""}${R.end ? ` · Ends ${shortDate(R.end)}` : ""}</p>
+        <div class="rm-tabs" role="tablist">${parts.map(([k, l, ic]) => `<button type="button" role="tab" data-rv="${k}" aria-selected="${RV === k}">${svg(ic)}<span>${l}</span></button>`).join("")}</div></div>
+      <div id="rm-body"></div>`);
+    document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => { RV = b.dataset.rv; room(); });
+    ({ feed: roomFeed, hub: roomHub, clin: roomClin, members: roomMembers })[RV]();
+  }
+  const body = html => { $("rm-body").innerHTML = html; };
+
+  // ---- My Clinicals: where the student goes, who to call, what's coming up, and the hours so far.
+  const CLS = { present: ["Present", "ok"], partial: ["Partial", "warn"], absent: ["Absent", "bad"], excused: ["Excused", ""], pending: ["Pending", "warn"], today: ["Today", "now"], upcoming: ["Upcoming", ""] };
+  function roomClin() {
+    const C = ROOM.clinical;
+    if (!C) return body(`<div class="card"><h2>My Clinical Assignment</h2><p class="muted">Your clinical group isn't set yet. CAL ACE will post your facility, instructor and schedule here.</p></div>`);
+    const A = C.assignment, pctDone = Math.min(100, Math.round(C.earned / C.need * 100));
+    const contact = A && (A.phone || (A.facility && A.facility.phone)) || "(408) 256-1347";
+    const card = A ? `<div class="card rm-asg"><h2>My Clinical Assignment</h2>
+        <dl class="rm-dl">
+          <dt>Facility</dt><dd><b>${esc(A.facility ? A.facility.name : "To be announced")}</b></dd>
+          <dt>Address</dt><dd>${mapLink(A.facility && A.facility.address)}</dd>
+          <dt>Instructor</dt><dd>${esc(A.instructor || "To be announced")}</dd>
+          <dt>Shift</dt><dd>${esc(shiftTxt(A.start, A.end))}${A.hours ? ` <span class="muted">· counts as ${hrs(A.hours)}</span>` : ""}</dd>
+          <dt>Scheduling contact</dt><dd>${telLink(contact)}</dd>
+        </dl></div>` : "";
+    const notes = (C.upcoming || []).map(u => `<div class="card rm-notice">${svg("info")}<div><b>${u.kind === "group" ? "You're moving to a new clinical group" : "Your clinical facility is changing"} on ${esc(longDate(u.date))}</b>
+        <p>${esc(u.facility ? u.facility.name : "New facility")}${u.facility && u.facility.address ? " · " + mapLink(u.facility.address) : ""}${u.instructor ? ` · Instructor ${esc(u.instructor)}` : ""}${u.start ? ` · ${esc(shiftTxt(u.start, u.end))}` : ""}</p></div></div>`).join("");
+    const row = x => { const [l, c] = CLS[x.status] || [x.status, ""];
+      return `<tr class="${x.status === "today" ? "rm-today" : ""}"><td data-l="Date"><b>${esc(shortDate(x.day))}</b>${x.makeup ? ` <span class="pill sm">Make-up</span>` : ""}</td><td data-l="Shift">${esc(shiftTxt(x.start, x.end))}</td>
+        <td data-l="Facility">${esc(x.facility ? x.facility.name : "")}</td><td data-l="Instructor">${esc(x.instructor)}</td><td data-l="Status"><span class="pill sm ${c}">${l}</span></td><td data-l="Hours">${x.credited ? esc(String(Math.round(x.credited * 100) / 100)) : "–"}</td></tr>`; };
+    body(`${notes}${card}
+      <div class="card"><h2>Clinical hours</h2>
+        <div class="rm-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${C.need}" aria-valuenow="${C.earned}"><i style="width:${pctDone}%"></i></div>
+        <p class="rm-bar-l"><b>${esc(String(C.earned))}</b> of ${C.need} hours</p>
+        <p class="muted small">Hours count once your instructor or CAL ACE marks the day. Shifts over 6 hours count 30 minutes less for the break.</p></div>
+      <div class="card"><h2>My clinical schedule</h2>${C.schedule.length ? `<table class="tbl rm-tbl"><thead><tr><th>Date</th><th>Shift</th><th>Facility</th><th>Instructor</th><th>Status</th><th>Hours</th></tr></thead><tbody>${C.schedule.map(row).join("")}</tbody></table>` : `<p class="muted">No clinical dates yet.</p>`}
+        <p class="muted small">A missed day? Text us at <a href="sms:+14082561347">(408) 256-1347</a> to set up a make-up.</p></div>`);
+  }
+
+  // ---- Learning Hub: the classroom's published lessons, by topic. Quizzes open here later.
+  const HUB_KIND = { video: ["Video", "play"], slides: ["Slides", "slides"], reading: ["Reading", "book"], link: ["Link", "link"], file: ["File", "folder"], quiz: ["Quiz", "quiz"] };
+  function roomHub() {
+    const H = ROOM.hub || [];
+    body(H.length ? H.map(t => `<div class="card"><h2>${t.module ? `<small class="muted">Module ${esc(String(t.module))}</small><br>` : ""}${esc(t.title)}</h2><ul class="mat-list">${t.items.map(i => { const [l, ic] = HUB_KIND[i.kind] || HUB_KIND.link;
+        return `<li>${i.open ? `<button type="button" class="mat-item" data-hub="${i.id}">` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${i.kind === "quiz" ? " · Opens soon" : ""}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${i.open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
+      : `<div class="card"><h2>Learning Hub</h2><p class="muted">Lessons will show here once your instructors post them.</p></div>`);
+    document.querySelectorAll("[data-hub]").forEach(b => b.onclick = () => openLink({ id: +b.dataset.hub }));
+  }
+  async function openLink(q) {
+    const win = window.open("", "_blank");   // open now so the browser doesn't block it while the link is made
+    try { const r = await api("room_open", { method: "POST", body: JSON.stringify(q) }); if (win) win.location = r.url; else window.open(r.url, "_blank", "noopener"); }
+    catch (e) { if (win) win.close(); toast(e.message); }
+  }
+
+  // ---- Class Members
+  function roomMembers() {
+    const M = ROOM.members, chip = n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span>${esc(n)}</li>`;
+    body(`<div class="card"><h2>Class Members</h2>
+      <h3 class="mem-h">Instructors</h3>${M.instructors.length ? `<ul class="mem-grid">${M.instructors.map(chip).join("")}</ul>` : `<p class="muted">Your instructors will show here.</p>`}
+      <h3 class="mem-h">Classmates · ${M.classmates.length}</h3>${M.classmates.length ? `<ul class="mem-grid">${M.classmates.map(chip).join("")}</ul>` : `<p class="muted">No classmates listed yet.</p>`}
+      <p class="muted small">Only names are shown here. Contact details stay private.</p></div>`);
+  }
+
+  // ---- Class Feed: posts and announcements from CAL ACE and classmates. Students post, comment, reply and add stickers or GIFs,
+  // and edit or remove their own. Everything goes through the server, which checks the classroom and the author.
+  async function roomFeed(keep) {
+    if (!FEED || !keep) { if (!FEED) body(`<div class="card"><p class="muted">Loading the Class Feed…</p></div>`);
+      try { FEED = FEED_DEBUG || await api("room_feed", { method: "POST", body: "{}" }); } catch (e) { return body(`<div class="card"><p class="muted">${esc(e.message)}</p></div>`); } }
+    if (RV !== "feed" || !$("rm-body")) return;
+    const byPost = id => FEED.comments.filter(c => c.post_id === id);
+    const av = x => `<span class="fd-av${x.staff ? " st" : ""}">${esc(String(x.author || "?").slice(0, 1))}</span>`, who = x => av(x) + name(x), name = x => `<span class="fd-who"><span><b>${esc(x.author)}</b>${x.staff ? ` <span class="pill sm">CAL ACE</span>` : ""}</span><small>${esc(ago(x.at))}${x.edited ? " · edited" : ""}</small></span>`;
+    const files = x => (x.files || []).length ? `<ul class="fd-files">${x.files.map(f => `<li><button type="button" class="linkbtn" data-fpath="${esc(f.path)}">${svg("clip")}${esc(f.name)}</button></li>`).join("")}</ul>` : "";
+    const links = x => (x.links || []).length ? `<ul class="fd-files">${x.links.map(l => { const u = typeof l === "string" ? l : l.url; return /^https?:\/\//.test(u || "") ? `<li><a href="${esc(u)}" target="_blank" rel="noopener">${svg("link")}${esc((l && l.title) || u)}</a></li>` : ""; }).join("")}</ul>` : "";
+    const media = x => x.media && mediaSrc(x.media) ? `<img class="fd-media" src="${mediaSrc(x.media)}" alt="${esc(mediaName(x.media))}" loading="lazy">` : "";
+    const mine = x => x.mine && !x.removed ? `<button type="button" class="linkbtn" data-fedit="${x.id}">Edit</button><button type="button" class="linkbtn" data-frm="${x.id}">Remove</button>` : "";
+    const text = x => x.removed ? `<p class="muted fd-gone">${x.kind === "comment" ? "Comment" : x.kind === "announcement" ? "Announcement" : "Post"} removed</p>` : `${x.body ? `<p class="fd-body" id="fb-${x.id}">${linkify(x.body)}</p>` : ""}${media(x)}${links(x)}${files(x)}`;
+    const comment = c => { const to = c.reply_to && FEED.comments.find(o => o.id === c.reply_to);
+      return `<li class="fd-c${c.reply_to ? " rp" : ""}">${av(c)}<div class="fd-cb">${name(c)}${to ? `<small class="muted">Replying to ${esc(to.author)}</small>` : ""}${text(c)}
+        <div class="fd-act">${c.removed ? "" : `<button type="button" class="linkbtn" data-freply="${c.post_id}:${c.id}:${esc(c.author)}">Reply</button>`}${mine(c)}</div></div></li>`; };
+    const post = p => `<article class="card fd-post${p.kind === "announcement" ? " ann" : ""}">
+        <header>${who(p)}${p.pinned ? `<span class="pill sm ok">Pinned</span>` : p.kind === "announcement" ? `<span class="pill sm">Announcement</span>` : ""}</header>
+        ${text(p)}<div class="fd-act">${mine(p)}</div>
+        <ul class="fd-cs">${byPost(p.id).map(comment).join("")}</ul>
+        ${p.removed ? "" : `<form class="fd-cf" data-cpost="${p.id}"><div class="fd-to" hidden></div><div class="fd-row"><textarea rows="1" maxlength="5000" placeholder="Write a comment…" aria-label="Write a comment"></textarea>
+          <button type="button" class="btn ghost sm fd-mbtn" title="Stickers and GIFs" aria-label="Stickers and GIFs">${svg("smile")}</button><button class="btn primary sm" type="submit">Send</button></div>
+          <div class="fd-picker" hidden></div><input type="hidden" name="media"><div class="fd-chosen"></div></form>`}
+      </article>`;
+    body(`<form class="card fd-new" id="fd-new"><h2>Share with your class</h2><textarea rows="3" maxlength="5000" placeholder="Ask a question or share something with your classmates…" aria-label="New post"></textarea>
+        <div class="fd-row end"><p class="muted small">Be kind. CAL ACE staff can see and remove posts.</p><button class="btn primary" type="submit">Post</button></div></form>
+      ${FEED.posts.length ? FEED.posts.map(post).join("") : `<div class="card"><p class="muted">Nothing here yet. Say hi to your class!</p></div>`}`);
+    const send = async (payload, btn) => { btn.disabled = true;
+      try { if (FEED_DEBUG) toast("Debug: " + JSON.stringify(payload)); else await api("room_post", { method: "POST", body: JSON.stringify(payload) }); FEED = null; await roomFeed(); }
+      catch (e) { toast(e.message); btn.disabled = false; } };
+    $("fd-new").onsubmit = e => { e.preventDefault(); const t = e.target.querySelector("textarea").value.trim(); if (!t) return toast("Write something first."); send({ body: t }, e.target.querySelector("[type=submit]")); };
+    document.querySelectorAll(".fd-cf").forEach(f => {
+      const pick = f.querySelector(".fd-picker"), hid = f.querySelector("[name=media]"), chosen = f.querySelector(".fd-chosen");
+      f.querySelector(".fd-mbtn").onclick = () => { if (!pick.innerHTML) pick.innerHTML = Object.entries(FEED_MEDIA).map(([k, ns]) => ns.map(n => `<button type="button" data-med="${k}:${n}" title="${esc(n.replace(/-/g, " "))}"><img src="${mediaSrc(k + ":" + n)}" alt="${esc(n.replace(/-/g, " "))}" loading="lazy"></button>`).join("")).join("");
+        pick.hidden = !pick.hidden;
+        pick.querySelectorAll("[data-med]").forEach(b => b.onclick = () => { hid.value = b.dataset.med; pick.hidden = true;
+          chosen.innerHTML = `<img src="${mediaSrc(hid.value)}" alt=""><button type="button" class="linkbtn">Remove</button>`; chosen.querySelector("button").onclick = () => { hid.value = ""; chosen.innerHTML = ""; }; }); };
+      f.onsubmit = e => { e.preventDefault(); const t = f.querySelector("textarea").value.trim(); if (!t && !hid.value) return toast("Write something first.");
+        send({ post_id: +f.dataset.cpost, reply_to: +f.dataset.reply || null, body: t, media: hid.value || null }, f.querySelector("[type=submit]")); };
+    });
+    document.querySelectorAll("[data-freply]").forEach(b => b.onclick = () => { const [pid, cid, name] = b.dataset.freply.split(":"); const f = document.querySelector(`.fd-cf[data-cpost="${pid}"]`); if (!f) return;
+      f.dataset.reply = cid; const to = f.querySelector(".fd-to"); to.hidden = false; to.innerHTML = `Replying to <b>${esc(name)}</b> <button type="button" class="linkbtn">Cancel</button>`;
+      to.querySelector("button").onclick = () => { delete f.dataset.reply; to.hidden = true; }; f.querySelector("textarea").focus(); });
+    document.querySelectorAll("[data-fpath]").forEach(b => b.onclick = () => openLink({ path: b.dataset.fpath }));
+    document.querySelectorAll("[data-frm]").forEach(b => b.onclick = async () => { if (!confirm("Remove this? Your class will see that it was removed.")) return;
+      try { if (!FEED_DEBUG) await api("room_remove", { method: "POST", body: JSON.stringify({ id: +b.dataset.frm }) }); FEED = null; await roomFeed(); toast("Removed."); } catch (e) { toast(e.message); } });
+    document.querySelectorAll("[data-fedit]").forEach(b => b.onclick = () => { const id = +b.dataset.fedit, x = FEED.posts.concat(FEED.comments).find(o => o.id === id), p = $("fb-" + id); if (!x) return;
+      const box = document.createElement("form"); box.className = "fd-edit"; box.innerHTML = `<textarea rows="3" maxlength="5000" aria-label="Edit">${esc(x.body)}</textarea><div class="fd-row end"><button type="button" class="btn ghost sm">Cancel</button><button class="btn primary sm" type="submit">Save</button></div>`;
+      (p || b.closest(".fd-act")).before(box); if (p) p.hidden = true; b.closest(".fd-act").hidden = true; box.querySelector("textarea").focus();
+      box.querySelector(".ghost").onclick = () => roomFeed(true);
+      box.onsubmit = async e => { e.preventDefault(); const t = box.querySelector("textarea").value.trim();
+        try { if (!FEED_DEBUG) await api("room_edit", { method: "POST", body: JSON.stringify({ id, body: t }) }); FEED = null; await roomFeed(); toast("Saved."); } catch (er) { toast(er.message); } }; });
+  }
+
   // Local testing only: render the dashboard from sample data without signing in.
-  if (location.hostname === "localhost") window.__studentDebug = { show(p, tab) { DATA = p; TAB = tab || "home"; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
+  if (location.hostname === "localhost") window.__studentDebug = { show(p, tab, rm, feed) { DATA = p; TAB = tab || "home"; ROOM = rm || null; FEED_DEBUG = feed || null; FEED = null; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
   // ---------------------------------------------------------------- start
   $("signout").onclick = async () => { try { sessionStorage.removeItem("calace.staffView"); } catch (_) {} await sb.auth.signOut(); if (CHAT.started) { location.replace(location.pathname); return; } DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !DATA && /access_token|code=/.test(location.href)) load(true); });

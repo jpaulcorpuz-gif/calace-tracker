@@ -14,6 +14,9 @@
 //   POST quiz_save { attempt, answers }     save answers while working (the page saves as the student goes)
 //   POST quiz_submit { attempt, answers }   grade it here; returns the score and the official score
 //   POST quiz_review { id }   the student's attempts with correct answers, once the quiz allows it
+//   GET  room                 LMS v2: the student's classroom (clinicals, Learning Hub, members), once released to them
+//   POST room_feed            the Class Feed;  room_post { post_id?, reply_to?, body, media? };  room_edit { id, body };  room_remove { id }
+//   POST room_open { id } | { path }   a Learning Hub item or a feed attachment: a one-hour link
 //   POST zoom_join { session }   the student's personal Zoom link for the morning (am) or evening (pm) theory session
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -578,6 +581,176 @@ async function profile(req: Request) {
   return json(req, { ok: true, changed: changed.length });
 }
 
+// ---------------------------------------------------------------- LMS v2: the student's classroom (Part 7)
+// Hidden until settings.lms_v2.students is true; before that only the emails in settings.lms_v2.preview see it.
+// The classroom: the one the student has a clinical group in, else one staff added them to, else the active classroom for
+// their start date, schedule and clinical site (paid students only, like the tracker's roster).
+type Row = Record<string, any>;
+const CLIN_NEED = 100;
+const FEED_MEDIA = new Set(["sticker:great-job", "sticker:you-got-this", "sticker:nice-work", "sticker:high-five", "sticker:study-time", "sticker:well-done",
+  "gif:thank-you", "gif:lets-go", "gif:congrats", "gif:good-luck", "gif:nice", "gif:wow"]);
+async function v2On(s: Row) {
+  const { data } = await db.from("settings").select("value").eq("key", "lms_v2").maybeSingle();
+  const v = (data?.value ?? {}) as Row, mail = String(s.email || "").toLowerCase().trim();
+  return v.students === true || (Array.isArray(v.preview) && v.preview.some((e: unknown) => String(e).toLowerCase().trim() === mail));
+}
+async function roomFor(s: Row): Promise<Row | null> {
+  if (s.withdrawn || s.dropped) return null;
+  const [{ data: rooms }, { data: asg }, { data: mem }] = await Promise.all([
+    db.from("lms_classrooms").select("*").eq("status", "active").order("sort").order("id"),
+    db.from("lms_clinical_assign").select("classroom_id, effective").eq("student_id", s.id).order("effective", { ascending: false }),
+    db.from("lms_members").select("classroom_id").eq("student_id", s.id).eq("kind", "student").is("removed_at", null).not("classroom_id", "is", null)]);
+  const list = rooms ?? [], pick = (id: unknown) => list.find(r => r.id === id) ?? null;
+  for (const a of asg ?? []) { const r = pick(a.classroom_id); if (r) return r; }
+  for (const m of mem ?? []) { const r = pick(m.classroom_id); if (r) return r; }
+  if (!s.cohort_id) return null;
+  const { data: pay } = await db.from("payments").select("id").eq("student_id", s.id).eq("status", "confirmed").gt("amount", 0).limit(1);
+  if (!pay?.length) return null;
+  const { data: progs } = await db.from("lms_programs").select("id, program");
+  const track = trackOf(s);
+  return list.find(r => r.cohort_id === s.cohort_id && r.track === track && (!r.site_id || r.site_id === s.site_id)
+    && (() => { const p = (progs ?? []).find(x => x.id === r.program_id); return !p || p.program === "other" || p.program === s.program; })()) ?? null;
+}
+async function roomOf(req: Request) {
+  const s = await me(req);
+  if (!(await v2On(s))) throw new HttpError(404, "Your classroom isn't open yet.");
+  const r = await roomFor(s); if (!r) throw new HttpError(404, "You aren't in a classroom yet. Text us at (408) 256-1347.");
+  return { s, r };
+}
+const shortName = (s: Row) => `${s.first_name} ${String(s.last_name || "").slice(0, 1)}.`.trim();
+
+// Everyone in the classroom, for Class Members (first name and last initial only).
+async function roomPeople(r: Row) {
+  const [{ data: asg }, { data: mem }, { data: progs }] = await Promise.all([
+    db.from("lms_clinical_assign").select("student_id").eq("classroom_id", r.id),
+    db.from("lms_members").select("kind, student_id, name").eq("classroom_id", r.id).is("removed_at", null),
+    db.from("lms_programs").select("id, program").eq("id", r.program_id)]);
+  const prog = progs?.[0]?.program;
+  const { data: studs } = await db.from("students").select("id, first_name, last_name, program, schedule, site_id, withdrawn, dropped").eq("cohort_id", r.cohort_id);
+  const match = (studs ?? []).filter(x => trackOf(x) === r.track && (!r.site_id || x.site_id === r.site_id) && (!prog || prog === "other" || x.program === prog));
+  const ids = match.map(x => x.id);
+  const { data: pays } = ids.length ? await db.from("payments").select("student_id").in("student_id", ids).eq("status", "confirmed").gt("amount", 0) : { data: [] };
+  const paid = new Set((pays ?? []).map(p => p.student_id));
+  const extra = [...new Set([...(asg ?? []).map(a => a.student_id), ...(mem ?? []).filter(m => m.kind === "student").map(m => m.student_id)])].filter(id => !ids.includes(id));
+  const more = extra.length ? (await db.from("students").select("id, first_name, last_name, withdrawn, dropped").in("id", extra)).data ?? [] : [];
+  return [...match.filter(x => paid.has(x.id)), ...more].filter(x => !x.withdrawn && !x.dropped);
+}
+
+// GET room: the classroom page (or { enabled: false } while it's hidden for this student).
+async function room(req: Request) {
+  const s = await me(req);
+  if (!(await v2On(s))) return json(req, { enabled: false });
+  const r = await roomFor(s);
+  if (!r) return json(req, { enabled: true, room: null });
+  const t = today(), now = new Date().toISOString();
+  const [{ data: prog }, { data: groups }, { data: assign }, { data: topics }, { data: res }, cfg] = await Promise.all([
+    db.from("lms_programs").select("name, program").eq("id", r.program_id).maybeSingle(),
+    db.from("lms_clinical_groups").select("*").eq("classroom_id", r.id),
+    db.from("lms_clinical_assign").select("group_id, effective").eq("classroom_id", r.id).eq("student_id", s.id).order("effective"),
+    db.from("lms_topics").select("id, title, module, sort").eq("classroom_id", r.id).order("sort").order("id"),
+    db.from("lms_resources").select("id, topic_id, kind, title, description, url, file_path, file_name, status, publish_at, sort").eq("classroom_id", r.id).order("sort").order("id"),
+    lmsCfg()]);
+  // ---- clinicals
+  const gids = (groups ?? []).map(g => g.id);
+  const [{ data: sess }, { data: moves }] = gids.length ? await Promise.all([
+    db.from("lms_clinical_sessions").select("*").in("group_id", gids).order("day").order("shift_start"),
+    db.from("lms_clinical_moves").select("*").in("group_id", gids).order("effective")]) : [{ data: [] }, { data: [] }];
+  const groupAt = (d: string) => { let g: unknown = null; (assign ?? []).filter(a => a.effective <= d).forEach(a => { g = a.group_id; }); return g; };
+  const facIdAt = (g: Row, d: string) => { let f = g.facility_id; (moves ?? []).filter(m => m.group_id === g.id && m.effective <= d).forEach(m => { f = m.facility_id; }); return f; };
+  const mineSess = (sess ?? []).filter(x => x.student_id ? x.student_id === s.id : groupAt(x.day) === x.group_id && !(sess ?? []).some(o => o.replaces === x.id && o.student_id === s.id));
+  const { data: att } = mineSess.length ? await db.from("lms_clinical_att").select("session_id, status, credited_hours, facility_id, instructor").eq("student_id", s.id).in("session_id", mineSess.map(x => x.id)) : { data: [] };
+  const facIds = new Set<number>(); (groups ?? []).forEach(g => facIds.add(g.facility_id)); (moves ?? []).forEach(m => facIds.add(m.facility_id)); (att ?? []).forEach(a => a.facility_id && facIds.add(a.facility_id));
+  const { data: facs } = facIds.size ? await db.from("lms_facilities").select("id, name, address, phone").in("id", [...facIds]) : { data: [] };
+  const fac = (id: unknown) => { const f = (facs ?? []).find(x => x.id === id); return f ? { name: f.name, address: f.address, phone: f.phone } : null; };
+  const hm = (x: string) => String(x || "").slice(0, 5);
+  const nowRef = t > r.start_date ? t : r.start_date, gNow = (groups ?? []).find(g => g.id === groupAt(nowRef)) ?? null;
+  const schedule = mineSess.map(x => { const g = (groups ?? []).find(y => y.id === x.group_id)!, a = (att ?? []).find(y => y.session_id === x.id);
+    return { day: x.day, start: hm(x.shift_start), end: hm(x.shift_end), hours: Number(x.hours), makeup: !!x.makeup || !!x.student_id,
+      facility: fac(a?.facility_id ?? facIdAt(g, x.day)), instructor: a?.instructor || x.instructor || g.instructor || "",
+      status: a ? a.status : x.day < t ? "pending" : x.day === t ? "today" : "upcoming", credited: a ? Number(a.credited_hours) : 0 }; });
+  const upcoming: Row[] = [];
+  if (gNow) (moves ?? []).filter(m => m.group_id === gNow.id && m.effective > t).forEach(m => upcoming.push({ kind: "facility", date: m.effective, facility: fac(m.facility_id), start: hm(gNow.shift_start), end: hm(gNow.shift_end) }));
+  (assign ?? []).filter(a => a.effective > t).forEach(a => { const g = (groups ?? []).find(y => y.id === a.group_id); if (g && g.id !== gNow?.id) upcoming.push({ kind: "group", date: a.effective, facility: fac(facIdAt(g, a.effective)), instructor: g.instructor, start: hm(g.shift_start), end: hm(g.shift_end), phone: g.phone }); });
+  const clinical = gNow || schedule.length ? {
+    assignment: gNow ? { facility: fac(facIdAt(gNow, nowRef)), instructor: gNow.instructor, start: hm(gNow.shift_start), end: hm(gNow.shift_end), hours: Number(gNow.hours), phone: gNow.phone } : null,
+    upcoming: upcoming.sort((a, b) => String(a.date).localeCompare(String(b.date))),
+    schedule, earned: Math.round(schedule.reduce((n, x) => n + x.credited, 0) * 100) / 100, need: CLIN_NEED } : null;
+  // ---- learning hub (published resources; quizzes open with the gradebook in part 8)
+  const live = (x: Row) => x.status === "published" || (x.status === "scheduled" && x.publish_at && x.publish_at <= now);
+  const hub = (topics ?? []).map(tp => ({ id: tp.id, title: tp.title, module: tp.module,
+    items: (res ?? []).filter(x => x.topic_id === tp.id && live(x)).map(x => ({ id: x.id, kind: x.kind, title: x.title, description: x.description || "", open: x.kind !== "quiz" && !!(x.url || x.file_path) })) }))
+    .filter(tp => tp.items.length);
+  // ---- members
+  let members = null;
+  if (cfg.show_members) {
+    const people = await roomPeople(r);
+    const seen = new Set<string>(), classmates = people.filter(x => x.id !== s.id && !seen.has(x.id) && seen.add(x.id)).map(shortName).sort();
+    const { data: mi } = await db.from("lms_members").select("name").eq("classroom_id", r.id).eq("kind", "instructor").is("removed_at", null);
+    const instructors = [...new Set([...(mi ?? []).map(m => String(m.name)), ...(groups ?? []).map(g => String(g.instructor || "")), ...(sess ?? []).map(x => String(x.instructor || ""))].filter(Boolean))].sort();
+    members = { classmates, instructors };
+  }
+  return json(req, { enabled: true, room: { id: r.id, name: r.name, color: r.color, start: r.start_date, end: r.end_date, track: r.track, program: prog?.name || "" },
+    clinical, hub, members, me: { short: shortName(s) } });
+}
+
+// POST room_feed: the Class Feed (newest first, 60 posts, with their comments). Removed entries keep their place.
+async function roomFeed(req: Request) {
+  const { s, r } = await roomOf(req);
+  const { data: posts } = await db.from("lms_feed").select("*").eq("classroom_id", r.id).is("post_id", null).order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(60);
+  const ids = (posts ?? []).map(p => p.id);
+  const { data: comments } = ids.length ? await db.from("lms_feed").select("*").in("post_id", ids).order("created_at") : { data: [] };
+  const out = (x: Row) => ({ id: x.id, post_id: x.post_id, reply_to: x.reply_to, kind: x.kind, pinned: x.pinned, removed: !!x.removed_at,
+    body: x.removed_at ? "" : x.body, links: x.removed_at ? [] : x.links, files: x.removed_at ? [] : (x.files ?? []).map((f: Row) => ({ name: f.name, size: f.size, path: f.path, type: f.type })),
+    media: x.removed_at ? null : x.media, author: x.author_name, staff: x.author_kind === "staff", mine: x.author_student_id === s.id, at: x.created_at, edited: !!x.edited_at });
+  return json(req, { posts: (posts ?? []).map(out), comments: (comments ?? []).map(out) });
+}
+// POST room_post { post_id?, reply_to?, body, media? }: a new post, or a comment / reply on one.
+async function roomPost(req: Request) {
+  const { s, r } = await roomOf(req), d = await req.json().catch(() => ({}));
+  const body = String(d.body ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, 5000);
+  const media = d.media ? String(d.media) : null;
+  if (media && !FEED_MEDIA.has(media)) throw new HttpError(400, "Pick a sticker or GIF from the list.");
+  if (!body && !media) throw new HttpError(400, "Write something first.");
+  const postId = Number(d.post_id) || null, replyTo = Number(d.reply_to) || null;
+  if (postId) { const { data: p } = await db.from("lms_feed").select("classroom_id, post_id").eq("id", postId).maybeSingle(); if (!p || p.classroom_id !== r.id || p.post_id) throw new HttpError(404, "That post no longer exists."); }
+  if (!postId && media) throw new HttpError(400, "Stickers and GIFs go in comments.");
+  const { error } = await db.from("lms_feed").insert({ classroom_id: r.id, post_id: postId, reply_to: postId ? replyTo : null, kind: postId ? "comment" : "post", body, media,
+    author_kind: "student", author_email: String(s.email || "").toLowerCase(), author_name: shortName(s), author_student_id: s.id });
+  if (error) throw new HttpError(400, error.message);
+  return json(req, { ok: true });
+}
+// POST room_edit { id, body } / room_remove { id }: only the student's own entries.
+async function roomMine(req: Request, remove: boolean) {
+  const { s, r } = await roomOf(req), d = await req.json().catch(() => ({}));
+  const { data: x } = await db.from("lms_feed").select("id, classroom_id, author_student_id, removed_at, media").eq("id", Number(d.id) || 0).maybeSingle();
+  if (!x || x.classroom_id !== r.id || x.author_student_id !== s.id || x.removed_at) throw new HttpError(404, "You can only change your own posts and comments.");
+  const patch: Row = remove ? { removed_at: new Date().toISOString() } : { body: String(d.body ?? "").replace(/\r\n?/g, "\n").trim().slice(0, 5000) };
+  if (!remove && !patch.body && !x.media) throw new HttpError(400, "Write something first.");
+  const { error } = await db.from("lms_feed").update(patch).eq("id", x.id);
+  if (error) throw new HttpError(400, error.message);
+  return json(req, { ok: true });
+}
+// POST room_open { id } (a Learning Hub resource) or { path } (a file attached in the feed): a one-hour link.
+async function roomOpen(req: Request) {
+  const { r } = await roomOf(req), d = await req.json().catch(() => ({}));
+  let path = "";
+  if (d.path) {
+    path = String(d.path);
+    if (!path.startsWith(`lms/feed/c${r.id}/`)) throw new HttpError(404, "That file isn't available.");
+    const { data: rows } = await db.from("lms_feed").select("files").eq("classroom_id", r.id).is("removed_at", null).contains("files", [{ path }]).limit(1);
+    if (!rows?.length) throw new HttpError(404, "That file isn't available.");
+  } else {
+    const now = new Date().toISOString();
+    const { data: x } = await db.from("lms_resources").select("*").eq("id", Number(d.id) || 0).eq("classroom_id", r.id).maybeSingle();
+    if (!x || x.kind === "quiz" || !(x.status === "published" || (x.status === "scheduled" && x.publish_at && x.publish_at <= now))) throw new HttpError(404, "That item isn't available.");
+    if (!x.file_path) { if (!x.url) throw new HttpError(404, "That item has no link."); return json(req, { url: x.url }); }
+    path = x.file_path;
+  }
+  const { data, error } = await db.storage.from("materials").createSignedUrl(path, 3600, { download: false });
+  if (error || !data) throw new HttpError(502, "We couldn't open that file. Please try again.");
+  return json(req, { url: data.signedUrl });
+}
+
 // ---------------------------------------------------------------- staff master password
 // Staff open a student's dashboard with the student's email, their own staff email and the master password (set by an admin
 // in the tracker). Returns a one-time sign-in token for that student. 3 wrong tries lock that student email for 30 minutes;
@@ -629,6 +802,12 @@ Deno.serve(async (req) => {
     if (route === "quiz_submit" && req.method === "POST") return await quizSubmit(req);
     if (route === "quiz_review" && req.method === "POST") return await quizReview(req);
     if (route === "zoom_join" && req.method === "POST") return await zoomJoin(req);
+    if (route === "room" && req.method === "GET") return await room(req);
+    if (route === "room_feed" && req.method === "POST") return await roomFeed(req);
+    if (route === "room_post" && req.method === "POST") return await roomPost(req);
+    if (route === "room_edit" && req.method === "POST") return await roomMine(req, false);
+    if (route === "room_remove" && req.method === "POST") return await roomMine(req, true);
+    if (route === "room_open" && req.method === "POST") return await roomOpen(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const st = e instanceof HttpError ? e.status : 500;

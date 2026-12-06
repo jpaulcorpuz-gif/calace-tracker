@@ -258,3 +258,9 @@
 .cg-acts{display:flex;gap:2px;flex-wrap:wrap}
 .cg-up{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}.cg-up small{color:var(--muted)}
 #csh-print svg,#csh-upb svg{width:16px;height:16px;vertical-align:-3px}
+
+/* ---- Part 7: Student Portal release switch */
+.cg-opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.cg-opt:has(input:checked){border-color:var(--accent,#0F766E);background:var(--soft,#E7F8F0)}
+.cg-opt input{margin-top:4px}.cg-opt span{display:flex;flex-direction:column;gap:2px}.cg-opt small{color:var(--muted);font-size:12.5px}
+#lp-list{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px}

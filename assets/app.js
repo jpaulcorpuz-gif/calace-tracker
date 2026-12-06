@@ -3697,7 +3697,7 @@ async function renderClassrooms() {
   w.innerHTML = `<div class="lc-page">${lcSubnav(arch ? "archived" : "active")}
     ${LC.missing ? lcMissingNote() : `
     <header class="lc-head"><div><span class="lc-eyebrow">Cohort classrooms</span><h2>${arch ? "Archived Classrooms" : "Active Classrooms"}</h2><p>${arch ? "Archived classrooms keep their records and links. Restore one to make it active again." : "Find a cohort by program or start date."}</p></div>
-      ${admin && !arch ? `<div class="lc-actions"><button type="button" class="primary" id="lc-newroom">+ Create Classroom</button></div>` : ""}</header>
+      ${admin && !arch ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-portal" title="Who sees classrooms in the Student Portal">Student Portal: ${esc(lcPortalLabel())}</button><button type="button" class="primary" id="lc-newroom">+ Create Classroom</button></div>` : ""}</header>
     ${arch ? `<div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["archived", "Archived"], ["trash", "Trash"]].map(([k, l]) => `<button type="button" data-lcrl="${k}" aria-pressed="${LC.roomList === k}">${l}</button>`).join("")}</div></div>` : ""}
     <div class="lc-filters lc-row">
       <input type="search" id="lc-q" placeholder='Try "December 2026 weekend"' value="${esc(LC.q)}" aria-label="Search classrooms">
@@ -3718,8 +3718,37 @@ async function renderClassrooms() {
   w.querySelectorAll("[data-lcro]").forEach(b => b.onclick = () => lcOpenRoom(+b.dataset.lcro));
   if (!admin) return;
   if ($("lc-newroom")) $("lc-newroom").onclick = () => lcRoomDrawer(null);
+  if ($("lc-portal")) $("lc-portal").onclick = lcPortalDrawer;
   w.querySelectorAll("[data-lcrc]").forEach(b => b.onclick = () => lcColorDrawer("lms_classrooms", lcRoom(+b.dataset.lcrc)));
   w.querySelectorAll("[data-lcrm]").forEach(b => b.onclick = () => lcMenu(b, lcRoomMenu(lcRoom(+b.dataset.lcrm), list)));
+}
+/* ---- LMS v2 Part 7: release classrooms to the Student Portal (admins). settings.lms_v2 = { students, preview: [emails] } */
+const lcPortal = () => { const v = (S.settings && S.settings.lms_v2) || {}; return { students: v.students === true, preview: Array.isArray(v.preview) ? v.preview : [] }; };
+const lcPortalLabel = () => { const P = lcPortal(); return P.students ? "On for all students" : P.preview.length ? `Preview · ${P.preview.length}` : "Off"; };
+function lcPortalDrawer() {
+  const P = lcPortal(), mode = P.students ? "on" : P.preview.length ? "preview" : "off";
+  const opt = (v, t, d) => `<label class="cg-opt"><input type="radio" name="lp-mode" value="${v}"${mode === v ? " checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`;
+  const fail = cgDrawer("Classrooms in the Student Portal", "Who sees My Classroom: Class Feed, Learning Hub, My Clinicals and Class Members.", `
+    ${opt("off", "Off", "No student sees it. Staff keep working on classrooms here.")}
+    ${opt("preview", "Preview list", "Only the students below see it, to try it with real accounts first.")}
+    ${opt("on", "On for all students", "Every student in an active classroom sees it.")}
+    <div class="f"><label for="lp-list">Preview student emails (one per line)</label><textarea id="lp-list" rows="5">${esc(P.preview.join("\n"))}</textarea></div>
+    <p class="small-note">Students only ever see their own classroom. Classmates show as first name and last initial, and only when Members is on in LMS Settings.</p>`, "Save");
+  $("cg-ok").onclick = async () => {
+    const b = $("cg-ok"), m = (document.querySelector('[name="lp-mode"]:checked') || {}).value || "off";
+    const raw = $("lp-list").value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const bad = raw.find(x => !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(x)); if (bad) return fail(`"${bad}" isn't an email.`);
+    const list = [...new Set(raw)];
+    if (m === "preview" && !list.length) return fail("Add at least one student email for the preview.");
+    if (m === "on" && !(await askConfirm({ title: "Turn on for all students?", text: "Every student in an active classroom will see My Classroom in the Student Portal, including the Class Feed.", ok: "Turn on" }))) return;
+    const value = { students: m === "on", preview: m === "off" ? [] : list };
+    b.disabled = true; b.textContent = "Saving…";
+    const { error } = await sb.from("settings").upsert({ key: "lms_v2", value, updated_at: new Date().toISOString() });
+    if (error) return fail(errText(error), b, "Save");
+    S.settings.lms_v2 = value;
+    sb.from("activity_log").insert({ user_email: S.me.email, action: "Student Portal classrooms changed", details: value.students ? "On for all students" : value.preview.length ? `Preview for ${value.preview.length} student(s)` : "Off" }).then(() => {}, () => {});
+    closeDrawer(); render(); toast(value.students ? "My Classroom is on for all students." : value.preview.length ? "Preview saved." : "My Classroom is off for students.");
+  };
 }
 function lcRoomMenu(r, list) {
   const p = lcProg(r.program_id), back = r.prior_status || "active";
