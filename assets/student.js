@@ -715,7 +715,7 @@
   function quizResult(r, T, auto) {
     const pass = DATA.quiz_pass || 79;
     pane(`<div class="card qz-result ${r.passed ? "ok" : "bad"}"><h2>${esc(T.title)}</h2>${auto ? `<p class="note">Time ran out, so your answers were submitted.</p>` : ""}
-      <p class="qz-score">${pct(r.score)}</p><p><b>${r.correct} of ${r.total} correct.</b> ${r.passed ? "You passed." : `You need ${pass}% to pass. You can take it again.`}${r.late ? " It was submitted after the deadline." : ""}</p>
+      <p class="qz-score">${pct(r.score)}</p><p><b>${r.correct} of ${r.total} correct${r.possible && r.possible !== r.total ? ` (${r.earned} of ${r.possible} points)` : ""}.</b> ${r.passed ? "You passed." : `You need ${pass}% to pass. You can take it again.`}${r.late ? " It was submitted after the deadline." : ""}</p>
       <p class="muted">Official score for this quiz: <b>${pct(r.official)}</b> ${r.official_passed ? "(passed)" : "(not passed yet)"}.</p>
       <div class="qz-acts">${r.passed ? "" : `<button class="btn primary" type="button" data-qgo="${T.quiz}">Take it again</button>`}${r.review ? `<button class="btn ghost" type="button" data-qrev="${T.quiz}">See answers</button>` : ""}<button class="btn ghost" type="button" id="qz-list">Back to quizzes</button></div></div>`);
     $("qz-list").onclick = () => { LMSV = "quizzes"; lms(); };
@@ -728,7 +728,7 @@
       const r = await api("quiz_review", { method: "POST", body: JSON.stringify({ id }) });
       pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to quizzes</button>
         <div class="card"><h2>${esc(r.title)}: answers</h2>${r.attempts.map(a => `<details class="qz-rev"${a === r.attempts[r.attempts.length - 1] ? " open" : ""}><summary>Try ${a.n} · ${pct(a.score)} · ${esc(when(a.at))}</summary>
-          <ol>${a.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><ul>${q.choices.map((c, j) => `<li class="${j === q.answer ? "right" : j === q.yours ? "wrong" : ""}">${esc(c)}${j === q.answer ? " <b>(correct)</b>" : ""}${j === q.yours && j !== q.answer ? " <b>(your answer)</b>" : ""}</li>`).join("")}</ul>${q.yours == null ? `<small class="muted">Not answered</small>` : ""}</li>`).join("")}</ol></details>`).join("")}</div>`);
+          <ol>${a.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><ul>${q.choices.map((c, j) => `<li class="${j === q.answer ? "right" : j === q.yours ? "wrong" : ""}">${esc(c)}${j === q.answer ? " <b>(correct)</b>" : ""}${j === q.yours && j !== q.answer ? " <b>(your answer)</b>" : ""}</li>`).join("")}</ul>${q.yours == null ? `<small class="muted">Not answered</small>` : ""}${q.feedback ? `<p class="qz-fb">${esc(q.feedback)}</p>` : ""}</li>`).join("")}</ol></details>`).join("")}</div>`);
       $("lms-back").onclick = () => { LMSV = "quizzes"; lms(); };
     } catch (e) { btn.disabled = false; toast(e.message); }
   }
@@ -903,9 +903,13 @@
   function roomHub() {
     const H = ROOM.hub || [];
     body(H.length ? H.map(t => `<div class="card"><h2>${t.module ? `<small class="muted">Module ${esc(String(t.module))}</small><br>` : ""}${esc(t.title)}</h2><ul class="mat-list">${t.items.map(i => { const [l, ic] = HUB_KIND[i.kind] || HUB_KIND.link;
-        return `<li>${i.open ? `<button type="button" class="mat-item" data-hub="${i.id}">` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${i.kind === "quiz" ? " · Opens soon" : ""}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${i.open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
+        const q = i.quiz && (QZL.length ? QZL : (DATA.quizzes || [])).find(x => x.id === i.quiz), qs = q ? (q.in_progress ? " · In progress" : q.official != null ? ` · ${q.passed ? "Passed" : "Not passed"} ${pct(q.official)}` : q.overdue ? " · Past due" : " · Not taken") : i.kind === "quiz" ? " · Opens soon" : "";
+        return `<li>${i.open ? `<button type="button" class="mat-item" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${i.open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
       : `<div class="card"><h2>Learning Hub</h2><p class="muted">Lessons will show here once your instructors post them.</p></div>`);
     document.querySelectorAll("[data-hub]").forEach(b => b.onclick = () => openLink({ id: +b.dataset.hub }));
+    // A quiz opens in the student's quiz list (LMS › Quizzes), where it's taken, retaken and reviewed.
+    document.querySelectorAll("[data-hubq]").forEach(b => b.onclick = () => { LMSV = "quizzes"; go("lms");
+      const go2 = document.querySelector(`[data-qgo="${b.dataset.hubq}"]`); if (go2) { go2.closest("li").classList.add("qz-hl"); go2.scrollIntoView({ block: "center" }); go2.focus({ preventScroll: true }); } });
   }
   async function openLink(q) {
     const win = window.open("", "_blank");   // open now so the browser doesn't block it while the link is made

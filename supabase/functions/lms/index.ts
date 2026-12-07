@@ -1,6 +1,8 @@
-// CAL ACE: LMS jobs on the server (quiz reminders by email from the CAL ACE mailbox).
+// CAL ACE: LMS jobs on the server (quiz reminders by email from the CAL ACE mailbox, or by text from the Quo number).
 //
-//   POST remind { student_ids, subject, message, summary }   staff (Attendance & exams edit): email these students now
+//   POST remind { student_ids, subject, message, summary, channel?, classroom_id?, preview? }
+//                       staff (Attendance & exams edit): email and/or text these students now; preview: true only shows who gets what
+//   Students the LMS v2 classrooms are released to are reminded about their classroom's quizzes (Part 8).
 //   POST run { send }   the daily job (x-job-token) sends automatic reminders when they're on;
 //                       staff get a preview of today's reminders, or send them now with send: true
 //
@@ -81,27 +83,57 @@ async function everyRow(table: string, select: string, filter?: (q: any) => any)
   return out;
 }
 type Item = { quiz: Record<string, any>; due: string | null; official: number | null; passed: boolean; state: "passed" | "failed" | "missing" | "upcoming" | "open" };
+// LMS v2 (Part 8): students the classrooms are released to (settings.lms_v2) take their classroom's published quizzes,
+// found the same way as the student function: clinical group, then added by hand, then start date + schedule + site + program.
+async function v2Rooms(people: Record<string, any>[]) {
+  const out = new Map<string, Record<string, any>>();
+  const { data } = await db.from("settings").select("value").eq("key", "lms_v2").maybeSingle(), v = (data?.value ?? {}) as Record<string, any>;
+  const pre = new Set(((v.preview ?? []) as unknown[]).map(e => String(e).toLowerCase().trim()));
+  const want = people.filter(s => v.students === true || pre.has(String(s.email || "").toLowerCase().trim()));
+  if (!want.length) return out;
+  const [rooms, asg, mem, progs] = await Promise.all([
+    everyRow("lms_classrooms", "*", q => q.eq("status", "active")), everyRow("lms_clinical_assign", "id, student_id, classroom_id, effective"),
+    everyRow("lms_members", "id, student_id, classroom_id, kind, removed_at", q => q.eq("kind", "student").is("removed_at", null).not("classroom_id", "is", null)),
+    everyRow("lms_programs", "id, program")]);
+  rooms.sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.id - b.id);
+  const pick = (id: unknown) => rooms.find(r => r.id === id);
+  for (const s of want) {
+    const a = asg.filter(x => x.student_id === s.id).sort((x, y) => String(y.effective).localeCompare(String(x.effective))).map(x => pick(x.classroom_id)).find(Boolean);
+    const m = mem.filter(x => x.student_id === s.id).map(x => pick(x.classroom_id)).find(Boolean);
+    const r = a ?? m ?? rooms.find(r => r.cohort_id === s.cohort_id && r.track === trackOf(s) && (!r.site_id || r.site_id === s.site_id)
+      && (() => { const p = progs.find(x => x.id === r.program_id); return !p || p.program === "other" || p.program === s.program; })());
+    if (r) out.set(s.id, r);
+  }
+  return out;
+}
+const srcIds = (q: Record<string, any>) => [Number(q.id), ...(q.copied_from ? [Number(q.copied_from)] : [])];   // a classroom copy also counts attempts on its source
 // Every paid, active student (or just these ones) with where each of their published quizzes stands.
 async function quizState(ids?: string[]) {
   const cfg = await lmsCfg();
   const studs = (await everyRow("students", "*", q => { q = q.not("withdrawn", "is", true).not("dropped", "is", true).not("cohort_id", "is", null); return ids ? q.in("id", ids) : q; }));
   const pays = await everyRow("payments", "id, student_id, amount, status", q => ids ? q.in("student_id", ids) : q);
   const paid = new Set(pays.filter(p => (p.status ?? "confirmed") === "confirmed" && Number(p.amount) > 0).map(p => p.student_id));
-  const people = studs.filter(s => paid.has(s.id) && ["hybrid", "in_person"].includes(s.program));
-  const [quizzes, dls, scheds] = await Promise.all([
-    everyRow("quizzes", "*", q => q.eq("status", "published").eq("archived", false).is("classroom_id", null).is("lms_program_id", null)),   // not LMS v2 quizzes yet
+  // Students added to a classroom by hand count even before they pay, like the classroom roster.
+  const hand = new Set((await everyRow("lms_members", "id, student_id", q => q.eq("kind", "student").is("removed_at", null).not("classroom_id", "is", null))).map(m => m.student_id));
+  const people = studs.filter(s => (paid.has(s.id) || hand.has(s.id)) && ["hybrid", "in_person"].includes(s.program));
+  const [quizzes, roomQs, dls, scheds, rooms] = await Promise.all([
+    everyRow("quizzes", "*", q => q.eq("status", "published").eq("archived", false).is("classroom_id", null).is("lms_program_id", null)),
+    everyRow("quizzes", "*", q => q.eq("status", "published").eq("archived", false).not("classroom_id", "is", null)),
     everyRow("quiz_deadlines", "*"),
-    everyRow("program_schedules", "id, cohort_id, track, published", q => q.gt("version", 0))]);
+    everyRow("program_schedules", "id, cohort_id, track, published", q => q.gt("version", 0)),
+    v2Rooms(people)]);
   const atts = people.length ? await everyRow("quiz_attempts", "id, quiz_id, student_id, attempt_no, status, score, adjusted_score", q => q.in("student_id", people.map(s => s.id)).neq("status", "voided")) : [];
   const now = Date.now();
   return { cfg, list: people.map(s => {
     const items = ((scheds.find(p => p.cohort_id === s.cohort_id && p.track === trackOf(s)) ?? {}).published ?? []) as Record<string, any>[];
-    const mine = quizzes.filter(q => (q.program === s.program || q.program === "all") && !(q.program === "all" && quizzes.some(o => o.program === s.program && o.is_final === q.is_final && o.module === q.module)))
+    const room = rooms.get(s.id) ?? null;
+    const inRoom = room ? roomQs.filter(q => q.classroom_id === room.id).sort((a, b) => a.id - b.id).filter((q, i, all) => all.findIndex(o => o.is_final === q.is_final && (q.is_final || o.module === q.module)) === i) : [];
+    const mine = (inRoom.length ? inRoom : quizzes.filter(q => (q.program === s.program || q.program === "all") && !(q.program === "all" && quizzes.some(o => o.program === s.program && o.is_final === q.is_final && o.module === q.module))))
       .sort((a, b) => Number(a.is_final) - Number(b.is_final) || (a.module ?? 0) - (b.module ?? 0));
-    const out: Item[] = mine.map(q => { const a = atts.filter(x => x.student_id === s.id && x.quiz_id === q.id), off = officialOf(a), due = dueFor(q, items, dls, s, cfg), sc = off ? eff(off) : null;
+    const out: Item[] = mine.map(q => { const a = atts.filter(x => x.student_id === s.id && srcIds(q).includes(Number(x.quiz_id))), off = officialOf(a), due = dueFor(q, items, dls, s, cfg), sc = off ? eff(off) : null;
       const state = off ? (sc! >= QZ_PASS ? "passed" : "failed") : due && Date.parse(due) < now ? "missing" : due ? "upcoming" : "open";
       return { quiz: q, due, official: sc, passed: state === "passed", state }; });
-    return { s, items: out };
+    return { s, items: out, room: room ? room.id : null };
   }) };
 }
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -109,11 +141,21 @@ const quizName = (q: Record<string, any>) => q.is_final ? q.title : `Module ${q.
 // The student's own quiz summary: what's next, what's late, what needs a retake.
 function summaryHtml(items: Item[]) {
   const todo = items.filter(i => i.state !== "passed");
+  if (!items.length) return `<p>No quizzes are posted for you yet.</p>`;
   if (!todo.length) return `<p>You've passed every quiz posted so far. Well done!</p>`;
   const line = (i: Item) => i.state === "failed" ? `<li><b>${esc(quizName(i.quiz))}</b>: your score is ${pct(i.official!)}. You need ${QZ_PASS}% to pass; you can retake it.</li>`
     : i.state === "missing" ? `<li><b>${esc(quizName(i.quiz))}</b>: past due (was due ${esc(when(i.due!))}). You can still take it.</li>`
     : i.state === "upcoming" ? `<li><b>${esc(quizName(i.quiz))}</b>: due ${esc(when(i.due!))} Pacific time.</li>` : `<li><b>${esc(quizName(i.quiz))}</b>: open now.</li>`;
   return `<ul>${todo.map(line).join("")}</ul>`;
+}
+// The same summary as a short text message.
+function summaryText(items: Item[]) {
+  const todo = items.filter(i => i.state !== "passed");
+  if (!items.length) return "No quizzes are posted for you yet.";
+  if (!todo.length) return "You've passed every quiz posted so far. Well done!";
+  const line = (i: Item) => i.state === "failed" ? `${quizName(i.quiz)}: ${pct(i.official!)}, retake to reach ${QZ_PASS}%`
+    : i.state === "missing" ? `${quizName(i.quiz)}: past due` : i.state === "upcoming" ? `${quizName(i.quiz)}: due ${when(i.due!)}` : `${quizName(i.quiz)}: open now`;
+  return todo.slice(0, 6).map(i => "- " + line(i)).join("\n") + (todo.length > 6 ? `\n- and ${todo.length - 6} more` : "");
 }
 function emailHtml(first: string, body: string) {
   return `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1e252d;line-height:1.5"><p>Hi ${esc(first)},</p>${body}
@@ -143,28 +185,61 @@ async function gmailSend(to: string, subject: string, html: string) {
   if (!r.ok) throw new Error("Gmail " + r.status);
 }
 
-// ---------------------------------------------------------------- reminders by hand (Grades)
+// ---------------------------------------------------------------- sending texts (the CAL ACE Quo number, like payment reminders)
+const QUO_KEY = Deno.env.get("QUO_API_KEY") ?? "";
+const e164 = (p: unknown) => { const d = String(p ?? "").replace(/\D/g, ""); return d.length === 10 ? "+1" + d : d.length === 11 && d[0] === "1" ? "+" + d : ""; };
+async function quoSend(s: Record<string, any>, text: string, by: string) {
+  if (!QUO_KEY) throw new Error("Quo isn't connected.");
+  const { data: q } = await db.from("settings").select("value").eq("key", "quo").maybeSingle(), from = (q?.value ?? {}).phone_number_id, to = e164(s.phone);
+  if (!from) throw new Error("No Quo number chosen."); if (!to) throw new Error("no mobile number");
+  const r = await fetch("https://api.quo.com/messages", { method: "POST", headers: { Authorization: QUO_KEY, "Quo-Api-Version": "2026-03-30", "Content-Type": "application/json" }, body: JSON.stringify({ content: text, from, to: [to] }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Quo " + r.status);
+  const m = j.data ?? {};
+  await db.from("comm_events").upsert({ source: "quo", kind: "sms", direction: "outgoing", external_id: m.id, phone: to, student_id: s.id, who: `${s.first_name} ${s.last_name}`, preview: text.slice(0, 300),
+    status: m.status, occurred_at: m.createdAt ?? new Date().toISOString(), read_at: new Date().toISOString(), read_by: by, data: { by: "Quiz reminder" } }, { onConflict: "external_id" });
+}
+
+// ---------------------------------------------------------------- reminders by hand (Grades, classroom Scores)
+// channel: "email" (default), "sms" or "both". preview: true returns who would get what, without sending anything.
 async function remind(req: Request) {
   const me = await staffMe(req), d = await req.json().catch(() => ({}));
   const ids = [...new Set(((d.student_ids ?? []) as unknown[]).map(String))].slice(0, 300);
   const subject = String(d.subject ?? "").trim().slice(0, 200), message = String(d.message ?? "").trim().slice(0, 5000);
+  const channel = ["sms", "both"].includes(d.channel) ? String(d.channel) : "email", wantMail = channel !== "sms", wantText = channel !== "email";
+  const room = Number(d.classroom_id) || null;
   if (!ids.length) throw new HttpError(400, "Choose at least one student.");
-  if (!subject) throw new HttpError(400, "Add a subject.");
+  if (wantMail && !subject) throw new HttpError(400, "Add a subject.");
   if (!message && !d.summary) throw new HttpError(400, "Write a message or include the quiz summary.");
+  if (wantText && !QUO_KEY) throw new HttpError(400, "Texting isn't connected (Quo). Send by email instead.");
   const { list } = await quizState(ids);
+  const fill = (t: string, s: Record<string, any>) => t.replace(/\{first_name\}/gi, s.first_name);
+  const textOf = (s: Record<string, any>, items: Item[]) => [`Hi ${s.first_name}, ${message ? fill(message, s) : "here's where your CAL ACE quizzes stand:"}`, d.summary ? summaryText(items) : "",
+    `Open your quizzes: ${PORTAL}`, "CAL ACE Nursing Academy"].filter(Boolean).join("\n\n");
+  // The email as plain text, for the preview only (the real email is the HTML version of the same words).
+  const mailOf = (s: Record<string, any>, items: Item[]) => [`Hi ${s.first_name},`, message ? fill(message, s) : "", d.summary ? summaryText(items) : "",
+    "[Open my quizzes]  Student Portal → LMS → Quizzes. Questions? Text us at (408) 256-1347.", "CAL ACE Nursing Academy"].filter(Boolean).join("\n\n");
+  if (d.preview) return json(req, { skipped: ids.length - list.length, list: list.map(({ s, items }) => ({ id: s.id, name: `${s.last_name}, ${s.first_name}`,
+    email: wantMail ? !!s.email : null, text: wantText ? !!e164(s.phone) : null, quizzes: items.length,
+    todo: items.filter(i => i.state !== "passed").map(i => ({ quiz: quizName(i.quiz), state: i.state, due: i.due, score: i.official })) })),
+    sample: list.length ? { subject: fill(subject, list[0].s), email: wantMail ? mailOf(list[0].s, list[0].items) : null, text: wantText ? textOf(list[0].s, list[0].items) : null,
+      summary: d.summary ? summaryText(list[0].items) : "" } : null });
   let sent = 0; const failed: string[] = [];
+  const log = (s: Record<string, any>, ch: string, err?: string) => db.from("lms_reminders").insert({ student_id: s.id, kind: "manual", subject: ch === "sms" ? "Text: " + (message || "quiz summary").slice(0, 120) : subject,
+    channel: ch, classroom_id: room, sent_by: me.email, ...(err ? { status: "failed", error: err.slice(0, 300) } : {}) });
   for (const { s, items } of list) {
-    const name = `${s.first_name} ${s.last_name}`;
-    if (!s.email) { failed.push(`${name}: no email`); continue; }
-    const body = (message ? message.split(/\n{2,}/).map(p => `<p>${esc(p.replace(/\{first_name\}/gi, s.first_name)).replace(/\n/g, "<br>")}</p>`).join("") : "") + (d.summary ? summaryHtml(items) : "");
-    try {
-      await gmailSend(s.email, subject.replace(/\{first_name\}/gi, s.first_name), emailHtml(s.first_name, body)); sent++;
-      await db.from("lms_reminders").insert({ student_id: s.id, kind: "manual", subject, sent_by: me.email });
-      await db.from("activity_log").insert({ user_email: me.email, action: "Quiz reminder sent", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${subject} · to ${s.email}` });
-    } catch (e) {
-      failed.push(`${name}: ${(e as Error).message}`);
-      await db.from("lms_reminders").insert({ student_id: s.id, kind: "manual", subject, status: "failed", error: (e as Error).message.slice(0, 300), sent_by: me.email });
+    const name = `${s.first_name} ${s.last_name}`, got: string[] = [];
+    if (wantMail) {
+      if (!s.email) failed.push(`${name}: no email`);
+      else try {
+        const body = (message ? message.split(/\n{2,}/).map(p => `<p>${esc(fill(p, s)).replace(/\n/g, "<br>")}</p>`).join("") : "") + (d.summary ? summaryHtml(items) : "");
+        await gmailSend(s.email, fill(subject, s), emailHtml(s.first_name, body)); got.push("email to " + s.email); await log(s, "email");
+      } catch (e) { failed.push(`${name}: ${(e as Error).message}`); await log(s, "email", (e as Error).message); }
     }
+    if (wantText) {
+      try { await quoSend(s, textOf(s, items), me.email); got.push("text"); await log(s, "sms"); }
+      catch (e) { failed.push(`${name} (text): ${(e as Error).message}`); await log(s, "sms", (e as Error).message); }
+    }
+    if (got.length) { sent++; await db.from("activity_log").insert({ user_email: me.email, action: "Quiz reminder sent", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${wantMail ? subject : "Text"} · ${got.join(" and ")}` }); }
   }
   const skipped = ids.length - list.length;
   return json(req, { sent, failed, skipped });

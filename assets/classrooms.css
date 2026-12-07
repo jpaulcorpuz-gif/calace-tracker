@@ -264,3 +264,12 @@
 .cg-opt:has(input:checked){border-color:var(--accent,#0F766E);background:var(--soft,#E7F8F0)}
 .cg-opt input{margin-top:4px}.cg-opt span{display:flex;flex-direction:column;gap:2px}.cg-opt small{color:var(--muted);font-size:12.5px}
 #lp-list{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+
+/* ---------------- Scores (LMS v2 Part 8) ---------------- */
+.lg-page .gr-stats{margin-top:0}
+.lg-stu .lg-row{cursor:pointer}.lg-stu .lg-row:hover td,.lg-stu .lg-row:focus-visible td{background:var(--mint)}
+.err-t{color:var(--hold);font-weight:600}
+#lr-prev h3{margin:16px 0 6px}
+#lr-prev h3:first-child{margin-top:0}
+.lr-lbl{font-size:12.5px;color:var(--muted);margin:10px 0 0}
+.lr-sample{white-space:pre-wrap;font:inherit;font-size:13.5px;background:var(--mint);border-radius:10px;padding:10px 12px;margin:6px 0 0;max-height:220px;overflow:auto}

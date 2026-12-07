@@ -442,14 +442,26 @@ function dueFor(q: Record<string, unknown>, items: Record<string, unknown>[], dl
   const th = items.filter(i => i.kind === "theory" && (q.is_final || Number(i.module) === Number(q.module))).map(i => String(i.day)).sort();
   return th.length ? ptISO(addDaysISO(th[th.length - 1], cfg.deadline_days), cfg.deadline_time) : null;
 }
+// LMS v2 (Part 8): once classrooms are released to this student and their classroom has published quizzes, they take the
+// classroom's own copies instead of the shared program quizzes. One quiz per module (and one final); the oldest wins.
+async function roomQuizzes(s: Record<string, unknown>) {
+  if (!(await v2On(s as Row))) return null;
+  const r = await roomFor(s as Row); if (!r) return null;
+  const { data } = await db.from("quizzes").select("*").eq("classroom_id", r.id).eq("status", "published").eq("archived", false).order("id");
+  const list = (data ?? []).filter((q, i, all) => all.findIndex(o => o.is_final === q.is_final && (q.is_final || o.module === q.module)) === i);
+  return list.length ? list : null;
+}
+// A classroom quiz also counts the attempts made on the program quiz it was copied from, so nothing restarts at the switch.
+const srcIds = (q: Record<string, unknown>) => [Number(q.id), ...(q.copied_from ? [Number(q.copied_from)] : [])];
+const quizOfAttempt = (list: Record<string, unknown>[], quizId: unknown) => list.find(q => srcIds(q).includes(Number(quizId)));
 async function quizContext(s: Record<string, unknown>, track: string) {
-  const [{ data: qs }, { data: dls }, { data: ps }, cfg] = await Promise.all([
-    db.from("quizzes").select("*").in("program", [String(s.program), "all"]).eq("status", "published").eq("archived", false).is("classroom_id", null).is("lms_program_id", null),   // LMS v2 quizzes stay staff-only until it is released
+  const [{ data: qs }, { data: dls }, { data: ps }, cfg, room] = await Promise.all([
+    db.from("quizzes").select("*").in("program", [String(s.program), "all"]).eq("status", "published").eq("archived", false).is("classroom_id", null).is("lms_program_id", null),
     db.from("quiz_deadlines").select("*").or(`student_id.eq.${s.id}${s.cohort_id ? `,cohort_id.eq.${s.cohort_id}` : ""}`),
     s.cohort_id ? db.from("program_schedules").select("published").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null }),
-    lmsCfg()]);
+    lmsCfg(), roomQuizzes(s)]);
   // A program-specific quiz wins over an "all programs" one for the same module.
-  const list = (qs ?? []).filter(q => !(q.program === "all" && (qs ?? []).some(o => o.program !== "all" && o.is_final === q.is_final && o.module === q.module)));
+  const list = room ?? (qs ?? []).filter(q => !(q.program === "all" && (qs ?? []).some(o => o.program !== "all" && o.is_final === q.is_final && o.module === q.module)));
   return { list, dls: dls ?? [], items: ((ps?.published as Record<string, unknown>[]) ?? []), cfg };
 }
 // Classmates (first name and last initial only) and instructors on the student's start date, when CAL ACE allows it.
@@ -473,15 +485,15 @@ const trackOf = (s: Record<string, unknown>) => s.program === "in_person" ? "in_
 async function quizSummary(s: Record<string, unknown>, track: string, _items: Record<string, unknown>[]) {
   const { list, dls, items, cfg } = await quizContext(s, track);
   if (!list.length) return [];
-  const ids = list.map(q => q.id);
+  const ids = list.map(q => q.id), all = list.flatMap(srcIds);
   const [{ data: atts }, { data: qq }] = await Promise.all([
-    db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, submitted_at, started_at, late, due_at").eq("student_id", s.id).in("quiz_id", ids),
+    db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, submitted_at, started_at, late, due_at").eq("student_id", s.id).in("quiz_id", all),
     db.from("quiz_questions").select("quiz_id").in("quiz_id", ids)]);
   const now = Date.now();
   return list.sort((a, b) => Number(a.is_final) - Number(b.is_final) || (a.module ?? 0) - (b.module ?? 0)).map(q => {
-    const mine = ((atts ?? []) as Att[]).filter(a => a.quiz_id === q.id && a.status !== "voided"), off = officialOf(mine), due = dueFor(q, items, dls, s, track, cfg);
+    const mine = ((atts ?? []) as Att[]).filter(a => srcIds(q).includes(Number(a.quiz_id)) && a.status !== "voided"), off = officialOf(mine), due = dueFor(q, items, dls, s, track, cfg);
     const review = q.show_answers === "now" ? !!off : q.show_answers === "after_due" ? !!off && !!due && Date.parse(due) < now : false;
-    return { id: q.id, title: q.title, module: q.module, is_final: q.is_final, instructions: q.instructions, time_limit_min: q.time_limit_min,
+    return { id: q.id, src: srcIds(q), title: q.title, module: q.module, is_final: q.is_final, instructions: q.instructions, time_limit_min: q.time_limit_min,
       questions: (qq ?? []).filter(x => x.quiz_id === q.id).length, due_at: due, overdue: !off && !!due && Date.parse(due) < now,
       official: off ? effScore(off) : null, passed: !!off && effScore(off) >= QZ_PASS, late: !!off && off.late, review,
       in_progress: mine.some(a => a.status === "in_progress"),
@@ -500,13 +512,14 @@ async function quizStart(req: Request) {
   if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
   const { id } = await req.json().catch(() => ({}));
   const q = await activeQuiz(s, Number(id));
-  const { data: open } = await db.from("quiz_attempts").select("*").eq("quiz_id", q.id).eq("student_id", s.id).eq("status", "in_progress").maybeSingle();
+  const { data: open } = await db.from("quiz_attempts").select("*").in("quiz_id", srcIds(q)).eq("student_id", s.id).eq("status", "in_progress").limit(1).maybeSingle();
   if (open) return json(req, { attempt: open.id, attempt_no: open.attempt_no, title: q.title, instructions: q.instructions, time_limit_min: q.time_limit_min, started_at: open.started_at, questions: publicQuestions(open.snapshot), answers: open.answers ?? {} });
-  const { data: qs } = await db.from("quiz_questions").select("id, prompt, choices, answer").eq("quiz_id", q.id).order("seq").order("id");
+  const { data: qs } = await db.from("quiz_questions").select("id, prompt, choices, answer, points, feedback").eq("quiz_id", q.id).order("seq").order("id");
   if (!qs || !qs.length) throw new HttpError(409, "This quiz has no questions yet. Text us at (408) 256-1347.");
+  // The snapshot keeps each question's points and feedback, so later edits to the quiz never change this attempt.
   const snap = (q.shuffle ? shuffle(qs) : qs).map(x => { const order = q.shuffle ? shuffle(x.choices.map((_: string, i: number) => i)) : x.choices.map((_: string, i: number) => i);
-    return { id: x.id, prompt: x.prompt, choices: order.map((i: number) => x.choices[i]), answer: order.indexOf(x.answer) }; });
-  const { data: last } = await db.from("quiz_attempts").select("attempt_no").eq("quiz_id", q.id).eq("student_id", s.id).order("attempt_no", { ascending: false }).limit(1);
+    return { id: x.id, prompt: x.prompt, choices: order.map((i: number) => x.choices[i]), answer: order.indexOf(x.answer), points: Number(x.points) > 0 ? Number(x.points) : 1, feedback: x.feedback || "" }; });
+  const { data: last } = await db.from("quiz_attempts").select("attempt_no").in("quiz_id", srcIds(q)).eq("student_id", s.id).order("attempt_no", { ascending: false }).limit(1);
   const { items, dls, cfg } = await quizContext(s, trackOf(s));
   const { data: row, error } = await db.from("quiz_attempts").insert({ quiz_id: q.id, student_id: s.id, attempt_no: (last?.[0]?.attempt_no ?? 0) + 1, snapshot: snap, due_at: dueFor(q, items, dls, s, trackOf(s), cfg) }).select().single();
   if (error) { console.error("quiz start", error.message); throw new HttpError(500, "We couldn't start the quiz. Please try again."); }
@@ -539,30 +552,33 @@ async function quizSubmit(req: Request) {
   const { data: q } = await db.from("quizzes").select("*").eq("id", a.quiz_id).maybeSingle();
   if (!q) throw new HttpError(404, "That quiz isn't available.");
   const answers = timeUp(a, q.time_limit_min) ? (a.answers ?? {}) : cleanAnswers(a.snapshot, d.answers ?? a.answers);
-  const snap = a.snapshot as { id: number; answer: number }[];
-  // Stored to 5 decimals, cut (never rounded up), so 78.99999 can't become 79.
-  const correct = snap.filter(x => answers[String(x.id)] === x.answer).length, total = snap.length, score = total ? Math.floor(correct / total * 100 * 1e5 + 1e-6) / 1e5 : 0;
+  const snap = a.snapshot as { id: number; answer: number; points?: number }[];
+  // Scored by points (a question without points counts 1). Stored to 5 decimals, cut (never rounded up), so 78.99999 can't become 79.
+  const pts = (x: { points?: number }) => Number(x.points) > 0 ? Number(x.points) : 1, right = snap.filter(x => answers[String(x.id)] === x.answer);
+  const correct = right.length, total = snap.length, earned = right.reduce((n, x) => n + pts(x), 0), possible = snap.reduce((n, x) => n + pts(x), 0);
+  const score = possible ? Math.floor(earned / possible * 100 * 1e5 + 1e-6) / 1e5 : 0;
   const now = new Date().toISOString(), late = !!a.due_at && Date.parse(a.due_at) < Date.now();
-  const { error } = await db.from("quiz_attempts").update({ answers, correct, total, score, late, submitted_at: now, status: "submitted" }).eq("id", a.id).eq("status", "in_progress");
+  const { error } = await db.from("quiz_attempts").update({ answers, correct, total, points_earned: earned, points_total: possible, score, late, submitted_at: now, status: "submitted" }).eq("id", a.id).eq("status", "in_progress");
   if (error) { console.error("quiz submit", error.message); throw new HttpError(500, "We couldn't submit your quiz. Please try again."); }
   // Official score now, and tick Quizzes / Final exam on the student record once passed (never unticked here).
   const { data: mine } = await db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, submitted_at, started_at, late, due_at").eq("student_id", s.id).neq("status", "voided");
-  const off = officialOf(((mine ?? []) as Att[]).filter(x => x.quiz_id === q.id));
   const { list } = await quizContext(s, trackOf(s));
-  const passedQuiz = (qq: Record<string, unknown>) => { const o = officialOf(((mine ?? []) as Att[]).filter(x => x.quiz_id === qq.id)); return !!o && effScore(o) >= QZ_PASS; };
+  const attsOf = (qq: Record<string, unknown>) => ((mine ?? []) as Att[]).filter(x => srcIds(qq).includes(Number(x.quiz_id)));
+  const cur = quizOfAttempt(list, q.id) ?? q, off = officialOf(attsOf(cur));
+  const passedQuiz = (qq: Record<string, unknown>) => { const o = officialOf(attsOf(qq)); return !!o && effScore(o) >= QZ_PASS; };
   const mods = Array.from({ length: 17 }, (_, i) => list.find(x => !x.is_final && x.module === i + 1));
-  if (q.is_final && passedQuiz(q) && !s.final_exam) await db.from("students").update({ final_exam: true }).eq("id", s.id);
+  if (q.is_final && passedQuiz(cur) && !s.final_exam) await db.from("students").update({ final_exam: true }).eq("id", s.id);
   if (!q.is_final && !s.quizzes && mods.every(m => m && passedQuiz(m))) await db.from("students").update({ quizzes: true }).eq("id", s.id);
-  return json(req, { score, correct, total, passed: score >= QZ_PASS, official: off ? effScore(off) : score, official_passed: !!off && effScore(off) >= QZ_PASS, late,
+  return json(req, { score, correct, total, earned, possible, passed: score >= QZ_PASS, official: off ? effScore(off) : score, official_passed: !!off && effScore(off) >= QZ_PASS, late,
     review: q.show_answers === "now" });
 }
 async function quizReview(req: Request) {
   const s = await me(req), d = await req.json().catch(() => ({}));
   const sum = (await quizSummary(s, trackOf(s), [])).find(x => x.id === Number(d.id));
   if (!sum || !sum.review) throw new HttpError(403, "Answers aren't available for this quiz yet.");
-  const { data: atts } = await db.from("quiz_attempts").select("attempt_no, snapshot, answers, score, adjusted_score, submitted_at").eq("student_id", s.id).eq("quiz_id", sum.id).eq("status", "submitted").order("attempt_no");
+  const { data: atts } = await db.from("quiz_attempts").select("attempt_no, snapshot, answers, score, adjusted_score, submitted_at").eq("student_id", s.id).in("quiz_id", sum.src).eq("status", "submitted").order("attempt_no");
   return json(req, { title: sum.title, attempts: (atts ?? []).map(a => ({ n: a.attempt_no, score: Number(a.adjusted_score ?? a.score), at: a.submitted_at,
-    questions: (a.snapshot as { id: number; prompt: string; choices: string[]; answer: number }[]).map(x => ({ prompt: x.prompt, choices: x.choices, answer: x.answer, yours: (a.answers ?? {})[String(x.id)] ?? null })) })) });
+    questions: (a.snapshot as { id: number; prompt: string; choices: string[]; answer: number; feedback?: string }[]).map(x => ({ prompt: x.prompt, choices: x.choices, answer: x.answer, feedback: x.feedback || "", yours: (a.answers ?? {})[String(x.id)] ?? null })) })) });
 }
 
 async function profile(req: Request) {
@@ -648,7 +664,7 @@ async function room(req: Request) {
     db.from("lms_clinical_groups").select("*").eq("classroom_id", r.id),
     db.from("lms_clinical_assign").select("group_id, effective").eq("classroom_id", r.id).eq("student_id", s.id).order("effective"),
     db.from("lms_topics").select("id, title, module, sort").eq("classroom_id", r.id).order("sort").order("id"),
-    db.from("lms_resources").select("id, topic_id, kind, title, description, url, file_path, file_name, status, publish_at, sort").eq("classroom_id", r.id).order("sort").order("id"),
+    db.from("lms_resources").select("id, topic_id, kind, title, description, url, file_path, file_name, quiz_id, status, publish_at, sort").eq("classroom_id", r.id).order("sort").order("id"),
     lmsCfg()]);
   // ---- clinicals
   const gids = (groups ?? []).map(g => g.id);
@@ -675,10 +691,13 @@ async function room(req: Request) {
     assignment: gNow ? { facility: fac(facIdAt(gNow, nowRef)), instructor: gNow.instructor, start: hm(gNow.shift_start), end: hm(gNow.shift_end), hours: Number(gNow.hours), phone: gNow.phone } : null,
     upcoming: upcoming.sort((a, b) => String(a.date).localeCompare(String(b.date))),
     schedule, earned: Math.round(schedule.reduce((n, x) => n + x.credited, 0) * 100) / 100, need: CLIN_NEED } : null;
-  // ---- learning hub (published resources; quizzes open with the gradebook in part 8)
+  // ---- learning hub (published resources; a quiz opens in the student's quizzes once that quiz is published)
   const live = (x: Row) => x.status === "published" || (x.status === "scheduled" && x.publish_at && x.publish_at <= now);
+  const { data: pq } = await db.from("quizzes").select("id").eq("classroom_id", r.id).eq("status", "published").eq("archived", false);
+  const quizOpen = new Set((pq ?? []).map(q => q.id));
   const hub = (topics ?? []).map(tp => ({ id: tp.id, title: tp.title, module: tp.module,
-    items: (res ?? []).filter(x => x.topic_id === tp.id && live(x)).map(x => ({ id: x.id, kind: x.kind, title: x.title, description: x.description || "", open: x.kind !== "quiz" && !!(x.url || x.file_path) })) }))
+    items: (res ?? []).filter(x => x.topic_id === tp.id && live(x)).map(x => ({ id: x.id, kind: x.kind, title: x.title, description: x.description || "",
+      quiz: x.kind === "quiz" && quizOpen.has(x.quiz_id) ? x.quiz_id : null, open: x.kind === "quiz" ? quizOpen.has(x.quiz_id) : !!(x.url || x.file_path) })) }))
     .filter(tp => tp.items.length);
   // ---- members
   let members = null;

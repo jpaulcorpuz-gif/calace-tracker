@@ -398,3 +398,6 @@ button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px
   .rm-tbl thead{display:none}.rm-tbl tr{display:grid;grid-template-columns:1fr 1fr;padding:8px 0;border-bottom:1px solid var(--line)}
   .rm-tbl td{border:0;padding:3px 6px}.rm-tbl td::before{content:attr(data-l);display:block;font-size:11.5px;color:var(--muted);font-weight:700}
   .rm-tabs button span{font-size:13px}}
+/* Part 8: quiz feedback in the answer review, and the quiz opened from the Learning Hub */
+.qz-fb{margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--soft);font-size:13.5px}
+.qz-list li.qz-hl{outline:2px solid var(--accent);outline-offset:4px;border-radius:12px}

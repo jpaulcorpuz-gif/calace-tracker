@@ -4786,9 +4786,152 @@ async function renderClassroom() {
   if (LC.tab === "hub") return lhRender(t, { classroom_id: r.id }, () => { if (S.page === "classroom") renderClassroom(); });
   if (LC.tab === "feed") return fdRender(t, r);
   if (LC.tab === "attendance") return cgRender(t, r);
-  const soon = (title, text, btn, page) => `<div class="lc-empty"><b>${title}</b><p>${text}</p>${btn ? `<button type="button" class="ghost" data-lcuse="${page}">${btn}</button>` : ""}</div>`;
-  t.innerHTML = soon("Scores for this classroom", `Module quizzes and the final exam for ${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])}. The Complete Gradebook moves in here in part 8.`, pageAllowed("grades") ? "Open grades" : "", "grades");
-  t.querySelectorAll("[data-lcuse]").forEach(b => b.onclick = () => lcUseRoom(r, b.dataset.lcuse));
+  if (LC.tab === "scores") return lcScores(t, r, roster);
+}
+
+/* ---------------- Scores (LMS v2 Part 8) ----------------
+   The classroom's Complete Gradebook, from the classroom's own quizzes (a quiz copied from the program also counts the
+   attempts made on the program quiz). Same rules as Grades: 79% passes, the official score is the higher of the first two
+   attempts (or the first later passing one), overall = the average of the module quizzes, shown to 2 decimals, never rounded up.
+   It reuses the Grades cells, attempt drawer (score corrections, voids, a student's own deadline) and deadlines drawer. */
+const LG = { show: "all", sel: new Set(), quizzes: [], room: null };
+async function lgLoad(r, roster) {
+  const ids = roster.map(s => s.id);
+  const [q, a, d, p] = await Promise.all([
+    sb.from("quizzes").select("*").eq("classroom_id", r.id).eq("archived", false).order("id"),
+    ids.length ? sb.from("quiz_attempts").select(GR_COLS).in("student_id", ids) : Promise.resolve({ data: [] }),
+    sb.from("quiz_deadlines").select("*"),
+    sb.from("program_schedules").select("published").eq("cohort_id", r.cohort_id).eq("track", r.track).maybeSingle()]);
+  if (LG.room !== r.id) { LG.sel.clear(); LG.show = "all"; }
+  LG.quizzes = q.data || []; LG.room = r.id; GR.key = "room:" + r.id;
+  GR.data = { roster, atts: a.data || [], dls: (d.data || []).filter(x => x.cohort_id === r.cohort_id || ids.includes(x.student_id)), items: (p.data && p.data.published) || [], missing: !!(a.error || q.error) };
+}
+// One row per student: each module quiz, the final, overall and where they stand.
+function lgRows(r, roster) {
+  const pickQ = f => { const c = LG.quizzes.filter(f); return c.find(q => q.status === "published") || c[0] || null; };
+  const mods = MODULES.map((_, i) => pickQ(q => !q.is_final && q.module === i + 1)), fin = pickQ(q => q.is_final);
+  const live = q => q && q.status === "published";
+  const rows = roster.slice().sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)).map(s => {
+    const cells = mods.map(q => live(q) ? grCell(s, q) : null), f = live(fin) ? grCell(s, fin) : null, all = cells.filter(Boolean).concat(f ? [f] : []);
+    const graded = cells.filter(c => c && c.off), avg = graded.length ? graded.reduce((t, c) => t + c.score, 0) / graded.length : null;
+    return { s, cells, f, avg, n: graded.length, offered: cells.filter(Boolean).length,
+      passedAll: all.length > 0 && all.every(c => c.pass) && cells.filter(Boolean).length === 17,
+      failed: all.some(c => c.off && !c.pass), missing: all.some(c => c.missing), pending: all.some(c => !c.off && !c.missing), late: all.some(c => c.late) };
+  });
+  return { mods, fin, rows };
+}
+const LG_SHOW = [["all", "All students"], ["failed", "Needs retake"], ["missing", "Past due"], ["pending", "Not taken yet"], ["passed", "Passed"], ["late", "Late"]];
+async function lcScores(t, r, roster, fresh) {
+  const edit = can("training", 2);
+  GR.ctx = { r, reload: async () => { await lgLoad(r, lcRoster(r)); if (S.page === "classroom" && LC.tab === "scores" && $("lc-tab")) lcScores($("lc-tab"), r, lcRoster(r), true); } };
+  if (!fresh && (LG.room !== r.id || GR.key !== "room:" + r.id || !GR.data)) {
+    t.innerHTML = `<p class="small-note">Loading…</p>`; await lgLoad(r, roster);
+    if (S.page !== "classroom" || LC.tab !== "scores" || LC.room !== r.id) return;
+  }
+  const G = GR.data, { mods, fin, rows } = lgRows(r, roster);
+  const pick = rows.filter(x => LG.show === "all" || x[LG.show] || (LG.show === "passed" && x.passedAll));
+  const cell = (c, s, q) => !q ? `<td class="gr-c na" title="No quiz for this module yet">·</td>` : !c ? `<td class="gr-c na" title="${esc(q.title)}: not published">·</td>`
+    : `<td class="gr-c ${c.off ? (c.pass ? "pass" : "fail") : c.missing ? "miss" : c.open ? "open" : ""}" data-grc="${esc(s.id)}|${q.id}" tabindex="0" role="button" title="${esc(`${q.title}: ${c.off ? qzPct(c.score) + (c.pass ? " passed" : " not passed") : c.missing ? "past due, was due " + qzWhen(c.due) : c.open ? "in progress" : c.due ? "due " + qzWhen(c.due) : "no deadline yet"}${c.atts.length ? ` · ${c.atts.filter(a => a.status === "submitted").length} attempt(s)` : ""}`)}">${c.off ? qzTrunc(c.score) + (c.late ? "<sup>L</sup>" : "") : c.missing ? "Past due" : c.open ? "…" : ""}</td>`;
+  const colAvg = get => { const v = rows.map(get).filter(x => x != null); return v.length ? qzPct(v.reduce((a, b) => a + b, 0) / v.length) : "–"; };
+  const status = x => x.passedAll ? `<span class="pill ok">Passed</span>` : x.failed ? `<span class="pill hold">Needs retake</span>` : x.missing ? `<span class="pill due">Past due</span>` : `<span class="pill off">In progress</span>`;
+  const nLive = mods.filter(q => q && q.status === "published").length + (fin && fin.status === "published" ? 1 : 0);
+  t.innerHTML = `<div class="gr-page lg-page">
+    ${G.missing ? `<p class="warn-note">Run the Part 8 SQL in Supabase to load scores.</p>` : ""}
+    <div class="gr-stats">${[["Students", rows.length], ["Passed", rows.filter(x => x.passedAll).length], ["Needs retake", rows.filter(x => x.failed).length], ["Past due", rows.filter(x => x.missing).length]].map(([l, n]) => `<div class="gr-stat"><small>${l}</small><b>${n}</b></div>`).join("")}</div>
+    <div class="mat-tools"><div class="tabs" role="group" aria-label="Show">${LG_SHOW.map(([k, l]) => `<button type="button" data-lgshow="${k}" aria-pressed="${LG.show === k}">${l}</button>`).join("")}</div>
+      ${edit ? `<button class="primary" type="button" id="lg-remind"${pick.length ? "" : " disabled"}>Send reminders${LG.sel.size ? ` (${LG.sel.size})` : ""}</button>` : ""}<button class="ghost" type="button" id="lg-dl"${nLive ? "" : ` disabled title="Publish a quiz in this classroom first"`}>Deadlines</button><button class="ghost" type="button" id="lg-csv"${rows.length ? "" : " disabled"}>Export grades</button></div>
+    ${!LG.quizzes.length ? `<div class="lc-empty"><b>No quizzes in this classroom yet</b><p>Add module quizzes in the Learning Hub. Once a quiz is published, its scores show here.</p></div>`
+      : !nLive ? `<p class="small-note">This classroom's quizzes are still drafts. Publish them in the Learning Hub and their scores show here.</p>` : ""}
+    ${nLive && !G.items.length ? `<p class="small-note">No published Program Schedule for this start date, so quizzes have no automatic deadlines. Set them with Deadlines.</p>` : ""}
+    <div class="ov-tablewrap gr-scroll"><table class="gr-grid"><thead><tr><th class="gr-name">${edit ? `<input type="checkbox" id="lg-all" aria-label="Tick everyone shown"${pick.length && pick.every(x => LG.sel.has(x.s.id)) ? " checked" : ""}> ` : ""}Student</th>${mods.map((q, i) => `<th title="${esc(q ? q.title + (q.status === "published" ? "" : " (draft)") : "Module " + (i + 1) + ": no quiz yet")}">M${i + 1}</th>`).join("")}<th title="${esc(fin ? fin.title : "No final exam yet")}">Final</th><th>Overall</th><th>Status</th></tr></thead>
+      <tbody>${pick.map(x => `<tr><td class="gr-name">${edit ? `<input type="checkbox" data-lgsel="${esc(x.s.id)}" aria-label="Tick ${esc(x.s.first_name)}"${LG.sel.has(x.s.id) ? " checked" : ""}> ` : ""}<button class="doc__name" type="button" data-lgstu="${esc(x.s.id)}" title="See ${esc(x.s.first_name)}'s scores">${esc(x.s.last_name + ", " + x.s.first_name)}</button></td>${x.cells.map((c, i) => cell(c, x.s, mods[i])).join("")}${cell(x.f, x.s, fin)}<td class="gr-avg">${x.avg == null ? "–" : qzPct(x.avg)}<small>${x.n}/17</small></td><td>${status(x)}</td></tr>`).join("")
+        || `<tr><td colspan="21" class="small-note">${rows.length ? "No students match." : "No students in this classroom yet."}</td></tr>`}</tbody>
+      ${rows.length ? `<tfoot><tr><td class="gr-name">Class average</td>${mods.map((_, i) => `<td>${colAvg(x => x.cells[i] && x.cells[i].off ? x.cells[i].score : null)}</td>`).join("")}<td>${colAvg(x => x.f && x.f.off ? x.f.score : null)}</td><td>${colAvg(x => x.avg)}</td><td></td></tr></tfoot>` : ""}</table></div>
+    <p class="small-note">Passing is ${QZ_PASS}% (2 decimals, never rounded up). Overall is the average of the module quizzes taken so far. <sup>L</sup> = submitted after the deadline. Click a score for every attempt, to correct a score or set a student's own deadline; click a name for that student's scores.</p></div>`;
+  t.querySelectorAll("[data-lgshow]").forEach(b => b.onclick = () => { LG.show = b.dataset.lgshow; lcScores(t, r, roster, true); });
+  t.querySelectorAll("[data-grc]").forEach(td => { const go = () => { const [sid, qid] = td.dataset.grc.split("|"); grAttempts(G.roster.find(s => String(s.id) === sid), LG.quizzes.find(q => q.id === +qid)); }; td.onclick = go; td.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+  t.querySelectorAll("[data-lgstu]").forEach(b => b.onclick = () => lgStudent(r, rows.find(x => x.s.id === b.dataset.lgstu), mods, fin));
+  $("lg-dl").onclick = () => grDeadlines(mods.concat([fin]).filter(q => q && q.status === "published"), edit);
+  $("lg-csv").onclick = () => {
+    const head = ["Student ID", "Last name", "First name"].concat(mods.map((_, i) => "M" + (i + 1)), ["Final", "Overall", "Quizzes graded", "Status"]);
+    const lines = rows.map(x => [x.s.student_code || "", x.s.last_name, x.s.first_name].concat(x.cells.map(c => c && c.off ? qzTrunc(c.score) : c && c.missing ? "Past due" : ""), [x.f && x.f.off ? qzTrunc(x.f.score) : "", x.avg == null ? "" : qzTrunc(x.avg), x.n, x.passedAll ? "Passed" : x.failed ? "Needs retake" : x.missing ? "Past due" : "In progress"]));
+    const csv = [head].concat(lines).map(l => l.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `Grades ${r.name}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  if (!edit) return;
+  t.querySelectorAll("[data-lgsel]").forEach(c => c.onchange = () => { if (c.checked) LG.sel.add(c.dataset.lgsel); else LG.sel.delete(c.dataset.lgsel); lcScores(t, r, roster, true); });
+  if ($("lg-all")) $("lg-all").onchange = e => { pick.forEach(x => e.target.checked ? LG.sel.add(x.s.id) : LG.sel.delete(x.s.id)); lcScores(t, r, roster, true); };
+  $("lg-remind").onclick = () => lgRemind(r, G.roster.filter(s => LG.sel.has(s.id)), pick.map(x => x.s));
+}
+// One student's scores: every quiz with the official score, attempts, deadline and status, plus the overall grade.
+function lgStudent(r, x, mods, fin) {
+  if (!x) return;
+  const s = x.s, edit = can("training", 2), list = mods.map((q, i) => [q, x.cells[i], "Module " + (i + 1)]).concat(fin ? [[fin, x.f, "Final exam"]] : []).filter(([q]) => q);
+  const st = c => !c ? `<span class="pill off">Not published</span>` : c.off ? `<span class="pill ${c.pass ? "ok" : "hold"}">${c.pass ? "Passed" : "Needs retake"}</span>` : c.missing ? `<span class="pill due">Past due</span>` : c.open ? `<span class="pill go">In progress</span>` : `<span class="pill off">Not taken yet</span>`;
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${esc(s.first_name + " " + s.last_name)}</h2><p>${esc(r.name)} · overall ${x.avg == null ? "–" : qzPct(x.avg)} (${x.n} of 17 module quizzes)${x.f && x.f.off ? ` · final ${qzPct(x.f.score)}` : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db"><section><table class="ws-tpls lg-stu"><thead><tr><th>Quiz</th><th>Official</th><th>Attempts</th><th>Due</th><th>Status</th></tr></thead><tbody>
+      ${list.map(([q, c, l]) => `<tr${c ? ` data-lgq="${q.id}" tabindex="0" role="button" class="lg-row"` : ""}><td><b>${esc(l)}</b><br><small>${esc(q.title)}</small></td><td>${c && c.off ? `<b>${qzPct(c.score)}</b>${c.late ? ` <span class="pill due">Late</span>` : ""}` : "–"}</td>
+        <td>${c ? c.atts.filter(a => a.status === "submitted").length : "–"}</td><td>${c && c.due ? esc(qzWhen(c.due)) : "–"}</td><td>${st(c)}</td></tr>`).join("") || `<tr><td colspan="5" class="small-note">No quizzes in this classroom yet.</td></tr>`}</tbody></table>
+      <p class="small-note">Click a quiz for every attempt, to correct a score or give ${esc(s.first_name)} their own deadline.</p></section></div>
+    <div class="df">${edit ? `<button class="primary" type="button" id="lg-one">Remind ${esc(s.first_name)}</button>` : ""}<button class="ghost" type="button" id="lg-rec">Open student record</button><button class="ghost" type="button" data-close="1">Close</button></div></div>`;
+  document.querySelectorAll("[data-lgq]").forEach(tr => { const go = () => grAttempts(s, LG.quizzes.find(q => q.id === +tr.dataset.lgq)); tr.onclick = go; tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+  $("lg-rec").onclick = () => openDrawer(s.id, "profile");
+  if ($("lg-one")) $("lg-one").onclick = () => lgRemind(r, [s], [s]);
+}
+// Reminders by email and/or text. Step 1 writes the message; step 2 shows who gets what (each student only sees their own
+// quizzes) before anything is sent.
+function lgRemind(r, ticked, shown) {
+  const one = shown.length === 1, to = () => one ? shown : ($("lr-to") && $("lr-to").value === "shown" ? shown : ticked.length ? ticked : shown);
+  const view = LG_SHOW.find(([k]) => k === LG.show);
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Send quiz reminders</h2><p>${esc(r.name)}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" autocomplete="off" id="lr-form"><section><div class="fg">
+      ${one ? `<div class="f w"><span class="lbl">To</span><p class="small-note">${esc(shown[0].first_name + " " + shown[0].last_name)}</p></div>`
+        : ticked.length && ticked.length !== shown.length ? sel("lr-to", "To", "ticked", [["ticked", `Ticked students (${ticked.length})`], ["shown", `Everyone shown: ${view ? view[1] : "All students"} (${shown.length})`]], "w")
+        : `<div class="f w"><span class="lbl">To</span><p class="small-note">${shown.length} ${shown.length === 1 ? "student" : "students"}${view && view[0] !== "all" ? ` · ${esc(view[1])}` : ""}</p></div>`}
+      ${sel("lr-ch", "Send by", "email", [["email", "Email"], ["sms", "Text message"], ["both", "Email and text"]], "w")}
+      <div id="lr-subj-f" class="f w"><label for="lr-subj">Subject</label><input id="lr-subj" value="Your CAL ACE quizzes"></div>
+      <div class="f w"><label for="lr-msg">Message <small>({first_name} becomes each student's first name)</small></label><textarea id="lr-msg" rows="4">This is a friendly reminder to keep up with your module quizzes in the Student Portal. You need ${QZ_PASS}% to pass, and you can retake a quiz if you need to.</textarea></div>
+      <label class="chk f w"><input type="checkbox" id="lr-sum" checked> Add each student's own quiz summary (what's due, past due or needs a retake)</label>
+    </div><p class="small-note">Every message goes to one student and mentions only their own quizzes and scores. Email comes from the Gmail account connected on the Google Cloud page; texts come from the CAL ACE Quo number. Both are recorded in the Logs.</p></section>
+    <section id="lr-prev" hidden></section></form>
+    <div class="df"><button class="primary" type="button" id="lr-go">Preview</button><button class="ghost" type="button" id="lr-back" hidden>Edit message</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
+  const er = $("save-err"), fail = m => { er.hidden = false; er.textContent = m; };
+  const body = () => ({ student_ids: to().map(s => s.id), channel: $("lr-ch").value, subject: $("lr-subj").value, message: $("lr-msg").value, summary: $("lr-sum").checked, classroom_id: r.id });
+  $("lr-ch").onchange = () => { $("lr-subj-f").hidden = $("lr-ch").value === "sms"; };
+  let ready = null;
+  const edit = () => { ready = null; $("lr-prev").hidden = true; $("lr-form").querySelector("section").hidden = false; $("lr-go").textContent = "Preview"; $("lr-back").hidden = true; er.hidden = true; };
+  $("lr-back").onclick = edit;
+  $("lr-go").onclick = async () => {
+    const b = $("lr-go"); er.hidden = true;
+    if (!ready) {
+      if (!to().length) return fail("No students to send to.");
+      b.disabled = true; b.textContent = "Checking…";
+      try {
+        const q = body(), p = await lmsCall("remind", { ...q, preview: true }), ch = q.channel, kind = { failed: "needs retake", missing: "past due", upcoming: "due", open: "open" };
+        const reach = x => [ch !== "sms" ? (x.email ? "Email" : `<span class="err-t">no email</span>`) : "", ch !== "email" ? (x.text ? "Text" : `<span class="err-t">no mobile number</span>`) : ""].filter(Boolean).join(" · ");
+        const n = p.list.filter(x => (ch === "sms" ? x.text : ch === "email" ? x.email : x.email || x.text)).length;
+        $("lr-prev").innerHTML = `<h3>${n} of ${p.list.length} ${p.list.length === 1 ? "student" : "students"} can be reached</h3>
+          ${p.skipped ? `<p class="small-note">${p.skipped} not included: withdrawn, dropped or not enrolled in a program with quizzes.</p>` : ""}
+          <table class="ws-tpls"><thead><tr><th>Student</th><th>Gets</th><th>About</th></tr></thead><tbody>${p.list.map(x => `<tr><td>${esc(x.name)}</td><td>${reach(x)}</td><td>${x.todo.length ? x.todo.slice(0, 4).map(i => `${esc(i.quiz)}: ${esc(kind[i.state] || i.state)}${i.score != null ? " (" + qzPct(i.score) + ")" : ""}`).join("<br>") + (x.todo.length > 4 ? `<br><small>and ${x.todo.length - 4} more</small>` : "") : `<small>${x.quizzes === 0 ? "No quizzes posted yet" : "All passed so far"}</small>`}</td></tr>`).join("")}</tbody></table>
+          ${p.sample ? `<h3>What ${esc(p.list[0].name.split(", ").reverse().join(" "))} gets</h3>${p.sample.email ? `<p class="lr-lbl"><b>Email:</b> ${esc(p.sample.subject)}</p><pre class="lr-sample">${esc(p.sample.email)}</pre>` : ""}${p.sample.text ? `<p class="lr-lbl"><b>Text message</b></p><pre class="lr-sample">${esc(p.sample.text)}</pre>` : ""}${!p.sample.email && !p.sample.text && p.sample.summary ? `<pre class="lr-sample">${esc(p.sample.summary)}</pre>` : ""}` : ""}`;
+        $("lr-form").querySelector("section").hidden = true; $("lr-prev").hidden = false; $("lr-back").hidden = false;
+        ready = { q, n }; b.disabled = !n; b.textContent = n ? `Send to ${n}` : "No one to send to";
+      } catch (e) { b.disabled = false; b.textContent = "Preview"; fail(e.message); }
+      return;
+    }
+    if (!(await askConfirm({ title: `Send to ${ready.n} ${ready.n === 1 ? "student" : "students"}?`, text: ready.q.channel === "email" ? "The emails go out now." : "These go out now. Texts can't be unsent.", ok: "Send" }))) return;
+    b.disabled = true; b.textContent = "Sending…";
+    try {
+      const res = await lmsCall("remind", ready.q);
+      closeDrawer(); LG.sel.clear(); if (GR.ctx) GR.ctx.reload();
+      toast(`${res.sent} ${res.sent === 1 ? "student" : "students"} reminded.${res.failed.length ? ` ${res.failed.length} not sent: ${res.failed.slice(0, 2).join("; ")}${res.failed.length > 2 ? "…" : ""}` : ""}`);
+    } catch (e) { b.disabled = false; b.textContent = `Send to ${ready.n}`; fail(e.message); }
+  };
+  setTimeout(() => $("lr-msg").focus(), 50);
 }
 async function lcMembersTab(t, r, roster) {
   const admin = isAdmin(), key = `${r.cohort_id}|${r.track}`;
@@ -6016,25 +6159,28 @@ function qzPasteDrawer(back) {
 
 
 // ---- Gradebook
-const GR = { show: "all", key: "", data: null, sel: new Set() };
+const GR = { show: "all", key: "", data: null, sel: new Set(), ctx: null };   // ctx: { r, reload } while a classroom's Scores tab uses it
+const qzSrc = q => [q.id].concat(q.copied_from ? [q.copied_from] : []);   // a classroom quiz also counts attempts on the program quiz it was copied from
+const GR_COLS = "id, quiz_id, student_id, attempt_no, started_at, submitted_at, due_at, late, correct, total, points_earned, points_total, score, adjusted_score, adjusted_reason, adjusted_by, adjusted_at, status";
 async function grLoad(force) {
   if (!S.lmsMembers) await lmsMembersLoad();
   const key = `${ATTN.cohort}|${ATTN.track}`; if (!force && GR.key === key && GR.data) return;
   const roster = ATTN.cohort ? lmsRoster(ATTN.cohort).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)) : [], ids = roster.map(s => s.id);
   const [a, d, p] = await Promise.all([
-    ids.length ? sb.from("quiz_attempts").select("id, quiz_id, student_id, attempt_no, started_at, submitted_at, due_at, late, correct, total, score, adjusted_score, adjusted_reason, adjusted_by, adjusted_at, status").in("student_id", ids) : Promise.resolve({ data: [] }),
+    ids.length ? sb.from("quiz_attempts").select(GR_COLS).in("student_id", ids) : Promise.resolve({ data: [] }),
     sb.from("quiz_deadlines").select("*"),
     ATTN.cohort ? sb.from("program_schedules").select("published").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle() : Promise.resolve({ data: null })]);
   GR.key = key; GR.data = { roster, atts: a.data || [], dls: (d.data || []).filter(x => x.cohort_id === ATTN.cohort || ids.includes(x.student_id)), items: (p.data && p.data.published) || [], missing: !!a.error };
 }
 // Everything the gradebook shows for one student and quiz.
 function grCell(s, qz) {
-  const G = GR.data, atts = G.atts.filter(a => a.student_id === s.id && a.quiz_id === qz.id && a.status !== "voided");
+  const G = GR.data, atts = G.atts.filter(a => a.student_id === s.id && qzSrc(qz).includes(a.quiz_id) && a.status !== "voided");
   const off = qzOfficial(atts), due = qzDue(qz, G.items, G.dls, s.cohort_id, attTrackOf(s), s.id), over = !!due && new Date(due) < new Date();
   return { atts, off, due, score: off ? qzEff(off) : null, pass: !!off && qzEff(off) >= QZ_PASS, missing: !off && over, open: atts.some(a => a.status === "in_progress"), late: !!off && off.late };
 }
 async function renderGrades(force) {
   const w = $("wrap"); if (!w || S.page !== "grades") return;
+  GR.ctx = null;
   const { coh } = lmsCohorts(), edit = can("training", 2), prog = ATTN.program;
   if (!S.materials) { w.innerHTML = `<div class="gr-page"><p class="small-note">Loading…</p></div>`; await matLoad(); }
   await grLoad(force); if (S.page !== "grades") return;
@@ -6081,7 +6227,7 @@ async function renderGrades(force) {
 }
 // Every attempt for one student and quiz, with corrections and a deadline just for them.
 function grAttempts(s, qz) {
-  const edit = can("training", 2), c = grCell(s, qz), all = GR.data.atts.filter(a => a.student_id === s.id && a.quiz_id === qz.id).sort((a, b) => a.attempt_no - b.attempt_no);
+  const edit = can("training", 2), c = grCell(s, qz), all = GR.data.atts.filter(a => a.student_id === s.id && qzSrc(qz).includes(a.quiz_id)).sort((a, b) => a.attempt_no - b.attempt_no);
   const own = GR.data.dls.find(o => o.quiz_id === qz.id && o.student_id === s.id);
   const dtLocal = iso => { const x = new Date(iso); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
@@ -6090,17 +6236,17 @@ function grAttempts(s, qz) {
     <div class="db"><section><h3>Attempts</h3>
       ${all.length ? `<table class="ws-tpls gr-att"><thead><tr><th>#</th><th>Submitted</th><th>Score</th><th></th></tr></thead><tbody>${all.map(a => `<tr class="${a.status === "voided" ? "void" : ""}"><td>${a.attempt_no}${c.off && c.off.id === a.id ? ` <span class="pill ok">Official</span>` : ""}</td>
         <td>${a.status === "in_progress" ? `Started ${esc(qzWhen(a.started_at))}` : esc(qzWhen(a.submitted_at))}${a.late ? ` <span class="pill due">Late</span>` : ""}${a.status === "voided" ? ` <span class="pill off">Voided</span>` : ""}</td>
-        <td>${a.status === "submitted" || a.status === "voided" ? `<b>${qzPct(qzEff(a))}</b> <small>${a.correct}/${a.total}</small>${a.adjusted_score != null ? `<br><small>Corrected from ${qzPct(a.score)} by ${esc(a.adjusted_by || "")}: ${esc(a.adjusted_reason || "")}</small>` : a.status === "voided" && a.adjusted_reason ? `<br><small>${esc(a.adjusted_reason)}</small>` : ""}` : "In progress"}</td>
+        <td>${a.status === "submitted" || a.status === "voided" ? `<b>${qzPct(qzEff(a))}</b> <small>${a.correct}/${a.total}${a.points_total != null && num(a.points_total) !== num(a.total) ? ` · ${num(a.points_earned)}/${num(a.points_total)} pts` : ""}</small>${a.adjusted_score != null ? `<br><small>Corrected from ${qzPct(a.score)} by ${esc(a.adjusted_by || "")}: ${esc(a.adjusted_reason || "")}</small>` : a.status === "voided" && a.adjusted_reason ? `<br><small>${esc(a.adjusted_reason)}</small>` : ""}` : "In progress"}</td>
         <td>${edit && a.status === "submitted" ? `<button class="lnk" type="button" data-grfix="${a.id}">Correct</button> <button class="lnk danger" type="button" data-grvoid="${a.id}">Void</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small-note">No attempts yet.</p>`}
       <div id="gr-fixbox" hidden class="fg"><div class="f"><label for="gr-fix">New score (%)</label><input id="gr-fix" type="number" min="0" max="100" step="0.01"></div><div class="f w"><label for="gr-why">Reason (kept in the log)</label><input id="gr-why"></div><div class="f"><button class="primary" type="button" id="gr-fixsave">Save correction</button></div></div></section>
     <section><h3>Deadline for ${esc(s.first_name)}</h3><p class="small-note">${own ? `Extended to ${esc(qzWhen(own.due_at))}${own.reason ? ": " + esc(own.reason) : ""}.` : `Same as the start date: ${esc(qzWhen(c.due))}.`} Students can always retake; a deadline only marks work as late or missing.</p>
       ${edit ? `<div class="fg"><div class="f"><label for="gr-due">New deadline</label><input id="gr-due" type="datetime-local" value="${own ? dtLocal(own.due_at) : c.due ? dtLocal(c.due) : ""}"></div><div class="f w"><label for="gr-duewhy">Reason</label><input id="gr-duewhy" value="${esc(own ? own.reason || "" : "")}"></div>
         <div class="f"><button class="ghost" type="button" id="gr-duesave">Save deadline</button>${own ? ` <button class="lnk" type="button" id="gr-dueclear">Use the start date's</button>` : ""}</div></div>` : ""}</section></div>
-    <div class="df">${edit ? `<button class="ghost" type="button" id="gr-one">Email ${esc(s.first_name)} a reminder</button>` : ""}<button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div></div>`;
+    <div class="df">${edit ? `<button class="ghost" type="button" id="gr-one">${GR.ctx ? "Remind" : "Email"} ${esc(s.first_name)}${GR.ctx ? "" : " a reminder"}</button>` : ""}<button class="ghost" type="button" data-close="1">Close</button><span class="err" id="save-err" hidden></span></div></div>`;
   const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
-  const done = async msg => { await grLoad(true); renderGrades(); grAttempts(s, qz); toast(msg); };
+  const done = async msg => { if (GR.ctx) await GR.ctx.reload(); else { await grLoad(true); renderGrades(); } grAttempts(s, qz); toast(msg); };
   let fixId = null;
-  if ($("gr-one")) $("gr-one").onclick = () => remindDrawer([s], [s]);
+  if ($("gr-one")) $("gr-one").onclick = () => GR.ctx ? lgRemind(GR.ctx.r, [s], [s]) : remindDrawer([s], [s]);
   document.querySelectorAll("[data-grfix]").forEach(b => b.onclick = () => { fixId = +b.dataset.grfix; const a = all.find(x => x.id === fixId); $("gr-fixbox").hidden = false; $("gr-fix").value = qzTrunc(qzEff(a)); $("gr-why").value = ""; $("gr-fix").focus(); });
   if ($("gr-fixsave")) $("gr-fixsave").onclick = async () => {
     const v = Number($("gr-fix").value), why = $("gr-why").value.trim();
@@ -6124,12 +6270,12 @@ function grAttempts(s, qz) {
 }
 // Deadlines for the whole start date: the schedule's, or another one.
 function grDeadlines(quizzes, edit) {
-  const G = GR.data, coh = S.cohorts.find(c => c.id === ATTN.cohort);
+  const G = GR.data, R = GR.ctx && GR.ctx.r, cid = R ? R.cohort_id : ATTN.cohort, trk = R ? R.track : ATTN.track, coh = S.cohorts.find(c => c.id === cid);
   const dtLocal = iso => { const x = new Date(iso); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
-  const base = q => qzDue(q, G.items, [], ATTN.cohort, ATTN.track, null), own = q => G.dls.find(o => o.quiz_id === q.id && !o.student_id && o.cohort_id === ATTN.cohort && (!o.track || o.track === ATTN.track));
+  const base = q => qzDue(q, G.items, [], cid, trk, null), own = q => G.dls.find(o => o.quiz_id === q.id && !o.student_id && o.cohort_id === cid && (!o.track || o.track === trk));
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
-    <div class="dh"><div><h2 id="dh-title">Quiz deadlines</h2><p>${coh ? esc(fmtDate(coh.start_date)) : ""} · ${esc(ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday")}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="dh"><div><h2 id="dh-title">Quiz deadlines</h2><p>${R ? esc(R.name) : `${coh ? esc(fmtDate(coh.start_date)) : ""} · ${esc(ATTN.program === "in_person" ? "In-Person" : ATTN.track === "weekend" ? "Weekend" : "Weekday")}`}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     <div class="db"><section><p class="small-note">By default a quiz is due at ${esc(lmsDeadlineText())} after its module's last theory day on the published Program Schedule (the final exam: the day after the last theory day). Set another date to change it for everyone on this start date and schedule. Students can still retake after a deadline.</p>
       <table class="ws-tpls"><thead><tr><th>Quiz</th><th>From the schedule</th><th>Deadline</th></tr></thead><tbody>${quizzes.map(q => `<tr><td>${esc(q.is_final ? "Final" : "M" + q.module)} <small>${esc(q.title)}</small></td><td>${esc(qzWhen(base(q)))}</td>
         <td><input type="datetime-local" data-gdl="${q.id}" value="${own(q) ? dtLocal(own(q).due_at) : ""}"${edit ? "" : " disabled"}></td></tr>`).join("")}</tbody></table></section></div>
@@ -6141,9 +6287,9 @@ function grDeadlines(quizzes, edit) {
       for (const inp of document.querySelectorAll("[data-gdl]")) {
         const q = quizzes.find(x => x.id === +inp.dataset.gdl), o = own(q), v = inp.value ? new Date(inp.value).toISOString() : null;
         if (o && (!v || new Date(o.due_at).getTime() !== new Date(v).getTime())) { const { error } = await sb.from("quiz_deadlines").delete().eq("id", o.id); if (error) throw error; }
-        if (v && (!o || new Date(o.due_at).getTime() !== new Date(v).getTime())) { const { error } = await sb.from("quiz_deadlines").insert({ quiz_id: q.id, cohort_id: ATTN.cohort, track: ATTN.track, due_at: v }); if (error) throw error; }
+        if (v && (!o || new Date(o.due_at).getTime() !== new Date(v).getTime())) { const { error } = await sb.from("quiz_deadlines").insert({ quiz_id: q.id, cohort_id: cid, track: trk, due_at: v }); if (error) throw error; }
       }
-      closeDrawer(); await grLoad(true); renderGrades(); toast("Deadlines saved.");
+      closeDrawer(); if (GR.ctx) await GR.ctx.reload(); else { await grLoad(true); renderGrades(); } toast("Deadlines saved.");
     } catch (e) { $("gdl-save").disabled = false; const er = $("save-err"); er.hidden = false; er.textContent = errText(e); }
   };
 }
