@@ -938,7 +938,7 @@
     const comment = c => { const to = c.reply_to && FEED.comments.find(o => o.id === c.reply_to);
       return `<li class="fd-c${c.reply_to ? " rp" : ""}">${av(c)}<div class="fd-cb">${name(c)}${to ? `<small class="muted">Replying to ${esc(to.author)}</small>` : ""}${text(c)}
         <div class="fd-act">${c.removed ? "" : `<button type="button" class="linkbtn" data-freply="${c.post_id}:${c.id}:${esc(c.author)}">Reply</button>`}${mine(c)}</div></div></li>`; };
-    const post = p => `<article class="card fd-post${p.kind === "announcement" ? " ann" : ""}">
+    const post = p => `<article class="card fd-post${p.kind === "announcement" ? " fd-ann" : ""}">
         <header>${who(p)}${p.pinned ? `<span class="pill sm ok">Pinned</span>` : p.kind === "announcement" ? `<span class="pill sm">Announcement</span>` : ""}</header>
         ${text(p)}<div class="fd-act">${mine(p)}</div>
         <ul class="fd-cs">${byPost(p.id).map(comment).join("")}</ul>
@@ -949,13 +949,15 @@
     body(`<form class="card fd-new" id="fd-new"><h2>Share with your class</h2><textarea rows="3" maxlength="5000" placeholder="Ask a question or share something with your classmates…" aria-label="New post"></textarea>
         <div class="fd-row end"><p class="muted small">Be kind. CAL ACE staff can see and remove posts.</p><button class="btn primary" type="submit">Post</button></div></form>
       ${FEED.posts.length ? FEED.posts.map(post).join("") : `<div class="card"><p class="muted">Nothing here yet. Say hi to your class!</p></div>`}`);
+    // Reload the feed in place: keep what's on screen (no "Loading…") and the student's scroll position.
+    const refresh = async () => { const y = window.scrollY; if (!FEED_DEBUG) FEED = await api("room_feed", { method: "POST", body: "{}" }); await roomFeed(true); window.scrollTo(0, y); };
     const send = async (payload, btn) => { btn.disabled = true;
-      try { if (FEED_DEBUG) toast("Debug: " + JSON.stringify(payload)); else await api("room_post", { method: "POST", body: JSON.stringify(payload) }); FEED = null; await roomFeed(); }
+      try { if (FEED_DEBUG) toast("Debug: " + JSON.stringify(payload)); else await api("room_post", { method: "POST", body: JSON.stringify(payload) }); await refresh(); }
       catch (e) { toast(e.message); btn.disabled = false; } };
     $("fd-new").onsubmit = e => { e.preventDefault(); const t = e.target.querySelector("textarea").value.trim(); if (!t) return toast("Write something first."); send({ body: t }, e.target.querySelector("[type=submit]")); };
     document.querySelectorAll(".fd-cf").forEach(f => {
       const pick = f.querySelector(".fd-picker"), hid = f.querySelector("[name=media]"), chosen = f.querySelector(".fd-chosen");
-      f.querySelector(".fd-mbtn").onclick = () => { if (!pick.innerHTML) pick.innerHTML = Object.entries(FEED_MEDIA).map(([k, ns]) => ns.map(n => `<button type="button" data-med="${k}:${n}" title="${esc(n.replace(/-/g, " "))}"><img src="${mediaSrc(k + ":" + n)}" alt="${esc(n.replace(/-/g, " "))}" loading="lazy"></button>`).join("")).join("");
+      f.querySelector(".fd-mbtn").onclick = () => { if (!pick.innerHTML) pick.innerHTML = Object.entries(FEED_MEDIA).map(([k, ns]) => ns.map(n => `<button type="button" data-med="${k}:${n}" title="${esc(n.replace(/-/g, " "))}"><img src="${mediaSrc(k + ":" + n)}" alt="${esc(n.replace(/-/g, " "))}"></button>`).join("")).join("");
         pick.hidden = !pick.hidden;
         pick.querySelectorAll("[data-med]").forEach(b => b.onclick = () => { hid.value = b.dataset.med; pick.hidden = true;
           chosen.innerHTML = `<img src="${mediaSrc(hid.value)}" alt=""><button type="button" class="linkbtn">Remove</button>`; chosen.querySelector("button").onclick = () => { hid.value = ""; chosen.innerHTML = ""; }; }); };
@@ -966,14 +968,18 @@
       f.dataset.reply = cid; const to = f.querySelector(".fd-to"); to.hidden = false; to.innerHTML = `Replying to <b>${esc(name)}</b> <button type="button" class="linkbtn">Cancel</button>`;
       to.querySelector("button").onclick = () => { delete f.dataset.reply; to.hidden = true; }; f.querySelector("textarea").focus(); });
     document.querySelectorAll("[data-fpath]").forEach(b => b.onclick = () => openLink({ path: b.dataset.fpath }));
-    document.querySelectorAll("[data-frm]").forEach(b => b.onclick = async () => { if (!confirm("Remove this? Your class will see that it was removed.")) return;
-      try { if (!FEED_DEBUG) await api("room_remove", { method: "POST", body: JSON.stringify({ id: +b.dataset.frm }) }); FEED = null; await roomFeed(); toast("Removed."); } catch (e) { toast(e.message); } });
+    // Remove asks once on the page itself: the first tap turns the link into "Tap again to remove" for a few seconds.
+    document.querySelectorAll("[data-frm]").forEach(b => b.onclick = async () => {
+      if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Tap again to remove"; b.classList.add("danger");
+        setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = "Remove"; b.classList.remove("danger"); } }, 4000); return; }
+      b.disabled = true;
+      try { if (!FEED_DEBUG) await api("room_remove", { method: "POST", body: JSON.stringify({ id: +b.dataset.frm }) }); await refresh(); toast("Removed. Your class sees that it was removed."); } catch (e) { toast(e.message); b.disabled = false; } });
     document.querySelectorAll("[data-fedit]").forEach(b => b.onclick = () => { const id = +b.dataset.fedit, x = FEED.posts.concat(FEED.comments).find(o => o.id === id), p = $("fb-" + id); if (!x) return;
       const box = document.createElement("form"); box.className = "fd-edit"; box.innerHTML = `<textarea rows="3" maxlength="5000" aria-label="Edit">${esc(x.body)}</textarea><div class="fd-row end"><button type="button" class="btn ghost sm">Cancel</button><button class="btn primary sm" type="submit">Save</button></div>`;
       (p || b.closest(".fd-act")).before(box); if (p) p.hidden = true; b.closest(".fd-act").hidden = true; box.querySelector("textarea").focus();
       box.querySelector(".ghost").onclick = () => roomFeed(true);
       box.onsubmit = async e => { e.preventDefault(); const t = box.querySelector("textarea").value.trim();
-        try { if (!FEED_DEBUG) await api("room_edit", { method: "POST", body: JSON.stringify({ id, body: t }) }); FEED = null; await roomFeed(); toast("Saved."); } catch (er) { toast(er.message); } }; });
+        try { if (!FEED_DEBUG) await api("room_edit", { method: "POST", body: JSON.stringify({ id, body: t }) }); await refresh(); toast("Saved."); } catch (er) { toast(er.message); } }; });
   }
 
   // Local testing only: render the dashboard from sample data without signing in.

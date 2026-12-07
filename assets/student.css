@@ -178,6 +178,7 @@ main{flex:1}
 /* Staff opening a student's dashboard with the master password */
 .staff-link{margin-top:14px;text-align:center}
 .linkbtn{border:0;background:none;padding:0;font:inherit;color:var(--accent-deep);font-weight:600;text-decoration:underline;cursor:pointer}
+.linkbtn.danger{color:var(--bad)}
 #staff-box label{display:block;margin-top:12px}
 .staff-view{margin:0 0 14px;background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:10px 14px;font-weight:600}
 
@@ -366,10 +367,10 @@ button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px
 .fd-new textarea:focus,.fd-cf textarea:focus,.fd-edit textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 .fd-row{display:flex;gap:8px;align-items:flex-end;margin-top:8px}.fd-row textarea{flex:1;min-height:42px}
 .fd-row.end{justify-content:space-between;align-items:center}.fd-row.end p{margin:0}
-.fd-edit .fd-row.end{justify-content:flex-end}
+.fd-edit .fd-row.end{justify-content:flex-end}.fd-edit .fd-row.end .btn{margin-left:0}
 .fd-post header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .fd-post header .pill{margin-left:auto}
-.fd-post.ann{border-left:4px solid var(--amber)}
+.fd-post.fd-ann{border-left:4px solid var(--amber)}
 .fd-av{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--mint);color:var(--ink-green)}
 .fd-av.st{background:var(--accent);color:#fff}
 .fd-who{display:flex;flex-direction:column;line-height:1.25}.fd-who small{color:var(--muted);font-size:12px}
