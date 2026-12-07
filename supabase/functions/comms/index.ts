@@ -24,7 +24,7 @@ const QUO_KEY = Deno.env.get("QUO_API_KEY") ?? "";
 const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
 const QUO = "https://api.quo.com", QUO_VER = "2026-03-30";
-const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:5173"];
+const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
 const HOOK_URL = SUPABASE_URL + "/functions/v1/comms/webhook";
 
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });

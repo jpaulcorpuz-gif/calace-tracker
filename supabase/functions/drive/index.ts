@@ -19,7 +19,7 @@ const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
-const RETURN_URLS = ["https://jpaulcorpuz-gif.github.io/calace-tracker/", "http://localhost:5173/"];
+const RETURN_URLS = ["https://jpaulcorpuz-gif.github.io/calace-tracker/", "https://strmera.calacenursingacademy.com/", "http://localhost:5173/"];
 // Two separate Google sign-ins: the account that owns the Drive folders (row 1, drive.file) and the account
 // emails are sent from (row 2, gmail.send + gmail.readonly so Communications can show students' emails).
 // If no sending account is connected, mail falls back to row 1.
@@ -27,7 +27,7 @@ const RETURN_URLS = ["https://jpaulcorpuz-gif.github.io/calace-tracker/", "http:
 // gmail.modify (both) lets Inbox read, mark read, archive, star and keep drafts.
 const SCOPES = { drive: "https://www.googleapis.com/auth/drive.file openid email", mail: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.modify openid email",
   mine: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.modify openid email" } as const;   // modify: read, label and draft (Inbox)
-const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "http://localhost:5173"];
+const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
 
 const KINDS: Record<string, string> = {
   live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID",
