@@ -82,4 +82,11 @@
     $("proof").value = "";
   });
   load();
+  // Back from Stripe Checkout (rna-pay function): show the result, then tidy the address bar.
+  const QS = new URLSearchParams(location.search);
+  if (QS.has("paid") || QS.has("payerr")) {
+    if (QS.has("paid")) { banner("Payment received. Thank you! Your receipt is on its way to your email."); Object.assign($("banner").style, { background: "#e7f5ec", color: "#1d6b3a" }); }
+    else banner(QS.get("payerr"));
+    history.replaceState(null, "", location.pathname + "#register");
+  }
 })();
