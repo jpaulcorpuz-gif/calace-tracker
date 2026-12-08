@@ -3144,10 +3144,16 @@ function calEvents(from, to, o) {   // saved entries plus CNA start/end markers,
   });
   // Official RNA/HHA/BLS/CEU classes from Class Configuration, one entry per class day.
   const pcKind = { bls: "bls", ceu: "ceu", rna: "theory", hha: "theory" };
+  // A multi-day class titled with its dates ("Dec 19, 20, 26 & 27") meets only on those days, not every day in between.
+  // A day that already has a Schedule entry for the same program (with its own times and instructor) isn't shown twice.
+  const own = new Set((S.events || []).filter(e => e.program).map(e => e.program + "|" + e.day));
   (S.progClasses || []).forEach(pc => {
     if (pc.archived || (c.kind && c.kind !== pcKind[pc.program]) || (c.site && String(pc.site_id) !== c.site) || (c.inst && (pc.instructor || "") !== c.inst)) return;
+    const nums = (pc.end_day && pc.end_day !== pc.day && String(pc.title || "").match(/\b([1-9]|[12]\d|3[01])\b/g)) || [];
+    const only = nums.length > 1 ? new Set(nums.map(Number)) : null;
     for (let d = new Date(pc.day + "T00:00:00"), last = pc.end_day || pc.day, i = 0; iso(d) <= last && i < 60; d.setDate(d.getDate() + 1), i++) {
       const day = iso(d); if (day < from || day > to) continue;
+      if ((only && !only.has(d.getDate())) || own.has(pc.program + "|" + day)) continue;
       list.push({ id: "pc" + pc.id + "-" + day, pclass: pc.id, kind: pcKind[pc.program], day, start_time: pc.start_time, end_time: pc.end_time, site_id: pc.site_id, instructor: pc.instructor,
         program: pc.program, title: `${OTHER[pc.program].label} class${pc.title ? ": " + pc.title : ""}` });
     }
