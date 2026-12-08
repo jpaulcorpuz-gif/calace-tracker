@@ -6,7 +6,9 @@
   // Local testing copy: the sub-pages are separate files.
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   if (LOCAL) document.querySelectorAll('a[href="register/"],a[href="checkin/"]').forEach(a => a.href = a.getAttribute("href") === "register/" ? "ceu.html" : "ceu-checkin.html");
-  const REG = LOCAL ?"ceu.html" : "register/";
+  // Live: registration is on register.calacenursingacademy.com/ceu/.
+  const REG = LOCAL ? "ceu.html" : "https://register.calacenursingacademy.com/ceu/";
+  if (!LOCAL) document.querySelectorAll('a[href="register/"]').forEach(a => a.href = REG);
   const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], MONTH = ["Jan.", "Feb.", "Mar.", "Apr.", "May", "Jun.", "Jul.", "Aug.", "Sep.", "Oct.", "Nov.", "Dec."];
   const wk = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "long" }); };
 

@@ -2064,7 +2064,7 @@ function renderClasses() {
   let body = "";
   if (t === "hybrid" || t === "in_person") {
     const list = S.cohorts.filter(c => c.program === t && (S.cc.past || cohortEnd(c, "weekend") >= ISO_TODAY || c.weekday_end >= ISO_TODAY)).sort((a, b) => a.start_date.localeCompare(b.start_date));
-    const regUrl = "https://portal.calacenursingacademy.com/register/" + (t === "in_person" ? "?program=in_person" : "");
+    const regUrl = "https://register.calacenursingacademy.com/cna/" + (t === "in_person" ? "?program=in_person" : "");
     const pend = (S.calChanges || []).filter(ch => ch.program === t);
     const calBox = `<div class="cc-cal${pend.length ? " warn" : ""}"><div class="cc-cal-h"><span>${icon("calendar")}<span><b>Dates come from the official calendar</b><small>${esc(calSyncLine())}${S.settings.official_calendar ? "" : " Choose the calendar Sheet on the Google Cloud page."}</small></span></span>
         ${edit && S.settings.official_calendar ? `<button class="ghost" type="button" id="cc-calsync">Sync now</button>` : ""}</div>
@@ -2126,10 +2126,10 @@ function renderClasses() {
   if (t === "ceu") wireCeuBox();
 }
 /* CEU: the public registration page, the instructors' check-in page and its PIN. */
-const BLS_URL = "https://portal.calacenursingacademy.com/bls/";
-const HHA_URL = "https://portal.calacenursingacademy.com/hha/";
-const RNA_URL = "https://portal.calacenursingacademy.com/rna/";
-const CEU_URL = "https://portal.calacenursingacademy.com/ceu/register/", CEU_INFO_URL = "https://portal.calacenursingacademy.com/ceu/", CEU_CHECKIN_URL = "https://portal.calacenursingacademy.com/ceu/checkin/";
+const BLS_URL = "https://register.calacenursingacademy.com/bls/";
+const HHA_URL = "https://register.calacenursingacademy.com/hha/";
+const RNA_URL = "https://register.calacenursingacademy.com/rna/";
+const CEU_URL = "https://register.calacenursingacademy.com/ceu/", CEU_INFO_URL = "https://portal.calacenursingacademy.com/ceu/", CEU_CHECKIN_URL = "https://portal.calacenursingacademy.com/ceu/checkin/";
 function ceuCount(id) { const rows = OT.rows.ceu_registrations; return rows ? rows.filter(r => (r.class_ids || []).includes(id) && !(r.data || {}).Cancelled).length : null; }
 function ceuBox() {
   const link = (label, url) => `<div class="cc-reg"><span>${icon("link")}<span><b>${esc(label)}</b><small>${esc(url)}</small></span></span>
