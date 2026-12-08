@@ -346,7 +346,10 @@ async function resend(req: Request) {
   return json(req, { ok: true });
 }
 async function pullOld(req: Request) {
-  await staff(req, true);
+  // An admin's button in the tracker, or the every-15-minutes schedule (x-job-token) while the old form is still in use.
+  const job = req.headers.get("x-job-token");
+  if (job) { const { data: ok } = await db.rpc("ceu_job_ok", { p_token: job }); if (!ok) throw new HttpError(401, "Not allowed."); }
+  else await staff(req, true);
   const { data: c } = await db.from("drive_connection").select("refresh_token").eq("id", 1).maybeSingle();
   if (!c?.refresh_token) throw new HttpError(409, "Connect Google Cloud first.");
   const t = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -357,7 +360,13 @@ async function pullOld(req: Request) {
   const rows = ((await r.json()).values ?? []) as string[][];
   if (rows.length < 2) return json(req, { added: 0, updated: 0 });
   const head = rows[0].map(h => String(h ?? "").trim());
-  const { data: have } = await db.from("ceu_registrations").select("id, source_row, code, data").eq("source", "project1");
+  // Every row already copied (read in pages: one read stops at 1,000 rows, which made re-runs add duplicates).
+  const have: { id: number; source_row: number; code: string | null; data: Record<string, string> }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data: page, error } = await db.from("ceu_registrations").select("id, source_row, code, data").eq("source", "project1").order("id").range(from, from + 999);
+    if (error) throw new HttpError(500, "The tracker couldn't read its CEU sign-ups. Nothing was copied.");
+    have.push(...(page ?? [])); if (!page || page.length < 1000) break;
+  }
   const byRow = new Map((have ?? []).map(x => [x.source_row, x])), byCode = new Map((have ?? []).filter(x => x.code).map(x => [x.code, x]));
   let added = 0, updated = 0;
   for (let i = 1; i < rows.length; i++) {
