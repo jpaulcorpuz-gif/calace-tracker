@@ -36,8 +36,8 @@ const STRIPE_WHSEC = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
 const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
 const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://strmera.calacenursingacademy.com", "https://portal.calacenursingacademy.com", "http://localhost:5173"];
-const PORTAL = "https://jpaulcorpuz-gif.github.io/student/";
-const PAY_PAGE = "https://jpaulcorpuz-gif.github.io/student/pay/";
+const PORTAL = "https://portal.calacenursingacademy.com/student/";
+const PAY_PAGE = "https://portal.calacenursingacademy.com/student/pay/";
 const TZ = "America/Los_Angeles";
 
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });

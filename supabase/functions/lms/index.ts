@@ -18,7 +18,7 @@ const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
 const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
 const TZ = "America/Los_Angeles";
-const PORTAL = "https://jpaulcorpuz-gif.github.io/student/#lms";
+const PORTAL = "https://portal.calacenursingacademy.com/student/#lms";
 const QZ_PASS = 79;
 
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });

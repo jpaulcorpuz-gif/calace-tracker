@@ -2064,7 +2064,7 @@ function renderClasses() {
   let body = "";
   if (t === "hybrid" || t === "in_person") {
     const list = S.cohorts.filter(c => c.program === t && (S.cc.past || cohortEnd(c, "weekend") >= ISO_TODAY || c.weekday_end >= ISO_TODAY)).sort((a, b) => a.start_date.localeCompare(b.start_date));
-    const regUrl = "https://jpaulcorpuz-gif.github.io/register/" + (t === "in_person" ? "?program=in_person" : "");
+    const regUrl = "https://portal.calacenursingacademy.com/register/" + (t === "in_person" ? "?program=in_person" : "");
     const pend = (S.calChanges || []).filter(ch => ch.program === t);
     const calBox = `<div class="cc-cal${pend.length ? " warn" : ""}"><div class="cc-cal-h"><span>${icon("calendar")}<span><b>Dates come from the official calendar</b><small>${esc(calSyncLine())}${S.settings.official_calendar ? "" : " Choose the calendar Sheet on the Google Cloud page."}</small></span></span>
         ${edit && S.settings.official_calendar ? `<button class="ghost" type="button" id="cc-calsync">Sync now</button>` : ""}</div>
@@ -2126,10 +2126,10 @@ function renderClasses() {
   if (t === "ceu") wireCeuBox();
 }
 /* CEU: the public registration page, the instructors' check-in page and its PIN. */
-const BLS_URL = "https://jpaulcorpuz-gif.github.io/bls/";
-const HHA_URL = "https://jpaulcorpuz-gif.github.io/hha/";
-const RNA_URL = "https://jpaulcorpuz-gif.github.io/rna/";
-const CEU_URL = "https://jpaulcorpuz-gif.github.io/ceu/register/", CEU_INFO_URL = "https://jpaulcorpuz-gif.github.io/ceu/", CEU_CHECKIN_URL = "https://jpaulcorpuz-gif.github.io/ceu/checkin/";
+const BLS_URL = "https://portal.calacenursingacademy.com/bls/";
+const HHA_URL = "https://portal.calacenursingacademy.com/hha/";
+const RNA_URL = "https://portal.calacenursingacademy.com/rna/";
+const CEU_URL = "https://portal.calacenursingacademy.com/ceu/register/", CEU_INFO_URL = "https://portal.calacenursingacademy.com/ceu/", CEU_CHECKIN_URL = "https://portal.calacenursingacademy.com/ceu/checkin/";
 function ceuCount(id) { const rows = OT.rows.ceu_registrations; return rows ? rows.filter(r => (r.class_ids || []).includes(id) && !(r.data || {}).Cancelled).length : null; }
 function ceuBox() {
   const link = (label, url) => `<div class="cc-reg"><span>${icon("link")}<span><b>${esc(label)}</b><small>${esc(url)}</small></span></span>
@@ -2571,7 +2571,7 @@ async function renderComms() {
 }
 
 /* ---------------- Student Portal: the student dashboard link and announcements ---------------- */
-const PORTAL_URL = "https://jpaulcorpuz-gif.github.io/student/";
+const PORTAL_URL = "https://portal.calacenursingacademy.com/student/";
 const portalEdit = () => isAdmin() || can("cna", 2);
 async function renderPortal() {
   const w = $("wrap"), edit = portalEdit();
@@ -2887,7 +2887,7 @@ function renderStaff() {
     ${isAdmin() ? `<section class="ov-sec"><h2>Student dashboard master password</h2>
       <div class="cc-cal"><div class="cc-cal-h"><span>${icon("shield")}<span><b>Master password</b><small id="mp-stat">Checking…</small></span></span></div>
         <div class="cc-pin"><input type="password" id="mp-new" placeholder="New master password (10+ characters)" autocomplete="new-password" aria-label="New master password"><button class="ghost" type="button" id="mp-set">Set password</button><button class="lnk" type="button" id="mp-off" hidden>Turn off</button></div>
-        <p class="small-note">Staff open any student's dashboard at <a href="https://jpaulcorpuz-gif.github.io/student/" target="_blank" rel="noopener">the student dashboard</a> → <b>CAL ACE staff: open a student's dashboard</b>, with the student's email, their own staff email and this password. Every sign-in is logged in Logs. 3 wrong tries lock that student for 30 minutes; 10 wrong tries lock it for everyone for 30 minutes. Share it only with staff, and change it when someone leaves.</p></div></section>` : ""}
+        <p class="small-note">Staff open any student's dashboard at <a href="https://portal.calacenursingacademy.com/student/" target="_blank" rel="noopener">the student dashboard</a> → <b>CAL ACE staff: open a student's dashboard</b>, with the student's email, their own staff email and this password. Every sign-in is logged in Logs. 3 wrong tries lock that student for 30 minutes; 10 wrong tries lock it for everyone for 30 minutes. Share it only with staff, and change it when someone leaves.</p></div></section>` : ""}
   </div>`;
   if ($("staff-add")) $("staff-add").addEventListener("submit", addStaff);
   if ($("mp-set")) wireMasterPassword();

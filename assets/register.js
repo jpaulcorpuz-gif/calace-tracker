@@ -319,7 +319,7 @@
     const d = $("done"); d.hidden = false; window.scrollTo(0, 0);
     const prog = body.program === "in_person" ? "CNA In-Person" : "CNA Hybrid";
     const sched = body.program === "in_person" ? "Full-time, Mon–Fri" : body.schedule === "weekend" ? "Weekend (Sat–Sun)" : "Weekday (Mon–Fri)";
-    const PORTAL_URL = "https://jpaulcorpuz-gif.github.io/student/";   // the Student Portal; registration made their sign-in
+    const PORTAL_URL = "https://portal.calacenursingacademy.com/student/";   // the Student Portal; registration made their sign-in
     d.innerHTML = `<section class="card ok-card">
       <div class="ok-mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
       <h2>${j.waitlist ? "You're on the waitlist" : "You're registered!"}</h2>
