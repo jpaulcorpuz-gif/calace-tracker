@@ -104,6 +104,28 @@ button,input,select,textarea{font:inherit;color:inherit}
 .sum-info{margin:14px 0 0;padding:0;list-style:none;display:grid;gap:8px;font-size:13.5px;color:var(--muted)}
 .sum-info li{display:flex;gap:8px;align-items:flex-start}
 @media (max-width:920px){.sum{position:static}}
+.card .card.sum{box-shadow:none;border-color:var(--mint-line);background:color-mix(in srgb,var(--mint) 30%,var(--sheet));padding:16px;margin:0 0 16px}
+/* Phones: registration page */
+@media (max-width:560px){
+  .top-in{padding:10px 12px}
+  .brand{min-width:0}.brand img{width:34px;height:34px}.brand small{white-space:nowrap}
+  .help{display:flex;flex-direction:column;align-items:flex-end;text-align:right;font-size:12px;line-height:1.25;flex:none}
+  .help a{white-space:nowrap;font-size:13.5px}
+  .hero-in{padding:22px 16px 20px}
+  .lede{font-size:15px}
+  .facts{gap:8px;margin-top:14px}
+  .fact{padding:8px 12px}
+  .wrap{padding:16px 10px 48px;gap:16px}
+  .card{padding:16px 12px}
+  .step legend,.step h2{font-size:18px}
+  .day-h{padding:10px 12px;gap:10px}
+  .cal{width:44px}.cal b{font-size:18px}
+  .topics{padding:10px 8px;gap:6px}
+  .topic{padding:10px;gap:10px}
+  .topic span.t{font-size:14.5px;line-height:1.35}
+  .agree{padding:12px}
+  .qrs{grid-template-columns:minmax(0,1fr)}
+}
 
 /* Done screen */
 .done{text-align:center}

@@ -124,5 +124,9 @@
   }
   $("again").onclick = () => { picked.clear(); force = false; ["first", "last", "email", "phone", "city"].forEach(id => $(id).value = ""); document.querySelectorAll(".ag").forEach(b => b.checked = false);
     $("done").hidden = true; $("form").hidden = false; $("sum").hidden = false; load(); window.scrollTo({ top: 0 }); };
+  // Phones and tablets: show "Your classes" and the total just above Register instead of after it.
+  const narrow = matchMedia("(max-width:920px)");
+  const placeSum = () => { if (narrow.matches) $("form").insertBefore($("sum"), $("go")); else if ($("sum").parentNode === $("form")) $("form").after($("sum")); };
+  placeSum(); if (narrow.addEventListener) narrow.addEventListener("change", placeSum);
   load();
 })();
