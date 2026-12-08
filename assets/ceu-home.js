@@ -1,11 +1,12 @@
-/* CAL ACE CEU info page (jpaulcorpuz-gif.github.io/ceu). The schedule is live from the tracker's Class Configuration → CEU;
+/* CAL ACE CEU info page (portal.calacenursingacademy.com/ceu). The schedule is live from the tracker's Class Configuration → CEU;
    registration is at /ceu/register/, instructor check-in at /ceu/checkin/. */
 (() => {
   const CFG = window.CALACE_CONFIG, $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   // Local testing copy: the sub-pages are separate files.
-  if (!/github\.io$/.test(location.hostname)) document.querySelectorAll('a[href="register/"],a[href="checkin/"]').forEach(a => a.href = a.getAttribute("href") === "register/" ? "ceu.html" : "ceu-checkin.html");
-  const REG = !/github\.io$/.test(location.hostname) ? "ceu.html" : "register/";
+  const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  if (LOCAL) document.querySelectorAll('a[href="register/"],a[href="checkin/"]').forEach(a => a.href = a.getAttribute("href") === "register/" ? "ceu.html" : "ceu-checkin.html");
+  const REG = LOCAL ?"ceu.html" : "register/";
   const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], MONTH = ["Jan.", "Feb.", "Mar.", "Apr.", "May", "Jun.", "Jul.", "Aug.", "Sep.", "Oct.", "Nov.", "Dec."];
   const wk = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "long" }); };
 
