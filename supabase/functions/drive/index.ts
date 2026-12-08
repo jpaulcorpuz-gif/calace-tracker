@@ -239,7 +239,9 @@ async function upload(req: Request) {
   if (file.size > MAX_BYTES) throw new HttpError(413, "Files can be up to 10 MB.");
   if (file.type && !TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF, JPG, PNG or HEIC file.");
 
-  const { data: s } = await admin.from("students").select("id, first_name, last_name, student_code, cohort:cohorts(start_date)").eq("id", studentId).maybeSingle();
+  // students links to cohorts twice (theory class and Hybrid clinical class), so name the theory-class link.
+  const { data: s, error: sErr } = await admin.from("students").select("id, first_name, last_name, student_code, cohort:cohorts!students_cohort_id_fkey(start_date)").eq("id", studentId).maybeSingle();
+  if (sErr) { console.error("upload student lookup", sErr.message); throw new HttpError(500, "Couldn't look up this student. Nothing was uploaded."); }
   if (!s) throw new HttpError(404, "That student no longer exists.");
   const folder = (await folders())[kind];
   if (!folder?.id) throw new HttpError(409, `No Drive folder is set for ${KINDS[kind]}.`);
