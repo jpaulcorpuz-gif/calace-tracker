@@ -10,7 +10,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://portal.calacenursingacademy.com", "http://localhost:5173"];
+const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://portal.calacenursingacademy.com", "https://register.calacenursingacademy.com", "http://localhost:5173"];
 const TZ = "America/Los_Angeles";
 const MAX_PER_HOUR = 8;          // sign-up attempts per connection per hour
 const MIN_AGE = 16, ADULT = 18;
