@@ -35,7 +35,7 @@ const FIELD_LABELS = {
   first_name: "First name", last_name: "Last name", email: "Email", phone: "Phone", address: "Address", date_of_birth: "Date of birth",
   gender: "Gender", emergency_name: "Emergency contact", emergency_phone: "Emergency phone", student_code: "Student ID",
   referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
-  program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
+  program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
   waitlist: "Waitlist", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", orientation: "Attended orientation",
   oasys_status: "OASYS", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
 };
@@ -740,7 +740,7 @@ function renderGrid() {
 function fmtVal(field, v) {
   if (v == null || v === "") return "—";
   if (/^(true|false)$/i.test(v)) return v.toLowerCase() === "true" ? "Yes" : "No";
-  if (field === "cohort_id") { const c = S.cohorts.find(x => String(x.id) === String(v)); return c ? fmtDate(c.start_date) : v; }
+  if (field === "cohort_id" || field === "clinical_cohort_id") { const c = S.cohorts.find(x => String(x.id) === String(v)); return c ? fmtDate(c.start_date) : v; }
   if (field === "site_id") { const x = S.sites.find(y => String(y.id) === String(v)); return x ? x.short_name : v; }
   if (field === "pay_plan") return planName(v);
   if (field === "program") return lab(PROGRAMS, v);
@@ -2764,7 +2764,8 @@ function cohortEnrollment(active, paid) {
   const siteById = id => S.sites.find(x => x.id === id) || null;
   const schedOf = (c, s) => c.program === "in_person" ? "in_person" : (s.schedule === "weekday" || s.schedule === "weekend") ? s.schedule : "none";
   const build = c => {
-    const here = payers.filter(s => s.cohort_id === c.id), keys = new Map();
+    // Seats belong to the class where the student does clinicals (Hybrid can be a later class); "not chosen yet" stays with theory.
+    const here = payers.filter(s => s.clinical_later ? s.cohort_id === c.id : (s.clinical_cohort_id || s.cohort_id) === c.id), keys = new Map();
     const add = (siteId, sched) => { const k = siteId + "|" + sched; if (!keys.has(k)) keys.set(k, { siteId, sched }); };
     if (c.program === "in_person") S.sites.filter(x => x.kind === "in_person").forEach(x => add(x.id, "in_person"));
     else S.cohortSites.filter(cs => cs.cohort_id === c.id && cs.availability && cs.availability !== "off").forEach(cs => {
@@ -6735,7 +6736,7 @@ function dueOf(s, k) {
 // The same rule runs on the server (supabase/functions/billing: account).
 function schedOf(s) {
   const pl = plan(s), ad = adjOf(s);
-  const base = STAGES.filter(([k]) => num(pl[k]) > 0).map(([k]) => ({ k, label: INST_NAMES[k] || lab(STAGES, k), amount: num(pl[k]), due: dueOf(s, k), own: !!(s.pay_due || {})[k] }));
+  const base = STAGES.filter(([k]) => num(pl[k]) > 0).map(([k]) => ({ k, label: INST_NAMES[k] || lab(STAGES, k), amount: num(pl[k]), due: dueOf(s, k), own: !!(s.pay_due || {})[k] && !((s.pay_due || {})._auto || []).includes(k) }));
   if (ad.charges > 0) base.push({ k: "charges", label: INST_NAMES.charges, amount: r2(ad.charges), due: ad.list.filter(a => a.kind === "charge").map(a => a.due_date || String(a.created_at || "").slice(0, 10)).sort()[0] || null, own: false });
   let cut = Math.round((ad.discounts + ad.credits) * 100);
   [...base.filter(r => r.k !== "charges").reverse(), ...base.filter(r => r.k === "charges")].forEach(r => {
@@ -6968,6 +6969,7 @@ function refreshBillTab() {
   if ($("bt-edit")) $("bt-edit").onclick = () => { BILL.editSched = !BILL.editSched; refreshBillTab(); };
   box.querySelectorAll(".bt-due").forEach(i => i.onchange = async () => {
     const pay_due = { ...(s.pay_due || {}) }; if (i.value) pay_due[i.dataset.k] = i.value; else delete pay_due[i.dataset.k];
+    if (pay_due._auto) { pay_due._auto = pay_due._auto.filter(x => x !== i.dataset.k); if (!pay_due._auto.length) delete pay_due._auto; }   // typed by hand: no longer the automatic clinical Sunday
     try { await updateStudent(s.id, { pay_due }); refreshBillTab(); toast(`${INST_NAMES[i.dataset.k]} for ${s.first_name} is now due ${fmtDate(i.value)}.`); } catch (e) { toast(errText(e)); }
   });
   box.querySelectorAll("[data-btreset]").forEach(b => b.onclick = async () => { const pay_due = { ...(s.pay_due || {}) }; delete pay_due[b.dataset.btreset]; try { await updateStudent(s.id, { pay_due }); refreshBillTab(); } catch (e) { toast(errText(e)); } });
@@ -8225,6 +8227,19 @@ function siteOptions(program, cohortId, schedule, current) {
   if (cur && !list.includes(cur)) list = list.concat(cur);
   return [["", list.length ? "Choose a site" : "No site open for this start date and schedule"]].concat(list.map(x => [x.id, x.short_name + (x.city ? ", " + x.city : "")]));
 }
+// CNA Hybrid from the January 2027 classes on: clinicals can be with a later class (finished within 1 year of the theory
+// start) or chosen later. students.cohort_id stays the theory class; clinical_cohort_id / clinical_later say where clinicals are.
+const FLEX_FROM = "2027-01-01";
+function clinOf(s) { return s.clinical_later ? null : S.cohorts.find(c => c.id === (s.clinical_cohort_id || s.cohort_id)) || null; }
+function clinSplit(s) { return s.program === "hybrid" && (s.clinical_later || (!!s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id)); }
+function clinVal(s) { return s.clinical_later ? "later" : String(s.clinical_cohort_id || s.cohort_id || ""); }
+function clinOptions(theoryId, sched, current) {
+  const c = S.cohorts.find(x => String(x.id) === String(theoryId));
+  if (!c) return [["", "Choose a theory start date first"]];
+  const limit = String(+c.start_date.slice(0, 4) + 1) + c.start_date.slice(4);
+  const list = S.cohorts.filter(k => k.program === "hybrid" && k.id !== c.id && (String(k.id) === String(current) || (!k.archived && k.start_date > c.start_date && cohortEnd(k, sched) <= limit)));
+  return [[c.id, `Same class (${fmtDate(c.start_date)})`]].concat(list.map(k => [k.id, `With the ${fmtDate(k.start_date)} class (ends ${fmtDate(cohortEnd(k, sched))})`]), [["later", "Not chosen yet"]]);
+}
 function blankStudent() {
   return { program: S.program, pay_plan: S.program === "in_person" ? "in_person" : "promo_50", first_name: "", last_name: "", schedule: "weekday" };
 }
@@ -8236,7 +8251,7 @@ function openDrawer(id, focus) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
     <div class="dh"><div><h2 id="dh-title">${isNew ? "New student" : esc(s.first_name + " " + s.last_name)}</h2>
-      <p>${isNew ? "Fill in what you have now. Everything can be changed later." : `${esc(s.student_code || "No Student ID")} · ${esc(lab(PROGRAMS, s.program))}${c ? ", starts " + fmtDate(c.start_date) : ""} · <span class="pill ${a.tone}">${a.text}</span>`}</p></div>
+      <p>${isNew ? "Fill in what you have now. Everything can be changed later." : `${esc(s.student_code || "No Student ID")} · ${esc(lab(PROGRAMS, s.program))}${c ? ", starts " + fmtDate(c.start_date) : ""}${clinSplit(s) ? (s.clinical_later ? ", clinicals not chosen yet" : clinOf(s) ? ", clinicals with the " + fmtDate(clinOf(s).start_date) + " class" : "") : ""} · <span class="pill ${a.tone}">${a.text}</span>`}</p></div>
       ${!isNew && s.auth_user_id && S.chatUnread !== undefined ? `<button class="ghost dh-chat" type="button" id="dh-chat" title="Open this student's support chat">Message</button>` : ""}<button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     ${isNew ? "" : `<div class="dtabs" role="tablist"><button type="button" role="tab" data-dtab="profile" aria-selected="${drawerTab === "profile"}">Profile</button><button type="button" role="tab" data-dtab="history" id="hist-tab" aria-selected="${drawerTab === "history"}">History</button>${pageAllowed("comms") ? `<button type="button" role="tab" data-dtab="comms" aria-selected="${drawerTab === "comms"}">Communications</button>` : ""}${pageAllowed("billing") ? `<button type="button" role="tab" data-dtab="billing" aria-selected="${drawerTab === "billing"}">Billing</button>` : ""}</div>`}
     <form class="db" id="sf" autocomplete="off"${drawerTab !== "profile" ? " hidden" : ""}>
@@ -8261,9 +8276,10 @@ function openDrawer(id, focus) {
       <section><h3>Enrollment</h3><div class="fg">
         ${sel("f-program", "Program", s.program, PROGRAMS)}
         ${sel("f-plan", "Pay plan", s.pay_plan, planOptions())}
-        ${sel("c-cohort", "Start date", s.cohort_id || "", [["", "Choose a start date"]].concat(cohortOptions(s.program, s.cohort_id)))}
+        ${sel("c-cohort", s.program === "hybrid" ? "Theory start date" : "Start date", s.cohort_id || "", [["", "Choose a start date"]].concat(cohortOptions(s.program, s.cohort_id)))}
         ${sel("c-sched", "Schedule", s.schedule || "weekday", [["weekday", "Weekday"], ["weekend", "Weekend"]])}
-        ${sel("f-site", "Clinical site", s.site_id || "", siteOptions(s.program, s.cohort_id, s.schedule, s.site_id), "w")}
+        ${sel("c-clin", "Clinicals", clinVal(s), clinOptions(s.cohort_id, s.schedule || "weekday", s.clinical_cohort_id), "w")}
+        ${sel("f-site", "Clinical site", s.site_id || "", s.clinical_later ? [["", "Not chosen yet"]] : siteOptions(s.program, (clinOf(s) || {}).id || s.cohort_id, s.schedule, s.site_id), "w")}
       </div>
       <div class="checks" style="margin-top:10px">${chk("f-orientation", "Attended orientation", s.orientation)}${chk("f-waitlist", "On the waitlist", s.waitlist)}${chk("f-withdrawn", "Withdrawn (locks portal)", s.withdrawn)}${chk("f-dropped", "Dropped (locks portal)", s.dropped)}</div></section>
 
@@ -8291,10 +8307,24 @@ function openDrawer(id, focus) {
       <span class="err" id="save-err" hidden></span>
     </div>
   </div>`;
-  const refreshSites = () => {
-    const prog = $("f-program").value, cur = $("f-site").value;
-    $("f-site").outerHTML = `<select id="f-site">${siteOptions(prog, $("c-cohort").value, $("c-sched").value, cur).map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  // Hybrid: the Clinicals choice (same class, a later class within 1 year, or not chosen yet) decides which sites are offered.
+  const refreshClin = () => {
+    const box = $("c-clin"), hy = $("f-program").value === "hybrid", cur = box.value;
+    box.closest(".f").hidden = !hy;
+    $("c-cohort").previousElementSibling.textContent = hy ? "Theory start date" : "Start date";
+    if (!hy) return;
+    const opts = clinOptions($("c-cohort").value, $("c-sched").value, cur === "later" ? null : cur);
+    const keep = opts.some(([v]) => String(v) === cur) ? cur : String(opts[0][0]);
+    box.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === keep ? " selected" : ""}>${esc(l)}</option>`).join("");
   };
+  const refreshSites = () => {
+    refreshClin();
+    const prog = $("f-program").value, cur = $("f-site").value, cv = prog === "hybrid" ? $("c-clin").value : "";
+    const opts = cv === "later" ? [["", "Not chosen yet"]] : siteOptions(prog, cv || $("c-cohort").value, $("c-sched").value, cur);
+    $("f-site").outerHTML = `<select id="f-site">${opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  };
+  $("c-clin").closest(".f").hidden = s.program !== "hybrid";
+  $("c-clin").addEventListener("change", refreshSites);
   $("f-program").addEventListener("change", e => {
     const prog = e.target.value;
     $("c-cohort").innerHTML = [["", "Choose a start date"]].concat(cohortOptions(prog, null)).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
@@ -8765,7 +8795,17 @@ function readForm() {
   };
   [...REQS, ...ATT, ...EXAMS].forEach(([k]) => o[k] = c("r-" + k));
   const co = S.cohorts.find(x => x.id === o.cohort_id);
-  o.end_date = co ? (o.schedule === "weekend" && co.weekend_end ? co.weekend_end : co.weekday_end) : null;
+  // Hybrid clinicals: students from before (no clinical class saved) keep "same class" as empty, so nothing changes for them.
+  const prev = draftId ? S.students.find(x => x.id === draftId) : null, cv = o.program === "hybrid" && $("c-clin") ? $("c-clin").value : "";
+  if (o.program !== "hybrid") { o.clinical_cohort_id = null; o.clinical_later = false; }
+  else if (cv === "later") { o.clinical_cohort_id = null; o.clinical_later = true; }
+  else {
+    const id = cv ? +cv : o.cohort_id, oldStyle = prev ? !prev.clinical_cohort_id && !prev.clinical_later : !co || co.start_date < FLEX_FROM;
+    o.clinical_later = false; o.clinical_cohort_id = id === o.cohort_id && oldStyle ? null : id;
+  }
+  const kc = o.clinical_later ? null : S.cohorts.find(x => x.id === (o.clinical_cohort_id || o.cohort_id));
+  o.end_date = o.clinical_later && co ? String(+co.start_date.slice(0, 4) + 1) + co.start_date.slice(4)
+    : kc ? (o.schedule === "weekend" && kc.weekend_end ? kc.weekend_end : kc.weekday_end) : null;
   return o;
 }
 async function saveDraft() {

@@ -96,7 +96,7 @@
       <div id="class-loading" class="loading">Loading open classes…</div>
       <div id="class-none" class="empty" hidden></div>
       <div id="class-pick" hidden>
-        <p class="lbl">Start date</p>
+        <p class="lbl" id="start-lbl">Start date</p>
         <div class="starts" id="starts" role="radiogroup" aria-label="Start date"></div>
         <p class="err" id="start-err">Choose a start date.</p>
         <div id="sched-wrap">
@@ -106,6 +106,12 @@
             <button type="button" role="radio" data-sched="weekend" aria-checked="false"><b>Weekend</b><small>Sat–Sun</small></button>
           </div>
           <p class="err" id="sched-err">Choose weekday or weekend.</p>
+        </div>
+        <div id="clin-wrap" hidden>
+          <p class="lbl">Clinical start date</p>
+          <p class="hint">Take your online theory now and do clinicals with the same class or a later one. Clinicals must be finished within 1 year of your theory start date.</p>
+          <div class="f"><select id="clin" aria-label="Clinical start date"></select></div>
+          <p class="err" id="clin-err">Choose when you'll start clinicals.</p>
         </div>
         <p class="lbl" id="site-lbl">Clinical facility</p>
         <div class="sites" id="sites" role="radiogroup" aria-label="Clinical facility"></div>
@@ -154,7 +160,8 @@
     <p class="side-h">Your class</p>
     <dl class="sum">
       <div><dt>Program</dt><dd id="s-prog">CNA Hybrid</dd></div>
-      <div><dt>Start date</dt><dd id="s-start">Not chosen</dd></div>
+      <div><dt id="s-start-lbl">Start date</dt><dd id="s-start">Not chosen</dd></div>
+      <div id="s-clin-row" hidden><dt>Clinicals start</dt><dd id="s-clin">Not chosen</dd></div>
       <div><dt>Schedule</dt><dd id="s-sched">Not chosen</dd></div>
       <div><dt>Clinical facility</dt><dd id="s-site">Not chosen</dd></div>
       <div><dt>Ends</dt><dd id="s-end">—</dd></div>
@@ -178,6 +185,6 @@
 
 <footer class="foot">CAL ACE Nursing Academy · 1535 Landess Avenue, Unit 103, Milpitas, CA 95035 · <a href="mailto:calace@cna.school">calace@cna.school</a> · (408) 256-0763</footer>
 <script src="assets/config.js"></script>
-<script src="assets/register.js?v=20261203a"></script>
+<script src="assets/register.js?v=20261208a"></script>
 </body>
 </html>

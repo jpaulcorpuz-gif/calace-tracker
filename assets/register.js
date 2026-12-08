@@ -9,11 +9,38 @@
   const shortDate = iso => iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
   const money = n => "$" + Number(n).toFixed(Number(n) % 1 ? 2 : 0);
 
-  const st = { program: new URLSearchParams(location.search).get("program") === "in_person" ? "in_person" : "hybrid", data: null, cohort: null, sched: "", site: null, score: "" };
+  const st = { program: new URLSearchParams(location.search).get("program") === "in_person" ? "in_person" : "hybrid", data: null, cohort: null, sched: "", site: null, clin: null, score: "" };
+
+  // ---------- Hybrid: theory now, clinicals with this class or a later one (classes from data.flex_from on) ----------
+  // st.clin is the class whose clinicals the student joins, or "later" (they'll choose with the office).
+  const flex = () => st.program === "hybrid" && !!st.cohort && !!st.data && !!st.data.flex_from && st.cohort.start >= st.data.flex_from;
+  const nextYear = iso => String(+iso.slice(0, 4) + 1) + iso.slice(4);
+  function clinFits(c, k, sched) {
+    if (k.id === c.id) return true;
+    const sp = k.clin && k.clin[sched]; if (!sp || !c.theory_end) return false;
+    return sp.start > c.theory_end && !!sp.end && sp.end <= nextYear(c.start);
+  }
+  // The class whose clinicals (facilities, seats, clinical days) apply: the chosen one, or the theory class.
+  const clinClass = () => flex() && st.clin && st.clin !== "later" ? st.clin : st.cohort;
+  const clinLater = () => flex() && st.clin === "later";
+  function drawClin() {
+    const wrap = $("clin-wrap"); if (!wrap) return;
+    wrap.hidden = !flex() || !st.sched;
+    if (wrap.hidden) return;
+    const c = st.cohort, list = st.data.cohorts.filter(k => clinFits(c, k, st.sched) && k.groups.some(g => g.schedule === st.sched));
+    if (st.clin && st.clin !== "later" && !list.some(k => k.id === st.clin.id)) st.clin = null;
+    if (!st.clin && list.some(k => k.id === c.id)) st.clin = c;
+    const lbl = k => { const sp = k.clin && k.clin[st.sched], open = k.groups.some(g => g.schedule === st.sched && !g.full);
+      return `${longDate(sp ? sp.start : k.start)}${k.id === c.id ? " (right after theory)" : ""}${open ? "" : " · waitlist only"}`; };
+    $("clin").innerHTML = (st.clin ? "" : `<option value="">Choose a clinical start date</option>`)
+      + list.map(k => `<option value="${k.id}"${st.clin && st.clin !== "later" && st.clin.id === k.id ? " selected" : ""}>${esc(lbl(k))}</option>`).join("")
+      + `<option value="later"${st.clin === "later" ? " selected" : ""}>I'll choose my clinical date later</option>`;
+    $("clin").onchange = () => { const v = $("clin").value; st.clin = v === "later" ? "later" : st.data.cohorts.find(k => k.id === +v) || null; st.site = null; markOk("clin-err"); drawClass(); };
+  }
 
   // ---------- program switch ----------
   function setProgram(p) {
-    st.program = p; st.cohort = null; st.sched = p === "in_person" ? "weekday" : ""; st.site = null;
+    st.program = p; st.cohort = null; st.sched = p === "in_person" ? "weekday" : ""; st.site = null; st.clin = null;
     document.querySelectorAll("[data-prog]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.prog === p)));
     const u = new URL(location.href); if (p === "in_person") u.searchParams.set("program", "in_person"); else u.searchParams.delete("program"); history.replaceState(null, "", u);
     $("s-prog").textContent = p === "in_person" ? "CNA In-Person" : "CNA Hybrid";
@@ -46,8 +73,9 @@
     drawClass();
   }
   function groupsFor() {
-    if (!st.cohort) return [];
-    return st.cohort.groups.filter(g => st.program === "in_person" || g.schedule === st.sched);
+    const k = clinClass();
+    if (!k || clinLater()) return [];
+    return k.groups.filter(g => st.program === "in_person" || g.schedule === st.sched);
   }
   // Facility card colours: [accent, soft background, dark text].
   const SITE_COLORS = [["#0F766E", "#D1FAE5", "#0B4F4A"], ["#2E7DD7", "#E6F0FC", "#174A86"], ["#8E5BD8", "#F1EAFC", "#55309A"],
@@ -87,24 +115,30 @@
     track.scrollLeft = keep;
     document.querySelectorAll("[data-cohort]").forEach(b => b.onclick = () => {
       const changed = !st.cohort || st.cohort.id !== +b.dataset.cohort;
-      st.cohort = st.data.cohorts.find(c => c.id === +b.dataset.cohort); if (changed) st.site = null;
+      st.cohort = st.data.cohorts.find(c => c.id === +b.dataset.cohort); if (changed) { st.site = null; st.clin = null; }
       markOk("start-err"); drawClass();
       const card = document.querySelector(`[data-cohort="${st.cohort.id}"]`); if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
     });
     track.onkeydown = e => { if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return; const cards = [...track.children], i = cards.indexOf(document.activeElement); if (i < 0) return;
       e.preventDefault(); const n = cards[Math.max(0, Math.min(cards.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)))]; n.focus(); n.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" }); };
     requestAnimationFrame(carArrows);
-    drawCalendar();
+    if ($("start-lbl")) { $("start-lbl").textContent = st.program === "hybrid" && st.data && st.data.flex_from ? "Theory start date" : "Start date"; if ($("s-start-lbl")) $("s-start-lbl").textContent = $("start-lbl").textContent; }
     document.querySelectorAll("[data-sched]").forEach(b => {
-      const has = st.cohort ? st.cohort.groups.some(g => g.schedule === b.dataset.sched) : true;
+      // Flexible classes: any schedule works, since clinicals can be in a later class or chosen later.
+      const has = !st.cohort || flex() || st.cohort.groups.some(g => g.schedule === b.dataset.sched);
       b.disabled = !has; b.setAttribute("aria-checked", String(st.sched === b.dataset.sched));
       b.querySelector("small").textContent = (b.dataset.sched === "weekday" ? "Mon–Fri" : "Sat–Sun") + (has ? "" : " · not this date");
       b.onclick = () => { st.sched = b.dataset.sched; st.site = null; markOk("sched-err"); drawClass(); };
     });
-    if (st.cohort && st.sched && !st.cohort.groups.some(g => g.schedule === st.sched) && st.program !== "in_person") { st.sched = ""; }
+    if (st.cohort && st.sched && !flex() && !st.cohort.groups.some(g => g.schedule === st.sched) && st.program !== "in_person") { st.sched = ""; }
+    drawClin();
+    drawCalendar();
     const gs = groupsFor();
     if (st.program === "in_person" && gs.length === 1) st.site = gs[0];
+    $("site-lbl").hidden = clinLater();
     $("sites").innerHTML = !st.cohort ? `<p class="hint">Choose a start date first.</p>` : (!st.sched && st.program !== "in_person") ? `<p class="hint">Choose weekday or weekend first.</p>`
+      : clinLater() ? `<p class="hint">You'll choose your clinical date and facility later with the Registrar. Clinicals must be finished by ${esc(longDate(nextYear(st.cohort.start)))}.</p>`
+      : flex() && !st.clin ? `<p class="hint">Choose your clinical start date first.</p>`
       : !gs.length ? `<p class="hint">No facilities for this schedule on this date. Try the other schedule or another start date.</p>`
       : gs.map(g => { const left = seatsLeft(g), sel = st.site && st.site.site_id === g.site_id && st.site.schedule === g.schedule, pct = Math.min(100, Math.round(g.taken / g.cap * 100));
         const tag = g.full ? (g.waitlist_open ? `<span class="tag full">Full · waitlist open</span>` : `<span class="tag full">Full</span>`) : left <= 3 ? `<span class="tag low">${left} ${left === 1 ? "seat" : "seats"} left</span>` : `<span class="tag ok">${left} seats left</span>`;
@@ -151,10 +185,21 @@
     const box = $("class-cal"); if (!box) return;
     const c = st.cohort; if (!c) { box.hidden = true; return; }
     const sched = st.program === "in_person" ? "weekday" : st.sched;
-    const end = st.program === "in_person" ? c.weekday_end : sched === "weekend" ? c.weekend_end : sched === "weekday" ? c.weekday_end : [c.weekday_end, c.weekend_end].filter(Boolean).sort().pop();
+    // Theory and clinicals in different classes (or clinicals not chosen yet): theory days from the theory class,
+    // clinical days from the clinical class, and only the months that have class days.
+    const k = clinClass(), split = flex() && sched && (clinLater() || (k && k.id !== c.id));
+    const kindOf = d => {
+      if (!split) return dayKind(d, c, sched);
+      if (d <= c.theory_end) { const x = dayKind(d, c, sched); return x === "theory" || x === "makeup" || x === "hol" ? x : ""; }
+      if (clinLater() || !k.clin || !k.clin[sched] || d < k.clin[sched].start) return "";
+      const x = dayKind(d, k, sched); return x === "theory" || x === "makeup" ? "" : x;
+    };
+    const end = split ? (clinLater() ? c.theory_end : (sched === "weekend" ? k.weekend_end : k.weekday_end))
+      : st.program === "in_person" ? c.weekday_end : sched === "weekend" ? c.weekend_end : sched === "weekday" ? c.weekday_end : [c.weekday_end, c.weekend_end].filter(Boolean).sort().pop();
     // Every month from the start to the end date, one after another (no paging).
-    const months = []; for (let d = new Date(c.start.slice(0, 7) + "-01T00:00:00"), lastM = (end || c.start).slice(0, 7); isoOf(d).slice(0, 7) <= lastM && months.length < 12; d.setMonth(d.getMonth() + 1)) months.push(isoOf(d).slice(0, 7));
-    const ends = st.program === "in_person" ? [c.weekday_end] : sched === "weekday" ? [c.weekday_end] : sched === "weekend" ? [c.weekend_end] : [c.weekday_end, c.weekend_end];
+    let months = []; for (let d = new Date(c.start.slice(0, 7) + "-01T00:00:00"), lastM = (end || c.start).slice(0, 7); isoOf(d).slice(0, 7) <= lastM && months.length < 14; d.setMonth(d.getMonth() + 1)) months.push(isoOf(d).slice(0, 7));
+    if (split) months = months.filter(ym => ym === c.start.slice(0, 7) || ym === (end || "").slice(0, 7) || [...Array(31)].some((_, i) => kindOf(`${ym}-${String(i + 1).padStart(2, "0")}`)));
+    const ends = split ? [end] : st.program === "in_person" ? [c.weekday_end] : sched === "weekday" ? [c.weekday_end] : sched === "weekend" ? [c.weekend_end] : [c.weekday_end, c.weekend_end];
     const ip = st.program === "in_person";
     const label = { theory: ip ? "Theory (in person)" : "Online theory (Zoom)", makeup: "Theory make-up day", clin: ip ? "Clinical" : sched === "weekend" ? "Weekend clinicals" : "Weekday clinicals",
       cmk: "Clinical make-up day", hol: "Holiday, no class", "clin-wk": "Weekday clinicals", "clin-we": "Weekend clinicals", class: "In-person class day" };
@@ -162,7 +207,7 @@
     const month = ym => {
       const [y, m] = ym.split("-").map(Number), m1 = new Date(y, m - 1, 1), lead = m1.getDay(), n = new Date(y, m, 0).getDate();
       const cells = [...Array(lead)].map(() => `<span class="ccal-d blank" aria-hidden="true"></span>`).concat([...Array(n)].map((_, i) => {
-        const d = `${ym}-${String(i + 1).padStart(2, "0")}`, k = dayKind(d, c, sched), isStart = d === c.start, isEnd = ends.includes(d); if (k) seen.add(k);
+        const d = `${ym}-${String(i + 1).padStart(2, "0")}`, k = kindOf(d), isStart = d === c.start, isEnd = ends.includes(d); if (k) seen.add(k);
         const tip = [isStart ? "First day" : "", isEnd ? "Last day" : "", label[k] || ""].filter(Boolean).join(" · ");
         return `<span class="ccal-d${k ? " k-" + k : ""}${isStart ? " start" : ""}${isEnd ? " end" : ""}" role="gridcell"${tip ? ` title="${esc(tip)}" aria-label="${esc(longDate(d) + ": " + tip)}"` : ""}>${i + 1}</span>`; }));
       return `<div class="ccal-month"><p class="ccal-mh">${esc(m1.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</p>
@@ -181,8 +226,10 @@
     $("s-start").textContent = c ? longDate(c.start) : "Not chosen";
     $("s-sched").textContent = st.program === "in_person" ? "Full-time, Mon–Fri" : sched ? (sched === "weekend" ? "Weekend (Sat–Sun)" : "Weekday (Mon–Fri)") : "Not chosen";
     $("s-site").textContent = g ? siteName(g) + (g.address ? ", " + g.address : g.city ? ", " + g.city : "") : "Not chosen";
-    const end = c ? (sched === "weekend" ? c.weekend_end : c.weekday_end) : "";
-    $("s-end").textContent = end ? shortDate(end) : "—";
+    const k = clinClass(), end = clinLater() ? "" : k ? (sched === "weekend" ? k.weekend_end : k.weekday_end) : "";
+    $("s-end").textContent = clinLater() ? "Depends on your clinical date" : end ? shortDate(end) : "—";
+    if ($("s-clin-row")) $("s-clin-row").hidden = !flex();
+    if ($("s-clin")) $("s-clin").textContent = clinLater() ? "You'll choose later" : st.clin && sched && st.clin.clin && st.clin.clin[sched] ? longDate(st.clin.clin[sched].start) : "Not chosen";
     const box = $("s-seats");
     if (g) { box.hidden = false; box.querySelector("i").style.width = Math.min(100, Math.round(g.taken / g.cap * 100)) + "%";
       box.querySelector("p").textContent = g.full ? "This group is full. You can join the waitlist." : `${seatsLeft(g)} of ${g.cap} seats left in this group`; }
@@ -239,6 +286,8 @@
     if (val("address").length < 8) bad("address");
     if (!st.cohort) bad("start-err");
     else if (st.program !== "in_person" && !st.sched) bad("sched-err");
+    else if (flex() && !st.clin) bad("clin-err");
+    else if (clinLater()) { /* no facility yet */ }
     else if (!st.site) bad("site-err");
     else { if (st.site.idylwood && !$("idylwood_ok").checked) bad("idylwood_ok"); if (st.site.full && !$("waitlist").checked) bad("waitlist"); }
     if (!val("emergency_name")) bad("emergency_name"); if (digits(val("emergency_phone")).length < 10) bad("emergency_phone");
@@ -298,7 +347,8 @@
       first_name: val("first_name"), last_name: val("last_name"), dob: val("dob"), gender: val("gender"), has_ssn: $("has_ssn").checked,
       guardian_name: minor ? val("guardian_name") : "", guardian_relationship: minor ? val("guardian_relationship") : "", guardian_phone: minor ? val("guardian_phone") : "", guardian_email: minor ? val("guardian_email") : "",
       email: val("email"), phone: val("phone"), address: val("address"), referral: val("referral"),
-      cohort_id: st.cohort.id, schedule: st.program === "in_person" ? "weekday" : st.sched, site_id: st.site.site_id,
+      cohort_id: st.cohort.id, schedule: st.program === "in_person" ? "weekday" : st.sched, site_id: st.site ? st.site.site_id : null,
+      ...(flex() ? { clinical_later: clinLater(), clinical_cohort_id: clinLater() ? null : clinClass().id } : {}),
       idylwood_ok: $("idylwood_ok").checked, waitlist: $("waitlist").checked,
       emergency_name: val("emergency_name"), emergency_phone: val("emergency_phone"), password: $("password").value, english_score: score(),
     };
@@ -310,7 +360,7 @@
     } catch (err) {
       closeCheck(); b.disabled = false; b.textContent = "Finish & submit my registration";
       $("banner").hidden = false; $("banner").textContent = err.message; $("banner").scrollIntoView({ behavior: "smooth", block: "center" });
-      if (/start date|facility|seats|waitlist/i.test(err.message)) loadClasses();
+      if (/start date|facility|seats|waitlist|clinical/i.test(err.message)) loadClasses();
     }
   };
 
@@ -332,8 +382,9 @@
       ${j.minor ? `<p class="hint" style="margin-top:16px">Because you're under 18, we'll contact your parent or guardian about the consent and waiver forms.</p>` : ""}
     </section>
     <aside class="card side"><p class="side-h">Your class</p><dl class="sum">
-      <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>Start date</dt><dd>${esc(longDate(j.start))}</dd></div>
-      <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div><div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>
+      <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>${j.clinical ? "Theory starts" : "Start date"}</dt><dd>${esc(longDate(j.start))}</dd></div>
+      ${j.clinical ? `<div><dt>Clinicals start</dt><dd>${j.clinical === "later" ? `You'll choose later<br><small>Finish by ${esc(shortDate(nextYear(j.start)))}</small>` : esc(longDate(j.clinical.start))}</dd></div>` : ""}
+      <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div>${j.site ? `<div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>` : ""}
       ${j.end ? `<div><dt>Ends</dt><dd>${esc(shortDate(j.end))}</dd></div>` : ""}<div><dt>Status</dt><dd>${j.waitlist ? "Waitlist" : "Registered, fee due"}</dd></div></dl>
       <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>OASYS Application number</li><li>Student orientation</li></ul></aside>`;
   }

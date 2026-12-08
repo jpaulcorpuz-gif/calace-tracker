@@ -119,6 +119,21 @@ async function start(req: Request) {
 }
 
 // ---------------------------------------------------------------- the dashboard
+// The student's class days. CNA Hybrid students doing clinicals with a later class (or not chosen yet) see theory days
+// from their own class and clinical days from the clinical class.
+type Day = { day: string; kind: string; label: string | null; detail: string | null };
+async function classDays(s: Record<string, any>, track: string): Promise<{ data: Day[] }> {
+  if (!s.cohort_id) return { data: [] };
+  const q = async (id: number) => ((await db.from("class_days").select("day, kind, label, detail").eq("cohort_id", id).eq("track", track).order("day")).data ?? []) as Day[];
+  const split = s.program === "hybrid" && (s.clinical_later || (s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id));
+  if (!split) return { data: await q(s.cohort_id) };
+  const th = await q(s.cohort_id), last = th.filter(d => d.kind === "theory").map(d => d.day).sort().pop() ?? "";
+  const theory = th.filter(d => d.kind === "theory" || d.kind === "makeup" || (d.kind === "hol" && d.day <= last));
+  if (s.clinical_later) return { data: theory };
+  const cl = await q(s.clinical_cohort_id), first = cl.filter(d => d.kind === "clin").map(d => d.day).sort()[0] ?? "9999-12-31";
+  return { data: [...theory, ...cl.filter(d => d.kind === "clin" || d.kind === "cmk" || (d.kind === "hol" && d.day >= first))].sort((a, b) => a.day.localeCompare(b.day)) };
+}
+
 async function dashboard(req: Request) {
   const s = await me(req), t = today();
   const [{ data: cohort }, { data: site }, { data: pays }, { data: files }, { data: plans }, { data: ann }] = await Promise.all([
@@ -131,7 +146,7 @@ async function dashboard(req: Request) {
   ]);
   const track = s.program === "in_person" ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
   const [{ data: days }, { data: room }] = await Promise.all([
-    s.cohort_id ? db.from("class_days").select("day, kind, label, detail").eq("cohort_id", s.cohort_id).eq("track", track).order("day") : Promise.resolve({ data: [] }),
+    classDays(s, track),
     s.cohort_id && s.site_id && s.schedule ? db.from("classrooms").select("link, code").eq("cohort_id", s.cohort_id).eq("site_id", s.site_id).eq("schedule", s.schedule).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const [{ data: att }, { data: attCfg }, { data: prog }, { data: mats }] = await Promise.all([
@@ -299,7 +314,7 @@ async function receipt(req: Request) {
   if (error) { await trash(token, g.id); console.error(error); throw new HttpError(500, "We couldn't save your receipt just now. Please try again."); }
   const what = `$${amount.toFixed(2)} by ${method} on ${long(paidOn)}${reference ? ` ref ${reference}` : ""}${note ? ` (${note})` : ""}`;
   await db.from("activity_log").insert({ user_email: String(s.email), action: "Student uploaded a payment receipt", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: what });
-  // Zelle, check and cash proof becomes a payment waiting for staff to verify (Billing & Payments → Pending Verification).
+  // Zelle, check and cash proof becomes a payment waiting for staff to verify (Billing & Payments -> Pending Verification).
   // It doesn't count toward the balance until someone confirms the money arrived.
   const ledgerMethod = ({ Zelle: "zelle", Check: "check", Cash: "cash" } as Record<string, string>)[method];
   if (ledgerMethod) {
@@ -317,7 +332,7 @@ async function receipt(req: Request) {
     const gm = await gmail();
     if (gm) {
       const html = `<div style="font-family:Arial,sans-serif;font-size:14px"><p><b>${full}</b> (${s.email}) uploaded a payment receipt from the student dashboard:</p><p style="font-size:16px"><b>${what.replace(/</g, "&lt;")}</b></p>
-        <p>File: <a href="${g.webViewLink}">${g.name}</a></p><p>${ledgerMethod ? "It's waiting in the tracker under Billing &amp; Payments → Pending Verification. Confirm it once the money has arrived." : "Check it, then record the payment on the student's Billing tab in the tracker."}</p></div>`;
+        <p>File: <a href="${g.webViewLink}">${g.name}</a></p><p>${ledgerMethod ? "It's waiting in the tracker under Billing &amp; Payments &rarr; Pending Verification. Confirm it once the money has arrived." : "Check it, then record the payment on the student's Billing tab in the tracker."}</p></div>`;
       const raw = [`From: =?UTF-8?B?${b64("CAL ACE Tracker")}?= <${gm.account}>`, "To: calace@cna.school", `Subject: =?UTF-8?B?${b64(`Payment receipt: ${full}, $${amount.toFixed(2)} ${method}`)}?=`, "MIME-Version: 1.0", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
       await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${gm.value}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64u(raw) }) });
     }

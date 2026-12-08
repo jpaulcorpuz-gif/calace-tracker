@@ -39,7 +39,12 @@ const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const ageOn = (dob: string, on: string) => { const [y, m, d] = dob.split("-").map(Number), [Y, M, D] = on.split("-").map(Number); return Y - y - (M < m || (M === m && D < d) ? 1 : 0); };
 
 type Group = { site_id: number; site: string; short: string; city: string; address: string; schedule: string; cap: number; taken: number; waiting: number; full: boolean; waitlist_open: boolean; idylwood: boolean };
-type Cohort = { id: number; start: string; weekday_end: string | null; weekend_end: string | null; waitlist_seats: number | null; groups: Group[]; days?: Record<string, [string, string][]> };
+type Span = { start: string; end: string | null };
+type Cohort = { id: number; start: string; weekday_end: string | null; weekend_end: string | null; waitlist_seats: number | null; groups: Group[]; days?: Record<string, [string, string][]>;
+  theory_end?: string; clin?: Record<string, Span> };
+const FLEX_FROM = "2027-01-01";   // Hybrid classes starting on or after this date: clinicals may be in a later class (within 1 year)
+const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const addYear = (iso: string) => String(Number(iso.slice(0, 4)) + 1) + iso.slice(4);
 
 async function loadOptions(program: string): Promise<Cohort[]> {
   const t = today();
@@ -52,7 +57,7 @@ async function loadOptions(program: string): Promise<Cohort[]> {
   const list = (cohorts ?? []).filter(c => !c.closes_on || c.closes_on >= t);
   if (!list.length) return [];
   const ids = list.map(c => c.id);
-  const { data: studs } = await db.from("students").select("id, cohort_id, site_id, schedule, waitlist").in("cohort_id", ids).eq("withdrawn", false).eq("dropped", false);
+  const { data: studs } = await db.from("students").select("id, cohort_id, clinical_cohort_id, clinical_later, site_id, schedule, waitlist").or(`cohort_id.in.(${ids.join(",")}),clinical_cohort_id.in.(${ids.join(",")})`).eq("withdrawn", false).eq("dropped", false);
   const sIds = (studs ?? []).map(s => s.id);
   const paid = new Set<string>();
   for (let i = 0; i < sIds.length; i += 300) {
@@ -66,7 +71,7 @@ async function loadOptions(program: string): Promise<Cohort[]> {
     const groups: Group[] = [];
     const add = (siteId: number, schedule: string, seats: number | null) => {
       const s = siteById.get(siteId); if (!s || (s.active === false && s.kind !== "in_person")) return;   // the In-Person campus is kept "off" so it stays out of clinical lists
-      const here = (studs ?? []).filter(x => x.cohort_id === c.id && x.site_id === siteId && (program === "in_person" || x.schedule === schedule) && paid.has(x.id));
+      const here = (studs ?? []).filter(x => !x.clinical_later && (x.clinical_cohort_id ?? x.cohort_id) === c.id && x.site_id === siteId && (program === "in_person" || x.schedule === schedule) && paid.has(x.id));
       const taken = here.filter(x => !x.waitlist).length, waiting = here.filter(x => x.waitlist).length, capN = seats || defCap;
       const wlOpen = c.waitlist_seats == null ? true : waiting < c.waitlist_seats;
       groups.push({ site_id: siteId, site: s.name, short: s.short_name || s.name, city: s.city || "", address: s.address || "", schedule, cap: capN, taken, waiting, full: taken >= capN, waitlist_open: wlOpen, idylwood: /idylwood/i.test(s.name) });
@@ -81,16 +86,38 @@ async function loadOptions(program: string): Promise<Cohort[]> {
   }).filter(c => c.groups.length);
 }
 
+// Exact class days from the official calendar (theory, makeup, clin, cmk, hol), per track, plus when theory ends and
+// when each track's clinicals run (estimated from the end dates when the calendar has no days yet).
+async function withDays(cohorts: Cohort[]) {
+  if (!cohorts.length) return cohorts;
+  const { data: days } = await db.from("class_days").select("cohort_id, track, day, kind").in("cohort_id", cohorts.map(c => c.id)).order("day");
+  for (const c of cohorts) {
+    const mine = (days ?? []).filter(d => d.cohort_id === c.id);
+    if (mine.length) { c.days = {}; mine.forEach(d => (c.days![d.track] ??= []).push([d.day, d.kind])); }
+    const th = mine.filter(d => d.kind === "theory").map(d => d.day).sort();
+    c.theory_end = th.length ? th[th.length - 1] : addDays(c.start, 18);
+    c.clin = {};
+    for (const [t, end] of [["weekday", c.weekday_end], ["weekend", c.weekend_end]] as [string, string | null][]) {
+      const cl = mine.filter(d => d.track === t && d.kind === "clin").map(d => d.day).sort();
+      if (cl.length || end) c.clin[t] = { start: cl[0] ?? addDays(c.theory_end, 3), end: end ?? cl[cl.length - 1] ?? null };
+    }
+  }
+  return cohorts;
+}
+// Clinical classes a Hybrid student who starts theory in class c may choose: the same class, or a later one whose
+// clinicals (on that schedule) start after c's theory ends and finish within 1 year of c's theory start.
+function clinicalFits(c: Cohort, k: Cohort, sched: string) {
+  if (k.id === c.id) return true;
+  if (c.start < FLEX_FROM) return false;
+  const sp = k.clin?.[sched]; if (!sp || !c.theory_end) return false;
+  return sp.start > c.theory_end && !!sp.end && sp.end <= addYear(c.start);
+}
+
 async function options(req: Request) {
   const program = new URL(req.url).searchParams.get("program") === "in_person" ? "in_person" : "hybrid";
-  const cohorts = await loadOptions(program);
-  // Exact class days from the official calendar (theory, makeup, clin, cmk, hol), per track.
-  if (cohorts.length) {
-    const { data: days } = await db.from("class_days").select("cohort_id, track, day, kind").in("cohort_id", cohorts.map(c => c.id)).order("day");
-    for (const c of cohorts) { const mine = (days ?? []).filter(d => d.cohort_id === c.id); if (mine.length) { c.days = {}; mine.forEach(d => (c.days![d.track] ??= []).push([d.day, d.kind])); } }
-  }
+  const cohorts = await withDays(await loadOptions(program));
   const fee = (p: typeof PAY.promo) => ({ amount: p.amount, card_fee: cardFee(p.amount) });
-  return json(req, { program, today: today(), cohorts, fees: { promo_from: PROMO_FROM, promo: fee(PAY.promo), standard: fee(PAY.standard), in_person: fee(PAY.in_person) } });
+  return json(req, { program, today: today(), flex_from: FLEX_FROM, cohorts, fees: { promo_from: PROMO_FROM, promo: fee(PAY.promo), standard: fee(PAY.standard), in_person: fee(PAY.in_person) } });
 }
 
 async function ipKey(req: Request) {
@@ -124,15 +151,20 @@ async function submit(req: Request) {
   if (password.length < 8 || password.length > 72) throw new HttpError(400, "Use a password of at least 8 characters.");
 
   // The class: it must be one the page offered, and still open.
-  const cohorts = await loadOptions(program);
+  const cohorts = await withDays(await loadOptions(program));
   const c = cohorts.find(x => x.id === Number(d.cohort_id));
   if (!c) throw new HttpError(409, "That start date is no longer open. Reload the page and pick another one.");
   const schedule = program === "in_person" ? "weekday" : (d.schedule === "weekend" ? "weekend" : "weekday");
-  const g = c.groups.find(x => x.site_id === Number(d.site_id) && x.schedule === schedule);
-  if (!g) throw new HttpError(409, "That clinical facility isn't offered for this start date and schedule. Reload the page and pick again.");
-  if (g.idylwood && d.idylwood_ok !== true) throw new HttpError(400, "Please agree to Idylwood's clinical requirements, or choose another facility.");
+  // Hybrid from FLEX_FROM on: clinicals in this class, a later class, or "I'll choose later".
+  const flex = program === "hybrid" && c.start >= FLEX_FROM;
+  const later = flex && d.clinical_later === true;
+  const k = !flex || later ? c : cohorts.find(x => x.id === Number(d.clinical_cohort_id ?? c.id));
+  if (!k || !clinicalFits(c, k, schedule)) throw new HttpError(409, "That clinical start date isn't available with your theory start date. Clinicals must start after theory ends and finish within 1 year. Reload the page and pick again.");
+  const g = later ? null : k.groups.find(x => x.site_id === Number(d.site_id) && x.schedule === schedule);
+  if (!later && !g) throw new HttpError(409, "That clinical facility isn't offered for this start date and schedule. Reload the page and pick again.");
+  if (g?.idylwood && d.idylwood_ok !== true) throw new HttpError(400, "Please agree to Idylwood's clinical requirements, or choose another facility.");
   let waitlist = false;
-  if (g.full) {
+  if (g?.full) {
     if (!g.waitlist_open) throw new HttpError(409, "This group and its waitlist are full. Pick another facility or start date, or text us at (408) 256-1347.");
     if (d.waitlist !== true) throw new HttpError(409, `All ${g.cap} seats in this group are taken. Tick the waitlist box to join the waitlist.`);
     waitlist = true;
@@ -156,17 +188,19 @@ async function submit(req: Request) {
   const pay = program === "in_person" ? PAY.in_person : c.start >= PROMO_FROM ? PAY.promo : PAY.standard;
   const row = {
     program, pay_plan: pay.plan, first_name: first, last_name: last, email, phone, address, date_of_birth: dob, gender: gender || null,
-    emergency_name: ecName, emergency_phone: ecPhone, cohort_id: c.id, schedule, site_id: g.site_id, waitlist,
+    emergency_name: ecName, emergency_phone: ecPhone, cohort_id: c.id, schedule, site_id: g?.site_id ?? null, waitlist,
+    ...(flex ? { clinical_cohort_id: later ? null : k.id, clinical_later: later, end_date: later ? addYear(c.start) : (k.clin?.[schedule]?.end ?? null) } : {}),
     english_score: english, referral_source: referral || null, has_ssn: true,
     guardian_name: minor ? guardian.name : null, guardian_relationship: minor ? guardian.rel : null, guardian_phone: minor ? guardian.phone : null, guardian_email: minor ? guardian.email : null,
     signup_source: "Registration page", auth_user_id: authId,
-    notes: `Registered online ${today()}${waitlist ? " (waitlist)" : ""}.${english ? ` Reading & math check: ${english}.` : ""}`,
+    notes: `Registered online ${today()}${waitlist ? " (waitlist)" : ""}.${later ? " Clinical date: will choose later." : flex && k.id !== c.id ? ` Clinicals with the ${k.start} class.` : ""}${english ? ` Reading & math check: ${english}.` : ""}`,
   };
   const { data: st, error } = await db.from("students").insert(row).select("id").single();
   if (error) { if (authId) await db.auth.admin.deleteUser(authId).catch(() => null); console.error(error); throw new HttpError(500, "We couldn't save your registration. Please try again, or text us at (408) 256-1347."); }
   await db.from("registration_attempts").update({ ok: true }).eq("ip_hash", ip).gte("at", since);
-  const end = program === "in_person" ? c.weekday_end : schedule === "weekend" ? c.weekend_end : c.weekday_end;
-  return json(req, { ok: true, id: st.id, waitlist, minor, start: c.start, end, schedule, site: g.site, city: g.city, address: g.address,
+  const end = later ? null : program === "in_person" ? k.weekday_end : schedule === "weekend" ? k.weekend_end : k.weekday_end;
+  return json(req, { ok: true, id: st.id, waitlist, minor, start: c.start, end, schedule, site: g?.site ?? null, city: g?.city ?? "", address: g?.address ?? "",
+    theory_end: flex ? c.theory_end : null, clinical: flex ? (later ? "later" : { start: k.clin?.[schedule]?.start ?? null, same: k.id === c.id }) : null,
     pay: { amount: pay.amount, card_fee: cardFee(pay.amount), link: `${pay.link}?prefilled_email=${encodeURIComponent(email)}` } });
 }
 
