@@ -253,6 +253,8 @@ async function webhook(req: Request) {
   const { data: done } = await db.from("payments").select("id").like("stripe_event_id", pi.id + "%").limit(1);
   if (done && done.length) return new Response("already recorded");   // Stripe retries: never record twice
   // A card payment with no student attached (taken directly on the terminal or in Stripe): Unmatched Transactions.
+  // The Stripe account is shared with other CAL ACE sites, so the database keeps only office-terminal ones
+  // (trigger unmatched_terminal_only, migration 20261208000003).
   if (!sid) { await addUnmatched(pi); return new Response("unmatched"); }
   const { data: s } = await db.from("students").select("*").eq("id", sid).maybeSingle();
   if (!s) return new Response("student gone");
