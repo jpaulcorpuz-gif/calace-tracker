@@ -53,6 +53,15 @@ body{margin:0}
 .doc__acts{display:flex;align-items:center;gap:12px;flex:none}
 .doc__btn{height:32px}
 .doc .rm{border:0;background:none;color:var(--hold);cursor:pointer;font-weight:600;padding:0}
+/* Final 283B card */
+.c283-list{list-style:none;margin:0 0 6px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 16px;font-size:13.5px}
+.c283-list li{display:flex;gap:8px;align-items:baseline}
+.c283-list li span{font-weight:800;width:14px;flex:none}
+.c283-list li.ok span{color:var(--ok)}.c283-list li.no span{color:var(--hold)}
+.c283-list small{color:var(--muted);font-size:12px}
+.c283-st{margin:8px 0 10px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600}
+.c283-st.ok{background:var(--ok-soft);color:var(--ok)}.c283-st.go{background:var(--due-soft);color:var(--ink)}
+.c283-st.hold{background:var(--hold-soft);color:var(--ink)}.c283-st.off{background:var(--line-soft);color:var(--muted)}
 .warn-note{background:var(--due-soft);color:var(--ink);border-radius:8px;padding:8px 10px;margin:0 0 6px}
 .linkish-ink{border:0;background:none;padding:0;color:var(--navy);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
 

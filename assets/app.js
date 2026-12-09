@@ -367,11 +367,11 @@ function subscribe() {
   sb.channel("tracker")
     .on("postgres_changes", { event: "*", schema: "public", table: "students" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.students, p.old.id); else upsertLocal(S.students, p.new);
-      render(); if (draftId === (p.new && p.new.id)) renderHistory();
+      render(); if (draftId === (p.new && p.new.id)) { renderHistory(); refresh283b(); }
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "payments" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.payAll, p.old.id); else upsertLocal(S.payAll, p.new); syncPays(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling();
-      render(); refreshLedger();
+      render(); refreshLedger(); refresh283b();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_adjustments" }, p => benefitChange("adjust", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "student_promotions" }, p => benefitChange("stuPromos", p))
@@ -425,7 +425,7 @@ function inProgram() { return S.students.filter(s => s.program === S.program); }
 // Status dropdown. "Paid" (the default after every reload) means any payment recorded; the follow-up lists are paid students only.
 // Students past their end date only appear under "Completed / past end date" (and All students).
 // Unpaid students (initial sign-ups) are worked from the Leads page instead.
-const STATUSES = [["paid", "Paid"], ["noassign", "No assignment"], ["incomplete", "Incomplete requirements"], ["completed", "Completed / past end date"], ["waitlist", "Waitlist"], ["out", "Withdrawn or dropped"], ["any", "All students"]];
+const STATUSES = [["paid", "Paid"], ["noassign", "No assignment"], ["incomplete", "Incomplete requirements"], ["completed", "Completed / past end date"], ["ready283b", "Ready for 283B"], ["waitlist", "Waitlist"], ["out", "Withdrawn or dropped"], ["any", "All students"]];
 function pastEnd(s) { const e = endOf(s); return !!e && e < ISO_TODAY; }
 function paidIds() { const t = new Map(); S.payments.forEach(p => t.set(p.student_id, (t.get(p.student_id) || 0) + num(p.amount))); return new Set([...t].filter(([, v]) => v > 0).map(([k]) => k)); }
 function noAssignment(s) { return !s.cohort_id || !s.site_id || !(s.schedule === "weekday" || s.schedule === "weekend"); }
@@ -433,6 +433,7 @@ function missingReqs(s) { return REQS.filter(([k]) => k !== "skills_checklist" &
 function statusMatch(st, s, paid) {
   if (st === "any") return true;
   if (st === "completed") return pastEnd(s);
+  if (st === "ready283b") return !s.cert_283b_released_at && ready283b(s).ready;   // finished (any end date), signed 283B not released yet
   if (st === "out") return !!(s.withdrawn || s.dropped);
   if (pastEnd(s)) return false;
   if (st === "waitlist") return !!s.waitlist;
@@ -1268,10 +1269,11 @@ const AUTO_EMAILS = {
   followup_3: { when: "To unpaid leads, 7 days after Follow-up 2", field: "followup_3_at" },
   welcome: { when: "When a student's first payment is recorded" },
   start_reminder: { when: "Days before the student's start date", days: true },
-  missing_reqs: { when: "To paid students still missing requirements, days before their start date", days: true }
+  missing_reqs: { when: "To paid students still missing requirements, days before their start date", days: true },
+  cert_283b: { when: "When an admin releases the student's Final 283B in strmera" }
 };
 const PROFILE_EMAILS = [["packet", "Packet"], ["welcome_letter", "Welcome Letter"]];   // buttons in the student profile
-const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs"];
+const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b"];
 const EMAIL_FIELDS = [["first_name", "First name"], ["last_name", "Last name"], ["program", "Program"], ["start_date", "Start date"], ["schedule", "Weekday/weekend"],
   ["site", "Clinical site"], ["registration", "Registration fee"], ["balance", "Balance owed"], ["missing_requirements", "Missing requirements"], ["email", "Student email"], ["phone", "Student phone"], ["staff_name", "Your name"],
   ["full_name", "Full name"], ["clinical_preference", "Clinical schedule (Weekday/Weekend)"], ["clinical_location", "Clinical location"], ["docs_due", "Documents due (6 days after start)"], ["onboarding_link", "Onboarding link"], ["minor_waiver_section", "Minor Waiver item (only for students under 18)"], ["end_date", "End date"], ["classroom_link", "Google Classroom link (per class)"], ["class_code", "Google Classroom class code (per class)"], ["classroom_section", "Google Classroom box (link + code, per class)"]];
@@ -8289,6 +8291,8 @@ function openDrawer(id, focus) {
 
       ${isNew ? "" : `<section id="sec-docs"><h3>Documents <small>PDF or photo, up to 10 MB. Uploading ticks the requirement.</small></h3><div id="docs-box"></div></section>`}
 
+      ${isNew ? "" : `<section id="sec-283b"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
+
       <section><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
         <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}</div></section>
 
@@ -8425,7 +8429,52 @@ function receiptsHtml(s) {
     <span class="doc__meta">Check it, then record the payment in Payments above.</span></div></div>`;
 }
 function driveReady() { return S.drive && S.drive.connected && S.settings.drive_access && S.settings.drive_access.granted_at; }
+/* ---------------- Final 283B: staff upload the school-signed copy; an admin releases it once the student has finished ---------------- */
+// Same rules as the drive function's readiness() (which checks again on Release) and the Student Portal's "Your 283B".
+function ready283b(s) {
+  const m = moneyOf(s), miss = CLINICAL_REQS.filter(k => !s[k]).map(k => lab(REQS, k));
+  const att = !s.theory_attendance && !s.clinical_attendance ? "Theory and clinical" : !s.theory_attendance ? "Theory" : !s.clinical_attendance ? "Clinical" : "";
+  const items = [["Requirements", !miss.length, miss.length ? "Missing " + miss.join(", ") : ""], ["Module quizzes", !!s.quizzes, ""], ["Final exam", !!s.final_exam, ""],
+    ["Attendance", !att, att ? att + " not ticked" : ""], ["Skills checklist", !!s.skills_checklist, ""], ["Payments", m.balance <= 0.005, m.balance > 0.005 ? money(m.balance) + " balance" : ""]];
+  return { items, ready: !s.withdrawn && !s.dropped && items.every(i => i[1]) };
+}
+function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS, kind); }
+function refresh283b() {
+  const box = $("c283-box"); if (!box || !draftId) return;
+  const s = S.students.find(x => x.id === draftId); if (!s) return;
+  const r = ready283b(s), f = currentDoc(s.id, "283b_final"), rel = s.cert_283b_released_at, isAdmin = S.me.role === "admin";
+  const busy = docBusy[s.id + "|283b_final"] || docBusy[s.id + "|release"], canUp = can("cna", 2) && driveReady();
+  const status = s.withdrawn || s.dropped ? `<p class="c283-st off">This student is ${s.withdrawn ? "withdrawn" : "dropped"}, so the 283B can't be released.</p>`
+    : rel ? `<p class="c283-st ok">Released to the Student Portal on ${esc(fmtDate(String(rel).slice(0, 10)))}${s.cert_283b_released_by ? " by " + esc(s.cert_283b_released_by) : ""}. The student is emailed automatically.</p>`
+    : r.ready ? `<p class="c283-st go">Finished. ${f ? "Ready to release." : "Upload the school-signed 283B, then release it."}</p>`
+    : `<p class="c283-st hold">Not finished yet. Release unlocks when every item is ✓.</p>`;
+  box.innerHTML = `<ul class="c283-list">${r.items.map(([l, ok, d]) => `<li class="${ok ? "ok" : "no"}"><span aria-hidden="true">${ok ? "✓" : "✗"}</span>${esc(l)}${d ? ` <small>${esc(d)}</small>` : ""}</li>`).join("")}</ul>
+    <div class="doc"><div class="doc__main"><b>School-signed 283B</b>
+      ${busy ? `<span class="doc__meta">${esc(busy)}</span>` : f ? `<span class="doc__meta"><button type="button" class="doc__name" data-c283view="${f.id}" title="Open in a new tab">${esc(f.file_name || "File")}</button> uploaded ${esc(fmtDate(String(f.uploaded_at).slice(0, 10)))}${f.uploaded_by ? " by " + esc(f.uploaded_by) : ""}</span>` : `<span class="doc__meta">No file yet</span>`}</div>
+      <div class="doc__acts"><input type="file" id="doc-in-283b_final" accept=".pdf,image/*" hidden>
+        ${busy || !can("cna", 2) ? "" : `<button type="button" class="ghost doc__btn" data-c283pick${canUp ? "" : " disabled"}>${f ? "Replace" : "Upload"}</button>${f && !rel ? `<button type="button" class="rm" data-c283rm="${f.id}">Remove</button>` : ""}`}</div></div>
+    ${status}
+    ${isAdmin && !(s.withdrawn || s.dropped) && !busy ? (rel ? `<button type="button" class="ghost" data-c283undo>Undo release</button>`
+      : `<button type="button" class="primary" data-c283rel${r.ready && f ? "" : " disabled"}>Release to student</button>`) : !isAdmin && !rel && r.ready && f ? `<p class="small-note">Ask an admin to release it.</p>` : ""}`;
+  const inp = $("doc-in-283b_final"); if (inp) inp.onchange = () => { const file = inp.files[0]; inp.value = ""; if (file) uploadDoc(s, "283b_final", file); };
+  box.querySelectorAll("[data-c283pick]").forEach(b => b.onclick = () => inp.click());
+  box.querySelectorAll("[data-c283view]").forEach(b => b.onclick = () => viewDoc(+b.dataset.c283view));
+  box.querySelectorAll("[data-c283rm]").forEach(b => b.onclick = async () => { if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Click again to remove"; return; } await removeDoc(+b.dataset.c283rm); });
+  box.querySelectorAll("[data-c283rel]").forEach(b => b.onclick = () => release283b(s, true));
+  box.querySelectorAll("[data-c283undo]").forEach(b => b.onclick = () => { if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Click again to hide it from the student"; return; } release283b(s, false); });
+}
+async function release283b(s, on) {
+  docBusy[s.id + "|release"] = on ? "Releasing…" : "Undoing the release…"; refresh283b();
+  try {
+    const out = await (await driveCall(on ? "release-283b" : "unrelease-283b", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ student_id: s.id }) })).json();
+    s.cert_283b_released_at = out.cert_283b_released_at ?? out.released_at ?? null; s.cert_283b_released_by = out.cert_283b_released_by ?? out.released_by ?? null; S.localTouch[s.id] = Date.now();
+    toast(on ? `Final 283B released to ${s.first_name} ${s.last_name}. They'll get an email within 15 minutes.` : `Final 283B hidden from ${s.first_name} ${s.last_name}'s Student Portal.`);
+    render();
+  } catch (e) { toast((on ? "Couldn't release the 283B: " : "Couldn't undo the release: ") + e.message); }
+  finally { delete docBusy[s.id + "|release"]; refresh283b(); }
+}
 function refreshDocs() {
+  refresh283b();
   const box = $("docs-box"); if (!box || !draftId) return;
   const s = S.students.find(x => x.id === draftId); if (!s) return;
   const ready = driveReady();
@@ -8469,11 +8518,11 @@ function driveName(s, file) {
   return `${s.first_name} ${s.last_name} - ${start}${ext}`;
 }
 async function uploadDoc(s, kind, file) {
-  const label = lab(DOCS, kind);
+  const label = docLabel(kind);
   if (file.size > DOC_MAX_BYTES) { docError(`${file.name} is ${fileSize(file.size)}. Files can be up to 10 MB. Try a smaller scan or photo.`); return; }
   if (file.type && !DOC_TYPES.includes(file.type)) { docError(`${file.name} isn't a PDF or photo. Upload a PDF, JPG, PNG or HEIC file.`); return; }
   const had = currentDoc(s.id, kind);
-  docBusy[s.id + "|" + kind] = `Saving to Google Drive as "${driveName(s, file)}"…`; refreshDocs();
+  docBusy[s.id + "|" + kind] = kind === "283b_final" ? "Saving to Google Drive…" : `Saving to Google Drive as "${driveName(s, file)}"…`; refreshDocs();
   try {
     const fd = new FormData(); fd.append("student_id", s.id); fd.append("kind", kind); fd.append("file", file);
     const out = await (await driveCall("upload", { method: "POST", body: fd })).json();
@@ -8504,7 +8553,7 @@ async function removeDoc(id) {
   try {
     await driveCall("remove", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
     removeLocal(S.files, id);
-    toast(`${lab(DOCS, f.kind)} removed. It's in Google Drive's trash for 30 days.`);
+    toast(`${docLabel(f.kind)} removed. It's in Google Drive's trash for 30 days.`);
   } catch (e) { docError("Couldn't remove the file: " + e.message); }
   refreshDocs();
 }

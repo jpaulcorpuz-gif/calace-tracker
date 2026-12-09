@@ -12,6 +12,7 @@
 //   welcome         students whose first payment was recorded after it was switched on
 //   start_reminder  active paid students, auto_days days before their start date
 //   missing_reqs    active paid students still missing clinical requirements, auto_days days before their start date
+//   cert_283b       students whose school-signed 283B an admin released in the tracker
 //   custom (auto_rule) added by staff: before/after start, after end, after sign-up, after first payment; audience filters
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -263,6 +264,9 @@ async function auto(req: Request) {
       const days = Number(t.auto_days ?? 0);
       list = list.filter(s => isPaid(s) && startOf(s) && addDays(today, days) === startOf(s));
       if (t.auto_key === "missing_reqs") list = list.filter(s => REQS.some(([k]) => !s[k]));
+    } else if (t.auto_key === "cert_283b") {
+      // An admin released the school-signed 283B in the tracker (after this email was switched on).
+      list = list.filter(s => !!s.cert_283b_released_at && String(s.cert_283b_released_at) >= since);
     } else if (!t.auto_key && t.auto_rule) {
       // Added by staff. Date-based events fire on one exact day; sign-up and payment events only for students from the switch-on time.
       const r = t.auto_rule as { event?: string; days?: number; audience?: string; program?: string; missing_only?: boolean };

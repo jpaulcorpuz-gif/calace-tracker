@@ -9,6 +9,8 @@
 //   GET  file?id=         staff   Streams a stored document so staff can view it without Drive sharing
 //   POST remove           staff   { id } Moves the file to Drive's trash and removes it from the student
 //   POST import           admin   { spreadsheet_id, confirm: "REPLACE" } Replaces the tracker's data with the Project1 Sheet
+//   POST release-283b     admin   { student_id } The student can download their Final 283B (only once they've finished and it's uploaded)
+//   POST unrelease-283b   admin   { student_id } Hide it from the Student Portal again
 //
 // Secrets (Supabase › Edge Functions › Secrets): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
 
@@ -32,7 +34,9 @@ const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://strmera.c
 const KINDS: Record<string, string> = {
   live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID",
   receipt: "Payment receipt",   // proof of payment: every one is kept (never replaced)
+  "283b_final": "Final 283B (school-signed)",   // released to the student by an admin once they finish (see release)
 };
+const FINAL_283B_FOLDER = "Final 283B (school-signed)";
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
 
@@ -243,13 +247,15 @@ async function upload(req: Request) {
   const { data: s, error: sErr } = await admin.from("students").select("id, first_name, last_name, student_code, cohort:cohorts!students_cohort_id_fkey(start_date)").eq("id", studentId).maybeSingle();
   if (sErr) { console.error("upload student lookup", sErr.message); throw new HttpError(500, "Couldn't look up this student. Nothing was uploaded."); }
   if (!s) throw new HttpError(404, "That student no longer exists.");
-  const folder = (await folders())[kind];
+  const folder = kind === "283b_final" ? await finalFolder() : (await folders())[kind];
   if (!folder?.id) throw new HttpError(409, `No Drive folder is set for ${KINDS[kind]}.`);
 
   // "{Student full name} - {Start Date}.ext", e.g. "Ava Testa - December 7, 2026.pdf"
   const start = (s.cohort as { start_date: string } | null)?.start_date ?? null;
   const fullName = `${s.first_name} ${s.last_name}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
-  const name = kind === "receipt" ? `${fullName} - Payment proof ${new Date().toISOString().slice(0, 10)}${extensionOf(file.name, file.type)}` : `${fullName} - ${longDate(start)}${extensionOf(file.name, file.type)}`;
+  const name = kind === "receipt" ? `${fullName} - Payment proof ${new Date().toISOString().slice(0, 10)}${extensionOf(file.name, file.type)}`
+    : kind === "283b_final" ? `${fullName} - Final 283B - ${longDate(start)}${extensionOf(file.name, file.type)}`
+    : `${fullName} - ${longDate(start)}${extensionOf(file.name, file.type)}`;
   const type = file.type || "application/octet-stream";
 
   const token = await driveToken();
@@ -310,12 +316,86 @@ async function viewFile(req: Request) {
 async function removeFile(req: Request) {
   const c = await requireStaff(req); need(c, "cna", 2);
   const { id } = await req.json().catch(() => ({ id: null }));
-  const { data: f } = await admin.from("student_files").select("id, drive_file_id").eq("id", Number(id)).maybeSingle();
+  const { data: f } = await admin.from("student_files").select("id, drive_file_id, kind, student_id").eq("id", Number(id)).maybeSingle();
   if (!f) throw new HttpError(404, "That file was already removed.");
+  if (f.kind === "283b_final") {
+    const { data: st } = await admin.from("students").select("cert_283b_released_at").eq("id", f.student_id).maybeSingle();
+    if (st?.cert_283b_released_at) throw new HttpError(409, "This 283B is released to the student. Undo the release first, or use Replace.");
+  }
   if (f.drive_file_id) await trashDriveFile(await driveToken(), f.drive_file_id);
   const { error } = await asUser(c).from("student_files").delete().eq("id", f.id);
   if (error) throw new HttpError(500, error.message);
   return json(req, { removed: true });
+}
+
+// ---------------------------------------------------------------- Final 283B
+// The school-signed 283B goes into a "Final 283B (school-signed)" folder the tracker makes inside the Signed 283B folder
+// (the Drive sign-in can only reach folders it was given or made itself), so there's nothing extra to set up.
+async function finalFolder(): Promise<{ id: string; name: string }> {
+  const all = await folders();
+  if (all["283b_final"]?.id) return all["283b_final"];
+  const parent = all["283b_signed"];
+  if (!parent?.id) throw new HttpError(409, "Choose the Signed 283B folder on the Google Cloud page first. The Final 283B folder is made inside it.");
+  const r = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name", {
+    method: "POST", headers: { Authorization: `Bearer ${await driveToken()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: FINAL_283B_FOLDER, mimeType: "application/vnd.google-apps.folder", parents: [parent.id] }),
+  });
+  if (!r.ok) throw new HttpError(409, `Google Drive couldn't make the ${FINAL_283B_FOLDER} folder (${r.status}). An admin may need to give access to the Signed 283B folder again on the Google Cloud page.`);
+  const g = await r.json();
+  const made = { id: g.id as string, name: (g.name as string) || FINAL_283B_FOLDER };
+  // Re-read just before saving so a folder chosen meanwhile isn't lost.
+  const { error } = await admin.from("settings").upsert({ key: "drive_folders", value: { ...(await folders()), "283b_final": made } });
+  if (error) throw new HttpError(500, error.message);
+  return made;
+}
+
+// Finished = all six clinical requirements, quizzes, final exam, theory and clinical attendance, skills checklist,
+// and a $0 balance (confirmed payments only, same sum as the tracker and the Student Portal). Same rules in the student function.
+const FINAL_REQS: [string, string][] = [["form_283b", "283B form"], ["live_scan", "Live Scan"], ["tb_test", "TB test"], ["physical_exam", "Physical exam"], ["onboarding", "Onboarding letter"], ["valid_id", "Valid ID"]];
+const PAY_STAGES = ["registration", "reg_balance", "first_partial", "final"];
+async function readiness(s: Record<string, unknown>) {
+  const [{ data: plans }, { data: pays }, { data: adj }] = await Promise.all([
+    admin.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
+    admin.from("payments").select("amount, status").eq("student_id", s.id),
+    admin.from("billing_adjustments").select("kind, amount").eq("student_id", s.id).eq("status", "active"),
+  ]);
+  const plan = ((plans?.value ?? {}) as Record<string, Record<string, number>>)[String(s.pay_plan)] ?? {};
+  const due = PAY_STAGES.reduce((t, k) => t + Number(plan[k] || 0), 0) + (adj ?? []).reduce((t, a) => t + (a.kind === "charge" ? 1 : -1) * Number(a.amount || 0), 0);
+  const paid = (pays ?? []).filter(p => (p.status ?? "confirmed") === "confirmed").reduce((t, p) => t + Number(p.amount || 0), 0);
+  const balance = Math.max(0, Math.round((due - paid) * 100) / 100);
+  const missingReqs = FINAL_REQS.filter(([k]) => !s[k]).map(([, l]) => l);
+  const items = [
+    { key: "requirements", label: "Requirements", done: !missingReqs.length, detail: missingReqs.length ? "Missing " + missingReqs.join(", ") : "" },
+    { key: "quizzes", label: "Module quizzes", done: !!s.quizzes, detail: "" },
+    { key: "final_exam", label: "Final exam", done: !!s.final_exam, detail: "" },
+    { key: "attendance", label: "Attendance", done: !!(s.theory_attendance && s.clinical_attendance), detail: !s.theory_attendance && !s.clinical_attendance ? "Theory and clinical" : !s.theory_attendance ? "Theory" : !s.clinical_attendance ? "Clinical" : "" },
+    { key: "skills", label: "Skills checklist", done: !!s.skills_checklist, detail: "" },
+    { key: "payments", label: "Payments", done: balance <= 0.005, detail: balance > 0.005 ? `$${balance.toFixed(2)} balance` : "" },
+  ];
+  return { items, ready: !s.withdrawn && !s.dropped && items.every(i => i.done), balance };
+}
+
+async function release283b(req: Request, on: boolean) {
+  const c = await requireStaff(req, true);
+  const { student_id } = await req.json().catch(() => ({}));
+  const { data: s } = await admin.from("students").select("*").eq("id", String(student_id ?? "")).maybeSingle();
+  if (!s) throw new HttpError(404, "That student no longer exists.");
+  const name = `${s.last_name}, ${s.first_name}`;
+  if (on) {
+    if (s.cert_283b_released_at) return json(req, { released_at: s.cert_283b_released_at, released_by: s.cert_283b_released_by });
+    if (s.withdrawn || s.dropped) throw new HttpError(409, "This student is withdrawn or dropped, so the 283B can't be released.");
+    const r = await readiness(s);
+    const left = r.items.filter(i => !i.done).map(i => i.detail ? `${i.label} (${i.detail})` : i.label);
+    if (left.length) throw new HttpError(409, "Not finished yet: " + left.join("; ") + ".");
+    const { data: f } = await admin.from("student_files").select("id").eq("student_id", s.id).eq("kind", "283b_final").limit(1);
+    if (!f?.length) throw new HttpError(409, "Upload the school-signed 283B first.");
+  }
+  const patch = on ? { cert_283b_released_at: new Date().toISOString(), cert_283b_released_by: c.email } : { cert_283b_released_at: null, cert_283b_released_by: null };
+  const { error } = await admin.from("students").update(patch).eq("id", s.id);
+  if (error) throw new HttpError(500, error.message);
+  await admin.from("activity_log").insert({ user_email: c.email, action: on ? "Final 283B released to student" : "Final 283B release undone", student_id: s.id, student_name: name,
+    details: on ? "The student can download it in the Student Portal" : "Hidden from the Student Portal again" });
+  return json(req, patch);
 }
 
 // ---------------------------------------------------------------- Project1 import (admin, replaces the tracker's data)
@@ -394,6 +474,8 @@ Deno.serve(async (req) => {
     if (route === "upload" && req.method === "POST") return await upload(req);
     if (route === "file" && req.method === "GET") return await viewFile(req);
     if (route === "remove" && req.method === "POST") return await removeFile(req);
+    if (route === "release-283b" && req.method === "POST") return await release283b(req, true);
+    if (route === "unrelease-283b" && req.method === "POST") return await release283b(req, false);
     if (route === "import" && req.method === "POST") return await importProject1(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {

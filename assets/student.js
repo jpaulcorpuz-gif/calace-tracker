@@ -27,6 +27,7 @@
     pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     up: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+    down: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -281,6 +282,7 @@
     else status = `<span class="pill ok">In class${total ? ` · day ${n} of ${total}` : ""}</span>`;
     const missing = reqs.filter(r => !r.done);
     const steps = [
+      DATA.cert_283b && DATA.cert_283b.released ? ["Your 283B is ready", "Download your school-signed 283B", "requirements", "check"] : null,
       p.balance > 0 ? [`${money(p.balance)} tuition balance`, p.options.length ? `Next: ${p.options[0].label}, ${money(p.options[0].amount)}` : "See your payments", "payments", "pay"] : null,
       missing.length ? [`${missing.length} ${missing.length === 1 ? "requirement" : "requirements"} to finish`, missing.slice(0, 3).map(r => r.label).join(", ") + (missing.length > 3 ? "…" : ""), "requirements", "req"] : null,
       !s.oasys_status || s.oasys_status === "Not started" ? ["OASYS Application number", "Apply on OASYS and send us your application number", "requirements", "req"] : null,
@@ -510,7 +512,16 @@
     // The OASYS row is listed with the others, so it counts toward "x of y done" too.
     const oasysDone = !!(s.oasys_status && s.oasys_status !== "Not started"), done = reqs.filter(r => r.done).length + (oasysDone ? 1 : 0);
     const links = { form_283b: ["Fill in the 283B form", "https://pdf.ac/mWRl_3np"], live_scan: ["Live Scan form", "https://calacenursingacademy.com/forms/"], tb_test: ["Forms and instructions", "https://calacenursingacademy.com/forms/"], physical_exam: ["Physical exam form", "https://calacenursingacademy.com/forms/"] };
-    pane(`<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} done</small></h2>
+    // Your 283B: the school-signed copy, once everything is done and the office releases it.
+    const cb = DATA.cert_283b;
+    const certCard = !cb ? "" : cb.released
+      ? `<div class="card cert ready"><h2>${svg("check")} Your 283B is ready</h2><p>Congratulations on finishing your program! Download your school-signed CDPH 283B and keep a copy for your records.</p>
+          <button type="button" class="btn primary" id="cert-dl">${svg("down")}<span>Download your 283B</span></button></div>`
+      : `<div class="card cert"><h2>Your 283B <small class="muted">${cb.items.filter(i => i.done).length} of ${cb.items.length} done</small></h2>
+          <p class="muted">When everything below is done, the office signs your CDPH 283B and you can download it here. We'll email you when it's ready.</p>
+          <div class="reqs">${cb.items.map(i => `<div class="req${i.done ? " done" : ""}"><span class="st-ic">${i.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(i.label)}</b>${i.detail ? `<small>${esc(i.detail)}</small>` : ""}</span></div>`).join("")}</div>
+          ${cb.complete ? `<p class="small muted">You've finished everything. The office is preparing your signed 283B.</p>` : ""}</div>`;
+    pane((cb && cb.released ? certCard : "") + `<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} done</small></h2>
         <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.</p>
         <div class="reqs">${reqs.map(r => `<div class="req${r.done ? " done" : ""}"><span class="st-ic">${r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}</b>
           <small>${esc(r.done ? (r.file ? "Received: " + r.file : "Received") : r.help)}</small>
@@ -518,7 +529,21 @@
           ${r.upload ? `<label class="btn ${r.done ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${r.done ? "Replace" : "Upload"}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("")}
           <div class="req${s.oasys_status && s.oasys_status !== "Not started" ? " done" : ""}"><span class="st-ic">${s.oasys_status && s.oasys_status !== "Not started" ? svg("check") : ""}</span><span><b>OASYS Application number</b><small>${esc(s.oasys_status && s.oasys_status !== "Not started" ? s.oasys_status : "Apply on OASYS, then send us your application number.")}</small>${!s.oasys_status || s.oasys_status === "Not started" ? `<a href="https://calacenursingacademy.com/oasys" target="_blank" rel="noopener">How to apply on OASYS ›</a>` : ""}</span></div></div></div>
       <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg("check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
-        <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`);
+        <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`
+      + (cb && !cb.released ? certCard : ""));
+    const dl = document.getElementById("cert-dl");
+    if (dl) dl.onclick = async () => {
+      dl.disabled = true; dl.querySelector("span").textContent = "Downloading…";
+      try {
+        const { data } = await sb.auth.getSession();
+        const r = await fetch(API + "cert_283b", { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token) } });
+        if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "The download didn't work. Please try again."); }
+        const name = decodeURIComponent(((r.headers.get("content-disposition") || "").match(/filename\*=UTF-8''([^;]+)/) || [0, "CAL-ACE-283B.pdf"])[1]);
+        const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (e) { toast(e.message); }
+      dl.disabled = false; dl.querySelector("span").textContent = "Download your 283B";
+    };
     document.querySelectorAll("[data-up] input").forEach(inp => inp.onchange = async () => {
       const f = inp.files[0], lab = inp.closest("[data-up]"), key = lab.dataset.up; inp.value = ""; if (!f) return;
       if (f.size > 10 * 1024 * 1024) { toast("That file is over 10 MB. Try a smaller photo or a PDF."); return; }

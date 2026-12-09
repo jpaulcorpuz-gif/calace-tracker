@@ -10,6 +10,7 @@
 //   POST receipt  multipart: file, amount, method, paid_on, note   a payment receipt into the Payment receipts folder
 //   POST checkin              check in to today's online class (theory or make-up) and get the Zoom link
 //   POST material { id }      open a program material: a one-hour link to an uploaded file, or its web link
+//   POST cert_283b            download the school-signed 283B (only after an admin released it in the tracker)
 //   POST quiz_start { id }    start (or continue) a quiz attempt: its questions without the answers
 //   POST quiz_save { attempt, answers }     save answers while working (the page saves as the student goes)
 //   POST quiz_submit { attempt, answers }   grade it here; returns the score and the official score
@@ -215,7 +216,7 @@ async function dashboard(req: Request) {
     payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
       options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })),
       receipts: (files ?? []).filter(f => f.kind === "receipt").map(f => ({ name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })) },
-    documents: (files ?? []).filter(f => f.kind !== "receipt").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
+    documents: (files ?? []).filter(f => f.kind !== "receipt" && f.kind !== "283b_final").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
     announcements: annList,
     handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
@@ -228,8 +229,36 @@ async function dashboard(req: Request) {
     materials: s.withdrawn || s.dropped ? [] : (mats ?? []).filter(m => materialFor(m, s)).map(m => ({ id: m.id, section: m.section, module: m.module, topic: m.topic,
       kind: m.kind, title: m.title, description: m.description, url: m.file_path ? null : m.url, file: m.file_path ? (m.file_name || "File") : null, size: m.file_size })),
     quizzes, quiz_pass: QZ_PASS, members,
+    // Your 283B: what's left until the school can release the signed 283B, then a download once an admin releases it.
+    cert_283b: s.withdrawn || s.dropped ? null : (() => {
+      const missing = REQS.filter(([k]) => !s[k]).map(([, l]) => l);
+      const items = [
+        { label: "Requirements", done: !missing.length, detail: missing.length ? "Missing " + missing.join(", ") : "" },
+        { label: "Module quizzes", done: !!s.quizzes, detail: "" },
+        { label: "Final exam", done: !!s.final_exam, detail: "" },
+        { label: "Attendance", done: !!(s.theory_attendance && s.clinical_attendance), detail: !s.theory_attendance && !s.clinical_attendance ? "Theory and clinical" : !s.theory_attendance ? "Theory" : !s.clinical_attendance ? "Clinical" : "" },
+        { label: "Skills checklist", done: !!s.skills_checklist, detail: "" },
+        { label: "Payments", done: balance <= 0.005, detail: balance > 0.005 ? `$${balance.toFixed(2)} balance` : "" },
+      ];
+      const released = !!s.cert_283b_released_at && (files ?? []).some(f => f.kind === "283b_final");
+      return { released, released_at: released ? s.cert_283b_released_at : null, items, complete: items.every(i => i.done) };
+    })(),
     today: t,
   });
+}
+
+// ---------------------------------------------------------------- Your 283B
+// The school-signed 283B, streamed from Google Drive, only after an admin has released it in the tracker.
+async function cert283b(req: Request) {
+  const s = await me(req);
+  if (!s.cert_283b_released_at || s.withdrawn || s.dropped) throw new HttpError(403, "Your 283B isn't ready yet. We'll email you when it is.");
+  const { data: f } = await db.from("student_files").select("drive_file_id, file_name").eq("student_id", s.id).eq("kind", "283b_final").order("uploaded_at", { ascending: false }).limit(1).maybeSingle();
+  if (!f?.drive_file_id) throw new HttpError(404, "We couldn't find your 283B file. Text us at (408) 256-1347.");
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.drive_file_id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${await driveToken()}` } });
+  if (!r.ok) throw new HttpError(502, "We couldn't open your 283B right now. Please try again in a few minutes.");
+  await db.from("activity_log").insert({ user_email: `Student: ${s.email}`, action: "Final 283B downloaded", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: f.file_name ?? "" });
+  return new Response(r.body, { headers: { ...cors(req), "Content-Type": r.headers.get("content-type") ?? "application/pdf",
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.file_name ?? "283B.pdf")}`, "Access-Control-Expose-Headers": "content-disposition", "Cache-Control": "private, no-store" } });
 }
 
 // ---------------------------------------------------------------- requirement uploads
@@ -831,6 +860,7 @@ Deno.serve(async (req) => {
     if (route === "receipt" && req.method === "POST") return await receipt(req);
     if (route === "checkin" && req.method === "POST") return await checkin(req);
     if (route === "material" && req.method === "POST") return await material(req);
+    if (route === "cert_283b" && req.method === "POST") return await cert283b(req);
     if (route === "quiz_start" && req.method === "POST") return await quizStart(req);
     if (route === "quiz_save" && req.method === "POST") return await quizSave(req);
     if (route === "quiz_submit" && req.method === "POST") return await quizSubmit(req);
