@@ -20,12 +20,14 @@
     $$("reg", f.registration); $$("total", f.total); $$("bal", f.balance);
     const next = OPT.classes[0];
     if ($("g-status")) $("g-status").textContent = next ? next.label : "Waitlist: next date to be announced";
+    // One status, matching the class list: open with a date, waitlist without one, or closed.
+    if ($("rh-tag")) $("rh-tag").textContent = !OPT.open ? "Registration closed" : OPT.classes.some(c => c.seats_left !== 0) ? "Registration open" : "Waitlist open: next date to be announced";
     if ($("sched")) $("sched").innerHTML = OPT.classes.length ? OPT.classes.map(c => `<div class="sc"><b>${esc(c.label)}</b>${c.notes ? `<small>${esc(c.notes)}</small>` : ""}${c.seats_left === 0 ? `<span class="seats full">Full</span>` : c.seats_left != null && c.seats_left <= 5 ? `<span class="seats">${c.seats_left} seats left</span>` : ""}</div>`).join("")
       : `<p class="note">The next class dates will be announced soon. Register below to join the waitlist.</p>`;
     $("dates").innerHTML = OPT.classes.map(c => { const full = c.seats_left === 0;
       return `<label class="choice${full ? " full" : ""}"><input type="radio" name="date" value="${c.id}"${full ? " disabled" : ""}><span>${esc(c.label)}<small>${esc(c.location || OPT.location)}${c.title && !c.label.includes(c.title) ? " · " + esc(c.title) : ""}</small></span>
         ${full ? `<span class="seats full">Full</span>` : c.seats_left != null && c.seats_left <= 5 ? `<span class="seats">${c.seats_left} left</span>` : ""}</label>`; }).join("") + wait();
-    if (!OPT.open) { banner("RNA registration is closed right now. Please call (408) 256-0763."); $("go").disabled = true; }
+    if (!OPT.open) { banner("RNA registration is closed right now. Please call (408) 256-1347."); $("go").disabled = true; }
   }
   const wait = () => `<label class="choice"><input type="radio" name="date" value="waitlist"><span>Waitlist (Class TBA)<small>We'll contact you when the next ${HHA ? "HHA" : "RNA"} date is announced.</small></span></label>`;
 

@@ -93,16 +93,16 @@ async function blsOptions(req: Request) {
     classes: list.map(c => ({ id: c.id, day: c.day, label: `${dayLabel(c.day)}, starts at ${tl(c.start_time || "13:00")}`, title: c.title, location: c.location, notes: c.notes, seats_left: c.seats ? Math.max(0, c.seats - (t.get(c.id) ?? 0)) : null })) });
 }
 async function blsRegister(req: Request, d: Record<string, unknown>, ip: string, since: string) {
-  const s = await blsSettings(); if (s.open === false) throw new HttpError(403, "BLS registration is closed right now. Please call (408) 256-0763.");
+  const s = await blsSettings(); if (s.open === false) throw new HttpError(403, "BLS registration is closed right now. Please call (408) 256-1347.");
   const name = clean(d.full_name, 120), email = clean(d.email, 160).toLowerCase(), phone = clean(d.phone, 30), address = clean(d.address, 300);
   const cert = d.certification === "Renewal" ? "Renewal" : d.certification === "Initial" ? "Initial" : "";
   const miss = [name.split(" ").length < 2 && "your full name (first and last)", !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && "a valid email", phone.replace(/\D/g, "").length !== 10 && "a 10-digit phone number", address.length < 6 && "home address with city", !cert && "Initial certification or Renewal"].filter(Boolean);
   if (miss.length) throw new HttpError(400, "Please enter " + miss.join(", ") + ".");
   const c = (await blsClasses()).find(x => x.id === Number(d.class_id));
-  if (!c) throw new HttpError(409, "Choose a BLS date. If none are listed, call (408) 256-0763.", { refresh: true });
+  if (!c) throw new HttpError(409, "Choose a BLS date. If none are listed, call (408) 256-1347.", { refresh: true });
   if (c.seats && ((await blsTaken([c.id])).get(c.id) ?? 0) >= c.seats) throw new HttpError(409, "That class is full now. Choose another date.", { refresh: true });
   const { data: dup } = await db.from("bls_registrations").select("id, data").ilike("email", email);
-  if ((dup ?? []).some(r => String((r.data as Record<string, string>)["Class ID"] ?? "") === String(c.id))) throw new HttpError(409, "This email is already registered for that BLS class. Call (408) 256-0763 to make changes.");
+  if ((dup ?? []).some(r => String((r.data as Record<string, string>)["Class ID"] ?? "") === String(c.id))) throw new HttpError(409, "This email is already registered for that BLS class. Call (408) 256-1347 to make changes.");
   const fee = cert === "Renewal" ? s.renewal_fee : s.initial_fee, text = blsText(c, s);
   const data: Record<string, string> = { Timestamp: stamp(), "Full Name": name, Email: email, "Phone Number": phone, "Home Address with City": address, "BLS Dates": text,
     Certification: `${cert} ($${fee})`, "Class ID": String(c.id), "Added By": "BLS Registration page" };
@@ -125,7 +125,7 @@ async function blsRegister(req: Request, d: Record<string, unknown>, ip: string,
     <p style="margin:0 0 12px"><b>Fee:</b> ${cert} certification <b>$${fee}</b>, paid by cash or credit/debit card during the class.</p>
     <p style="margin:0 0 12px"><b>What to wear:</b> comfortable casual clothing or scrubs.</p>
     <p style="margin:0 0 12px">You'll receive your downloadable AHA card within 24 hours after the class.</p>
-    <p style="margin:0;color:#5E716E;font-size:13px">Questions? Call (408) 256-0763.</p></td></tr></table></div>`;
+    <p style="margin:0;color:#5E716E;font-size:13px">Questions? Call (408) 256-1347.</p></td></tr></table></div>`;
       const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${email}`, `Subject: =?UTF-8?B?${b64("Your BLS class at CAL ACE: " + when)}?=`, "MIME-Version: 1.0", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
       const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.v}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }) });
       sent = r.ok;
@@ -164,7 +164,7 @@ async function confirm(p: Prog, to: string, first: string, cls: string, s: Setti
     <p style="margin:18px 0;text-align:center"><a href="${pay}" style="background:#F59E0B;color:#2A1A00;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:12px;display:inline-block">Pay $${s.registration_fee} by card</a></p>
     <p style="margin:0 0 6px">Other ways to pay:</p><ul style="margin:0 0 12px;padding-left:18px"><li>Zelle: payments@calacenursingacademy.com</li><li>Check: CAL ACE Nursing Academy</li><li>Cash or credit card: visit the office in Milpitas</li></ul>
     ${hha ? `<p style="margin:0 0 6px"><b>Clinical requirements</b> (bring or upload before your clinical days):</p><ul style="margin:0 0 12px;padding-left:18px"><li>Live Scan Form</li><li>TB Test / Tuberculosis Screening</li><li>Physical Examination Form</li></ul>` : ""}
-    <p style="margin:0;color:#5E716E;font-size:13px">Questions? Call (408) ${hha ? "901-0080" : "256-0763"}${hha ? " or email deniese@calacenursingacademy.com" : ", or email calace@cna.school"}. ${esc(s.location)}</p></td></tr></table></div>`;
+    <p style="margin:0;color:#5E716E;font-size:13px">Questions? Call or text (408) 256-1347${hha ? " or email deniese@calacenursingacademy.com" : ", or email calace@cna.school"}. ${esc(s.location)}</p></td></tr></table></div>`;
   const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(`Your ${PROG[p].label} registration at CAL ACE`)}?=`, "MIME-Version: 1.0", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
   const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.v}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }) });
   return r.ok;
@@ -177,14 +177,14 @@ async function register(req: Request) {
   const ip = await ipKey(req), since = new Date(Date.now() - 3600_000).toISOString();
   const { count } = await db.from("registration_attempts").select("id", { count: "exact", head: true }).eq("ip_hash", ip).gte("at", since);
   await db.from("registration_attempts").insert({ ip_hash: ip });
-  if ((count ?? 0) >= MAX_PER_HOUR) throw new HttpError(429, "Too many registrations from this connection. Wait an hour, or call (408) 256-0763.");
+  if ((count ?? 0) >= MAX_PER_HOUR) throw new HttpError(429, "Too many registrations from this connection. Wait an hour, or call (408) 256-1347.");
   if (String(d.program).toLowerCase() === "bls") return await blsRegister(req, d, ip, since);
-  const s = await settings(p); if (s.open === false) throw new HttpError(403, `${P.label} registration is closed right now. Please call (408) 256-0763.`);
+  const s = await settings(p); if (s.open === false) throw new HttpError(403, `${P.label} registration is closed right now. Please call (408) 256-1347.`);
   const first = clean(d.first_name, 60), last = clean(d.last_name, 60), email = clean(d.email, 160).toLowerCase(), phone = clean(d.phone, 30), address = clean(d.address, 300), license = clean(d.license_number, 40);
   const cna = CNA.find(x => x.toLowerCase() === String(d.cna ?? "").toLowerCase()) ?? "";
   const miss = [!first && "first name", !last && "last name", !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && "a valid email", phone.replace(/\D/g, "").length !== 10 && "a 10-digit phone number", address.length < 6 && "home address with city", !cna && "your CNA certification answer"].filter(Boolean);
   if (miss.length) throw new HttpError(400, "Please enter " + miss.join(", ") + ".");
-  if (p === "hha" && cna === "No") throw new HttpError(400, "The HHA program requires an active California CNA license. Call (408) 901-0080 if you have questions.");
+  if (p === "hha" && cna === "No") throw new HttpError(400, "The HHA program requires an active California CNA license. Call (408) 256-1347 if you have questions.");
   let cls = "Waitlist (Class TBA)", startDate = "";
   if (d.class_id && d.class_id !== "waitlist") {
     const c = (await classes(p)).find(x => x.id === Number(d.class_id));
@@ -194,7 +194,7 @@ async function register(req: Request) {
   }
   const { data: dup } = await db.from("rna_hha_registrations").select("id, data").eq("program", P.label).ilike("email", email);
   if ((dup ?? []).some(r => String((r.data as Record<string, string>)["Start Date"] ?? "") === startDate && !(r.data as Record<string, string>).Complete))
-    throw new HttpError(409, `This email is already registered for ${startDate ? cls : `the ${P.label} waitlist`}. Call or text (408) 256-0763 to make changes.`);
+    throw new HttpError(409, `This email is already registered for ${startDate ? cls : `the ${P.label} waitlist`}. Call or text (408) 256-1347 to make changes.`);
   const data: Record<string, string> = { Program: P.label, "Full Name": `${first} ${last}`, "First Name": first, "Last Name": last, Email: email, Phone: phone, Address: address,
     "CNA Certification": cna, "Start Date": startDate, "RNA Date": cls, Registered: stamp(), "Added By": `${P.label} Registration page`, "Registration $50": "", "Paid in Full": "" };
   if (license) data["CNA License Number"] = license;
@@ -211,16 +211,16 @@ async function register(req: Request) {
 // ---------------------------------------------------------------- uploads (CNA license, clinical documents, payment proof)
 async function driveToken() {
   const { data } = await db.from("drive_connection").select("refresh_token").eq("id", 1).maybeSingle();
-  if (!data?.refresh_token) throw new HttpError(503, "Uploads aren't available right now. Email it to calace@cna.school or text it to (408) 256-0763.");
+  if (!data?.refresh_token) throw new HttpError(503, "Uploads aren't available right now. Email it to calace@cna.school or text it to (408) 256-1347.");
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: data.refresh_token, grant_type: "refresh_token" }) });
-  const j = await r.json(); if (!r.ok) throw new HttpError(503, "Uploads aren't available right now. Email it to calace@cna.school or text it to (408) 256-0763.");
+  const j = await r.json(); if (!r.ok) throw new HttpError(503, "Uploads aren't available right now. Email it to calace@cna.school or text it to (408) 256-1347.");
   return j.access_token as string;
 }
 async function upload(req: Request) {
   const form = await req.formData();
   const { data: tk } = await db.from("registration_tokens").select("*").eq("token_hash", await sha(String(form.get("token") ?? ""))).maybeSingle();
-  if (!tk || Date.parse(tk.expires_at) < Date.now()) throw new HttpError(401, "This upload link has expired. Email your file to calace@cna.school or text it to (408) 256-0763.");
+  if (!tk || Date.parse(tk.expires_at) < Date.now()) throw new HttpError(401, "This upload link has expired. Email your file to calace@cna.school or text it to (408) 256-1347.");
   const kind = String(form.get("kind") ?? ""), K = KINDS[kind], file = form.get("file");
   if (!K) throw new HttpError(400, "Unknown document.");
   if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose a photo or PDF.");
@@ -233,7 +233,7 @@ async function upload(req: Request) {
   if (table === "bls_registrations") row.program = "BLS";
   const { data: fs } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
   const folder = ((fs?.value ?? {}) as Record<string, { id: string }>)[K[2]];
-  if (!folder?.id) throw new HttpError(503, `${K[1][0].toUpperCase() + K[1].slice(1)} uploads aren't set up yet. Email it to calace@cna.school or text it to (408) 256-0763.`);
+  if (!folder?.id) throw new HttpError(503, `${K[1][0].toUpperCase() + K[1].slice(1)} uploads aren't set up yet. Email it to calace@cna.school or text it to (408) 256-1347.`);
   const d = row.data as Record<string, string>, method = clean(form.get("method"), 20) || "Zelle", label = row.program || "RNA";
   const ext = (file.name.match(/\.([A-Za-z0-9]{1,5})$/)?.[1] ?? (file.type.split("/")[1] || "pdf")).toLowerCase();
   const name = `${d["Full Name"]} - ${label} ${K[1]}${kind === "receipt" ? " " + method : ""} - ${today()}.${ext}`.replace(/[\\/:*?"<>|]+/g, " ");

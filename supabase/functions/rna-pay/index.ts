@@ -38,7 +38,7 @@ async function pay(p: Prog, email: string) {
   const { data: rows } = await db.from("rna_hha_registrations").select("id, full_name, email, data").eq("program", LABEL[p]).ilike("email", email).order("id", { ascending: false }).limit(5);
   const list = (rows ?? []) as { id: number; full_name: string; email: string; data: Record<string, string> }[];
   const row = list.find(r => !isTrue(r.data?.["Registration $50"]) && !isTrue(r.data?.Complete)) ?? null;
-  if (!row) return list.length ? back(p, "paid=1") : err(p, `We couldn't find an ${LABEL[p]} registration for ${email}. Please register first, or call (408) 256-0763.`);
+  if (!row) return list.length ? back(p, "paid=1") : err(p, `We couldn't find an ${LABEL[p]} registration for ${email}. Please register first, or call (408) 256-1347.`);
   const { data: s } = await db.from("settings").select("value").eq("key", p).maybeSingle();
   const fee = Number((s?.value as Record<string, unknown>)?.registration_fee) || 50, what = `${LABEL[p]} ${p === "hha" ? "initial deposit" : "registration fee"}`;
   try {
@@ -50,7 +50,7 @@ async function pay(p: Prog, email: string) {
       "payment_intent_data[description]": `CAL ACE: ${what} (${row.full_name})`, "payment_intent_data[receipt_email]": row.email,
       "payment_intent_data[metadata][kind]": "rna_hha", "payment_intent_data[metadata][reg_id]": String(row.id) });
     return go(cs.url);
-  } catch (_e) { return err(p, "We couldn't open the card payment page. Please try again or call (408) 256-0763."); }
+  } catch (_e) { return err(p, "We couldn't open the card payment page. Please try again or call (408) 256-1347."); }
 }
 
 // Notes one paid checkout on its sign-up. Safe to repeat: a payment already noted is skipped.
@@ -98,5 +98,5 @@ Deno.serve(async (req) => {
     if (route === "paid" && req.method === "GET") return await paid(u.searchParams.get("session_id") ?? "");
     if (route === "sync" && req.method === "POST") return await sync(req);
     return new Response("Not found", { status: 404 });
-  } catch (e) { console.error(e); return err("rna", "Something went wrong. Please call (408) 256-0763."); }
+  } catch (e) { console.error(e); return err("rna", "Something went wrong. Please call (408) 256-1347."); }
 });

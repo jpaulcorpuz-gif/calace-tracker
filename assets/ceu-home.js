@@ -23,8 +23,8 @@
           <ul>${list.map(c => `<li>${esc(c.topic)}${c.seats_left === 0 ? ` <em class="seats full">Full</em>` : c.seats_left != null && c.seats_left <= 5 ? ` <em class="seats">${c.seats_left} left</em>` : ""}</li>`).join("")}</ul>
           <p class="note">${list[0].units} CEUs each · ${esc(list[0].time)} · In person</p>
           <a class="btn ${full ? "ghost" : "primary"}" href="${REG}?date=${day}">${full ? "Full" : "Reserve this Day"}</a></article>`; }).join("")
-        : `<p class="note c">New CEU dates are coming soon. Text (408) 256-0763 for the next class.</p>`;
-    }).catch(() => { $("sched").innerHTML = `<p class="note c">Couldn't load the schedule. See the 2026 PDF or text (408) 256-0763.</p>`; });
+        : `<p class="note c">New CEU dates are coming soon. Text (408) 256-1347 for the next class.</p>`;
+    }).catch(() => { $("sched").innerHTML = `<p class="note c">Couldn't load the schedule. See the 2026 PDF or text (408) 256-1347.</p>`; });
 
   // ---- planner
   const plan = () => {
@@ -33,7 +33,7 @@
     const roomOnline = Math.max(0, Math.min(24 - on, left)), needIn = Math.max(0, left - roomOnline), classes = Math.ceil(needIn / 3);
     $("pl-done").textContent = done; $("pl-left").textContent = left; $("pl-inp").textContent = needIn; $("pl-cls").textContent = classes;
     $("pl-note").textContent = left ? `You have room for up to ${roomOnline} additional approved online hour(s). Remember: at least 12 hours must fall within each year of your certification period.` : "You've reached 48 hours. Remember: at least 12 hours must fall within each year of your certification period.";
-    $("pl-text").href = "sms:+14082560763?body=" + encodeURIComponent(`Hello CAL ACE, please help me plan my CNA CEUs. I have ${inp} in-person/employer hour(s) and ${on} approved online hour(s). The planner shows ${left} total hour(s) remaining.`);
+    $("pl-text").href = "sms:+14082561347?body=" + encodeURIComponent(`Hello CAL ACE, please help me plan my CNA CEUs. I have ${inp} in-person/employer hour(s) and ${on} approved online hour(s). The planner shows ${left} total hour(s) remaining.`);
   };
   ["pl-in", "pl-on"].forEach(id => $(id).addEventListener("input", plan)); plan();
 

@@ -18,18 +18,18 @@
   const time = label => (label.match(/starts at (.+)$/) || [, ""])[1].replace(/(\d)(am|pm)/, "$1 $2").toUpperCase().replace(/^(\d+) /, "$1:00 ");
 
   async function load() {
-    try { OPT = await call("options?program=bls"); } catch (e) { $("dates").innerHTML = `<p class="note">Couldn't load class dates. Please call (408) 256-0763.</p>`; return; }
+    try { OPT = await call("options?program=bls"); } catch (e) { $("dates").innerHTML = `<p class="note">Couldn't load class dates. Please call (408) 256-1347.</p>`; return; }
     document.querySelectorAll('[data-fee="initial"]').forEach(x => x.textContent = "$" + OPT.fees.initial);
     document.querySelectorAll('[data-fee="renewal"]').forEach(x => x.textContent = "$" + OPT.fees.renewal);
     const list = OPT.classes, next = list[0];
     $("next-date").textContent = next ? md(next.day) : "Dates coming soon";
-    $("next-time").textContent = next ? "Starts at " + time(next.label) : "Call (408) 256-0763 for the next class.";
+    $("next-time").textContent = next ? "Starts at " + time(next.label) : "Call (408) 256-1347 for the next class.";
     $("sched").innerHTML = list.length ? list.map(c => `<div class="bd${c.seats_left === 0 ? " full" : ""}"><small>${c.seats_left === 0 ? "Full" : "Upcoming"}</small><b>${esc(md(c.day))}</b><span>${esc(time(c.label))}</span>${c.seats_left != null && c.seats_left > 0 && c.seats_left <= 5 ? `<em>${c.seats_left} seats left</em>` : ""}</div>`).join("")
-      : `<p class="note c">New BLS dates are coming soon. Call (408) 256-0763.</p>`;
+      : `<p class="note c">New BLS dates are coming soon. Call (408) 256-1347.</p>`;
     $("dates").innerHTML = list.length ? list.map(c => { const full = c.seats_left === 0;
       return `<label class="choice${full ? " full" : ""}"><input type="radio" name="date" value="${c.id}"${full ? " disabled" : ""}><span>${esc(md(c.day))}, starts at ${esc(time(c.label))}<small>${esc(c.location || "CAL ACE Nursing Academy - " + OPT.location)}</small></span>${full ? `<span class="seats full">Full</span>` : ""}</label>`; }).join("")
-      : `<p class="note">No BLS dates are open right now. Please call (408) 256-0763.</p>`;
-    if (!OPT.open) { banner("BLS registration is closed right now. Please call (408) 256-0763."); $("go").disabled = true; }
+      : `<p class="note">No BLS dates are open right now. Please call (408) 256-1347.</p>`;
+    if (!OPT.open) { banner("BLS registration is closed right now. Please call (408) 256-1347."); $("go").disabled = true; }
   }
 
   const phone = $("phone");
@@ -52,7 +52,8 @@
       TOKEN = r.token;
       $("form").hidden = true; $("done").hidden = false;
       $("done-note").innerHTML = `Your class: <b>${esc(r.class_label)}</b> · ${esc(r.certification)} certification. ${r.email_sent ? `We emailed the details to <b>${esc($("email").value.trim())}</b>.` : ""}`;
-      $("done-fee").textContent = "$" + r.fee;
+      const fee = r.fee != null ? r.fee : cert.value === "Renewal" ? OPT.fees.renewal : OPT.fees.initial;   // the course they picked: Renewal $80, Initial $90
+      $("done-fee").textContent = "$" + fee + " (" + (r.certification || cert.value).toLowerCase() + ")";
       $("renew-box").hidden = r.certification !== "Renewal";
       $("register").scrollIntoView({ behavior: "smooth" });
     } catch (x) { banner(x.message); if (x.info && x.info.refresh) load(); }

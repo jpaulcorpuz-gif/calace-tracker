@@ -52,7 +52,7 @@ async function ipKey(req: Request) { const ip = (req.headers.get("x-forwarded-fo
 type Settings = { price_per_unit: number; units_per_topic: number; max_units_per_day: number; start_time: string; text_number: string; location: string; open: boolean };
 async function settings(): Promise<Settings> {
   const { data } = await db.from("settings").select("value").eq("key", "ceu").maybeSingle();
-  return { price_per_unit: 9.5, units_per_topic: 3, max_units_per_day: 6, start_time: "13:00", text_number: "(408) 256-0763", location: "", open: true, ...((data?.value ?? {}) as Partial<Settings>) };
+  return { price_per_unit: 9.5, units_per_topic: 3, max_units_per_day: 6, start_time: "13:00", text_number: "(408) 256-1347", location: "", open: true, ...((data?.value ?? {}) as Partial<Settings>) };
 }
 type Klass = { id: number; day: string; title: string; units: number | null; start_time: string | null; location: string | null; seats: number | null; archived: boolean; site_id: number | null };
 async function classes(from: string, to?: string) {
