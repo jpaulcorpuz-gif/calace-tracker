@@ -16,9 +16,9 @@ const TZ = "America/Los_Angeles";
 const MAX_PER_HOUR = 8;          // sign-up attempts per connection per hour
 const MIN_AGE = 16, ADULT = 18;
 
-// Registration fee, paid by card on Stripe. Hybrid students starting on or after PROMO_FROM pay the $50 promo;
-// In-Person students pay $50. (Same links as the current Apps Script form.)
-const PROMO_FROM = "2026-11-30";
+// Registration fee, paid by card on Stripe. Every student pays the normal $200 (standard plan) unless they enter a
+// promo code whose "upfront" benefit sets a plan, e.g. MARYCHRISTMAS → promo_50 ($50 registration).
+// (Same links as the current Apps Script form.)
 const PAY = {
   promo: { plan: "promo_50", amount: 50, link: "https://pay.calacenursingacademy.com/b/fZu8wQ3k54KwfCjdGdfw40F" },
   standard: { plan: "standard", amount: 200, link: "https://pay.calacenursingacademy.com/b/aEU01e2HfbUT8WkaEM" },
@@ -118,7 +118,7 @@ async function options(req: Request) {
   const program = new URL(req.url).searchParams.get("program") === "in_person" ? "in_person" : "hybrid";
   const cohorts = await withDays(await loadOptions(program));
   const fee = (p: typeof PAY.promo) => ({ amount: p.amount, card_fee: cardFee(p.amount) });
-  return json(req, { program, today: today(), flex_from: FLEX_FROM, cohorts, fees: { promo_from: PROMO_FROM, promo: fee(PAY.promo), standard: fee(PAY.standard), in_person: fee(PAY.in_person) } });
+  return json(req, { program, today: today(), flex_from: FLEX_FROM, cohorts, fees: { promo_from: "9999-12-31" /* keeps the older page showing $200 until it's updated */, regular: fee(PAY.standard), promo: fee(PAY.promo), standard: fee(PAY.standard), in_person: fee(PAY.standard) } });
 }
 
 // ---------------------------------------------------------------- promo codes (Billing & Payments → Promotions)
@@ -155,7 +155,7 @@ async function feeWith(base: typeof PAY.promo, p: Promo | null) {
   const amount = Number(plan.registration ?? up.amount ?? base.amount);
   return { plan: up.plan!, amount, link: amount <= 50 ? PAY.promo.link : PAY.standard.link };
 }
-const basePay = (program: string, start: string | null) => program === "in_person" ? PAY.in_person : start && start < PROMO_FROM ? PAY.standard : PAY.promo;
+const basePay = (_program: string, _start: string | null) => PAY.standard;   // the normal fee; only a promo code changes it
 // POST promo { code, program, cohort_id? }: is the code good, and what does it give?
 async function promo(req: Request) {
   const d = await req.json().catch(() => ({}));

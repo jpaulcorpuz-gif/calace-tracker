@@ -238,16 +238,15 @@
   }
   function feeFor() {
     if (!st.data) return null; const fees = st.data.fees;
-    if (st.promo && st.promo.fee != null) return { amount: st.promo.fee, promo: st.promo.code };
-    if (st.program === "in_person") return fees.in_person;
-    return st.cohort && st.cohort.start < fees.promo_from ? fees.standard : fees.promo;
+    const regular = (fees.regular || fees.standard).amount;   // the normal fee ($200); only a promo code changes it
+    if (st.promo && st.promo.fee != null) return { amount: st.promo.fee, regular, promo: st.promo.code };
+    return { amount: regular, regular };
   }
   function drawFee() {
-    const f = feeFor(), tag = f && f.promo ? ` <small>with ${esc(f.promo)}</small>` : "";
-    $("s-fee").innerHTML = f ? `<b>${money(f.amount)} registration fee</b>${tag} secures your seat once you register. You can pay by card, Zelle or check.` : "";
-    if ($("f-fee")) $("f-fee").innerHTML = !f ? "Choose your class to see your registration fee." : st.cohort || st.program === "in_person"
-      ? `<b>${money(f.amount)}</b> registration fee${tag}. It secures your seat once you register, and it counts toward your tuition. You can pay by card, Zelle or check.`
-      : `Registration fee from <b>${money(f.amount)}</b>${tag}. Choose your start date to see the exact amount.`;
+    const f = feeFor(); if (!f) { $("s-fee").innerHTML = ""; if ($("f-fee")) $("f-fee").textContent = "Loading the registration fee…"; return; }
+    const was = f.promo && f.regular > f.amount ? `<s>${money(f.regular)}</s> ` : "", tag = f.promo ? ` <small>with ${esc(f.promo)}</small>` : "";
+    $("s-fee").innerHTML = `${was}<b>${money(f.amount)} registration fee</b>${tag} secures your seat once you register. You can pay by card, Zelle or check.`;
+    if ($("f-fee")) $("f-fee").innerHTML = `Registration fee: ${was}<b>${money(f.amount)}</b>${tag}. It secures your seat once you register and counts toward your tuition. You can pay by card, Zelle or check.${f.promo ? "" : " Have a promo code? Enter it below."}`;
   }
 
   // ---------- promo code (Billing & Payments → Promotions in strmera) ----------
