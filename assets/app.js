@@ -7807,7 +7807,20 @@ function acctSnap(s) {
 function invoiceStatus(d) {
   if (d.status === "cancelled" || d.status === "draft") return d.status;
   const s = S.students.find(x => x.id === d.student_id); if (!s) return "unpaid";
-  const sch = schedOf(s), ks = (d.data && d.data.stages) || [], open = sch.filter(x => ks.includes(x.k)).reduce((t, x) => t + x.open, 0);
+  const late = () => d.due_date && d.due_date < ISO_TODAY ? "overdue" : "unpaid", x = d.data || {};
+  // Payment arrangement (split installment): what's been paid on that installment since the split fills the
+  // earliest-due part first, whatever the method (link, Zelle, cash, check).
+  if (x.split) {
+    const inst = schedOf(s).find(i => i.k === x.split.stage); if (!inst) return late();
+    const parts = S.docs.filter(o => o.kind === "invoice" && o.student_id === d.student_id && o.status !== "cancelled" && o.data && o.data.split && o.data.split.group === x.split.group)
+      .sort((a, b) => String(a.due_date || "").localeCompare(String(b.due_date || "")) || a.id - b.id);
+    const before = parts.slice(0, parts.findIndex(o => o.id === d.id)).reduce((t, o) => t + num(o.amount), 0);
+    const covered = Math.min(num(d.amount), Math.max(0, num(inst.paid) - num(x.split.paid_before) - before));
+    return covered >= num(d.amount) - 0.005 ? "paid" : covered > 0.005 ? "partial" : late();
+  }
+  // Custom amount (no installment): paid when its own payment link is paid, or staff marked it paid.
+  if (x.custom) return x.marked_paid || (S.requests || []).some(r => r.invoice_id === d.id && r.status === "paid") ? "paid" : late();
+  const sch = schedOf(s), ks = x.stages || [], open = sch.filter(i => ks.includes(i.k)).reduce((t, i) => t + i.open, 0);
   if (open <= 0.005) return "paid";
   if (d.due_date && d.due_date < ISO_TODAY) return "overdue";
   return open < num(d.amount) - 0.005 ? "partial" : "unpaid";
@@ -7857,7 +7870,7 @@ async function sendDoc(d, quiet) {
   const s = S.students.find(x => x.id === d.student_id); if (!s || !s.email) throw new Error("This student has no email address.");
   const bytes = await docPdf(d), what = DOC_KINDS[d.kind], first = esc(s.first_name);
   const body = d.kind === "receipt" ? `<p>Hi ${first},</p><p>Thank you for your payment of <b>${money2(d.amount)}</b>. Your Official Receipt ${esc(d.number)} is attached.</p><p>Remaining balance: <b>${money2(d.data.balance)}</b>.</p><p>CAL ACE Nursing Academy</p>`
-    : d.kind === "invoice" ? `<p>Hi ${first},</p><p>Your invoice ${esc(d.number)} for <b>${money2(d.amount)}</b>${d.due_date ? ", due " + esc(longDay2(d.due_date)) : ""}, is attached.</p><p>You can pay online through your <a href="${PORTAL_URL}">Student Portal</a>, by Zelle to ${esc(d.data.pay.zelle)}, or with cash or check at the office.</p><p>CAL ACE Nursing Academy</p>`
+    : d.kind === "invoice" ? `<p>Hi ${first},</p><p>Your invoice ${esc(d.number)} for <b>${money2(d.amount)}</b>${d.due_date ? ", due " + esc(longDay2(d.due_date)) : ""}, is attached.</p>${d.data.pay_url ? `<p><a href="${esc(d.data.pay_url)}" style="display:inline-block;background:#0D9488;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Pay ${money2(d.amount)} securely</a></p>` : ""}<p>You can pay online through your <a href="${PORTAL_URL}">Student Portal</a>, by Zelle to ${esc(d.data.pay.zelle)}, or with cash or check at the office.</p><p>CAL ACE Nursing Academy</p>`
     : d.kind === "refund" || d.kind === "credit_memo" ? `<p>Hi ${first},</p><p>Your ${what} ${esc(d.number)} is attached${num(d.amount) > 0 ? ` for <b>${money2(d.amount)}</b>` : ""}.</p><p>Questions? Reply to this email or call the office.</p><p>CAL ACE Nursing Academy</p>`
     : `<p>Hi ${first},</p><p>Your Statement of Account ${esc(d.number)} is attached. Remaining balance: <b>${money2(d.data.balance)}</b>.</p><p>CAL ACE Nursing Academy</p>`;
   await mailCall("send", { messages: [{ to: s.email, subject: `${what} ${d.number} - CAL ACE Nursing Academy`, html: body, student_id: s.id, kind: "manual", files: [{ name: `${d.number}.pdf`, data: bytesToB64(bytes) }] }] });
@@ -7873,7 +7886,7 @@ async function setDocStatus(d, status, note) {
 function docActs(d) {
   const edit = can("payments", 2), dead = d.status === "void" || d.status === "cancelled";
   return `<span class="doc-acts"><button class="lnk" type="button" data-dview="${d.id}">View</button><button class="lnk" type="button" data-dprint="${d.id}">Print</button><button class="lnk" type="button" data-ddl="${d.id}">Download</button>
-    ${edit && !dead ? `<button class="lnk" type="button" data-dsend="${d.id}">${d.sent_at ? "Resend" : "Send"}</button>` : ""}${edit && !dead && d.kind !== "statement" ? `<button class="lnk red" type="button" data-dvoid="${d.id}">${d.kind === "invoice" ? "Cancel" : "Void"}</button>` : ""}</span>`;
+    ${edit && !dead ? `<button class="lnk" type="button" data-dsend="${d.id}">${d.sent_at ? "Resend" : "Send"}</button>` : ""}${edit && !dead && d.kind !== "statement" ? `<button class="lnk red" type="button" data-dvoid="${d.id}">${d.kind === "invoice" ? "Cancel" : "Void"}</button>` : ""}${edit && !dead && d.kind === "invoice" && d.data && d.data.custom && invoiceStatus(d) !== "paid" ? `<button class="lnk" type="button" data-dmark="${d.id}">Mark paid</button>` : ""}${!dead && d.data && d.data.pay_url && invoiceStatus(d) !== "paid" ? `<button class="lnk" type="button" data-dlink="${d.id}">Copy link</button>` : ""}</span>`;
 }
 function wireDocActs(root) {
   const find = id => S.docs.find(x => x.id === +id);
@@ -7884,16 +7897,43 @@ function wireDocActs(root) {
   root.querySelectorAll("[data-dvoid]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dvoid), inv = d.kind === "invoice";
     const why = await askText({ title: `${inv ? "Cancel" : "Void"} ${d.number}?`, text: `It stays on file marked ${inv ? "cancelled" : "void"}.`, ok: inv ? "Cancel invoice" : "Void receipt", cancel: "Keep it", danger: true }); if (why === null) return;
     try { await setDocStatus(d, inv ? "cancelled" : "void", why); toast(`${d.number} ${inv ? "cancelled" : "voided"}.${inv ? "" : " You can issue a new receipt for the payment."}`); } catch (x) { toast(errText(x)); } });
+  root.querySelectorAll("[data-dlink]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dlink); try { await navigator.clipboard.writeText(d.data.pay_url); toast("Payment link copied."); } catch (x) { await askText({ title: "Copy this payment link", label: "Payment link", value: d.data.pay_url, rows: 2, required: false, ok: "Done", cancel: "Close" }); } });
+  // Custom-amount invoice paid by Zelle, cash or check: record the payment as usual, then mark the invoice paid.
+  root.querySelectorAll("[data-dmark]").forEach(b => b.onclick = async e => { e.stopPropagation(); const d = find(b.dataset.dmark);
+    if (!(await askConfirm({ title: `Mark ${d.number} paid?`, text: `Only do this after the ${money2(d.amount)} payment is recorded (Record Payment). Marking it paid doesn't record money; it closes the invoice and cancels its payment link.`, ok: "Mark paid" }))) return;
+    try {
+      const { data, error } = await sb.from("billing_documents").update({ data: { ...d.data, marked_paid: { by: S.me.email, at: new Date().toISOString() } } }).eq("id", d.id).select().single(); if (error) throw error; upsertLocal(S.docs, data);
+      const r = (S.requests || []).find(x => x.invoice_id === d.id && x.status === "open"); if (r) { try { await billCall("cancel-request", { id: r.id }); r.status = "cancelled"; } catch (x) {} }
+      await sb.from("activity_log").insert({ user_email: S.me.email, action: "Invoice marked paid", student_id: d.student_id, details: `${d.number} ${money2(d.amount)}` }).then(() => {}, () => {});
+      toast(`${d.number} marked paid.`); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
+    } catch (x) { toast(errText(x)); } });
   root.querySelectorAll("[data-issue]").forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; const d = await issueReceipt(S.payAll.find(p => p.id === +b.dataset.issue)); if (d) openDocPdf(d, "view"); b.disabled = false; render(); refreshBillTab(); });
 }
 // Create Invoice: for one or more open installments. It never adds charges, and warns when an open invoice already covers them.
 function openInvoiceForm(s0, inline) {
   const html = `<div class="rp-form${inline ? " inline" : ""}" id="inv">
     ${s0 ? `<p class="rp-who"><b>${esc(s0.first_name + " " + s0.last_name)}</b> · Balance ${money2(acctOf(s0).balance)}</p>` : `<div class="f w"><label for="inv-stu">Student</label><input id="inv-stu" list="inv-list" placeholder="Start typing a name or Student ID" autocomplete="off"><datalist id="inv-list">${S.students.filter(x => !x.withdrawn && !x.dropped).slice().sort((a, b) => a.last_name.localeCompare(b.last_name)).map(x => `<option value="${esc(x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : ""))}">`).join("")}</datalist></div>`}
-    <div id="inv-stages" class="checks"></div>
-    <div class="fg">${field("inv-amt", "Amount due on this invoice", "", "number")}${field("inv-due", "Due date", "", "date")}${field("inv-note", "Note on the invoice (optional)", "", "text", "w")}</div>
+    <div class="checks inv-mode" role="radiogroup" aria-label="Invoice type"><label class="chk"><input type="radio" name="inv-mode" value="sched" checked>Scheduled installments</label><label class="chk"><input type="radio" name="inv-mode" value="split">Split installment (payment arrangement)</label><label class="chk"><input type="radio" name="inv-mode" value="custom">Custom amount</label></div>
+    <div id="inv-sched"><div id="inv-stages" class="checks"></div>
+    <div class="fg">${field("inv-amt", "Amount due on this invoice", "", "number")}${field("inv-due", "Due date", "", "date")}${field("inv-note", "Note on the invoice (optional)", "", "text", "w")}</div></div>
+    <div id="inv-split" hidden><div class="f w"><label for="inv-sk">Installment to split</label><select id="inv-sk"></select></div>
+      <div id="inv-parts"></div><p class="small-note inv-sum"><button class="lnk" type="button" id="inv-addpart">+ Add payment</button> <span id="inv-stot"></span></p>
+      <p class="small-note">Each part gets its own invoice and payment link, and every payment counts toward the same installment. Due dates can't be later than the installment's own due date.</p></div>
+    <div id="inv-custom" hidden><div class="fg">${field("inv-camt", "Amount", "", "number")}${field("inv-cdue", "Due date", "", "date")}${field("inv-cdesc", "Description on the invoice", "Payment toward balance", "text", "w")}</div>
+      <p class="small-note">No installment is picked. Once paid, it lowers the balance; like any payment it fills the oldest open installment first. It shows Paid when its payment link is paid, or use Mark paid after recording a Zelle, cash or check payment.</p></div>
     <div class="actions"><button class="primary" type="button" id="inv-go">Create invoice</button>${inline ? `<button class="ghost" type="button" id="inv-cancel">Cancel</button>` : ""}<span class="err" id="inv-err" hidden></span></div></div>`;
   return html;
+}
+// Split installment / custom amount: an invoice plus its own payment link (the link's installment is paid first).
+async function invoiceWithLink(s, inv, link) {
+  const d = await issueDoc("invoice", s, inv);
+  try {
+    const r = await billCall("request", { student_id: s.id, amount: inv.amount, description: link.description, stages: link.stages, due_date: inv.due_date, invoice_id: d.id });
+    upsertLocal(S.requests, r.request);
+    const { data } = await sb.from("billing_documents").update({ data: { ...d.data, pay_url: r.url, request_id: r.request.id } }).eq("id", d.id).select().single();
+    if (data) { upsertLocal(S.docs, data); return data; }
+  } catch (e) { toast(`Invoice ${d.number} was created, but its payment link wasn't: ${e.message}. Use Request Payment to make one.`); }
+  return d;
 }
 function wireInvoiceForm(s0, done) {
   const who = () => s0 || (() => { const v = ($("inv-stu").value || "").trim().toLowerCase(); return S.students.find(x => (x.last_name + ", " + x.first_name + (x.student_code ? " · " + x.student_code : "")).toLowerCase() === v) || null; })();
@@ -7902,11 +7942,65 @@ function wireInvoiceForm(s0, done) {
     box.innerHTML = open.length ? open.map((x, i) => `<label class="chk"><input type="checkbox" class="inv-k" value="${x.k}" data-open="${x.open}" data-due="${x.due || ""}"${i === 0 ? " checked" : ""}>${esc(x.label)} ${money2(x.open)}${x.due ? " · due " + fmtDate(x.due, false) : ""}</label>`).join("") : `<p class="small-note">${esc(s.first_name)} has nothing left to pay.</p>`;
     box.querySelectorAll(".inv-k").forEach(c => c.onchange = sync); sync(); };
   const sync = () => { const ks = [...document.querySelectorAll(".inv-k:checked")]; $("inv-amt").value = ks.reduce((t, c) => t + num(c.dataset.open), 0) || ""; $("inv-due").value = ks.map(c => c.dataset.due).filter(Boolean).sort()[0] || ""; };
+  // ---- split installment (payment arrangement)
+  const mode = () => (document.querySelector('input[name="inv-mode"]:checked') || {}).value || "sched";
+  const parts = () => [...document.querySelectorAll(".inv-part")].map(r => ({ amt: Math.round(num(r.querySelector(".inv-pa").value) * 100) / 100, due: r.querySelector(".inv-pd").value }));
+  const splitInst = () => { const s = who(); return s ? schedOf(s).find(x => x.k === $("inv-sk").value && x.open > 0) : null; };
+  const partRow = (a, d) => `<div class="fg inv-part"><div class="f"><label>Amount</label><input type="number" class="inv-pa" step="0.01" min="0" value="${a === "" ? "" : esc(a)}"></div><div class="f"><label>Due date</label><input type="date" class="inv-pd" value="${esc(d || "")}"></div><button class="lnk red inv-px" type="button" aria-label="Remove this payment">Remove</button></div>`;
+  const splitSum = () => { const x = splitInst(), t = parts().reduce((a, p) => a + p.amt, 0), off = x && Math.abs(t - x.open) > 0.005;
+    $("inv-stot").innerHTML = x ? `Total <b>${money2(t)}</b>${off ? ` <span class="red">· must equal the ${money2(x.open)} left on ${esc(x.label)}</span>` : ""}` : "";
+    $("inv-go").textContent = mode() === "split" ? `Create ${parts().length} invoices` : "Create invoice"; };
+  const wireParts = () => { document.querySelectorAll(".inv-part input").forEach(i => i.oninput = splitSum);
+    document.querySelectorAll(".inv-px").forEach(b => b.onclick = () => { if (document.querySelectorAll(".inv-part").length > 2) { b.closest(".inv-part").remove(); splitSum(); } else toast("A split needs at least 2 payments."); }); splitSum(); };
+  const drawSplit = () => { const s = who(), sel = $("inv-sk"); if (!s) { sel.innerHTML = ""; $("inv-parts").innerHTML = `<p class="small-note">Choose a student first.</p>`; return; }
+    const open = schedOf(s).filter(x => x.open > 0.005), keep = sel.value;
+    sel.innerHTML = open.map(x => `<option value="${x.k}">${esc(x.label)} · ${money2(x.open)} left${x.due ? " · due " + fmtDate(x.due, false) : ""}</option>`).join("");
+    if (open.some(x => x.k === keep)) sel.value = keep; else if (open.length) sel.value = open[open.length - 1].k;
+    const x = splitInst(); if (!x) { $("inv-parts").innerHTML = `<p class="small-note">${esc(s.first_name)} has nothing left to pay.</p>`; return; }
+    const half = Math.floor(x.open * 50) / 100;   // a starting point: two halves, both due on the installment's date
+    $("inv-parts").innerHTML = partRow(half, x.due) + partRow(Math.round((x.open - half) * 100) / 100, x.due); wireParts(); };
+  $("inv-sk").onchange = drawSplit;
+  $("inv-addpart").onclick = () => { $("inv-parts").insertAdjacentHTML("beforeend", partRow("", (splitInst() || {}).due)); wireParts(); };
+  document.querySelectorAll('input[name="inv-mode"]').forEach(r => r.onchange = () => { const m = mode(); $("inv-sched").hidden = m !== "sched"; $("inv-split").hidden = m !== "split"; $("inv-custom").hidden = m !== "custom"; if (m === "split") drawSplit(); else $("inv-go").textContent = "Create invoice"; });
   if ($("inv-stu")) $("inv-stu").onchange = draw; draw();
+  if ($("inv-stu")) $("inv-stu").addEventListener("change", () => { if (mode() === "split") drawSplit(); });
   if ($("inv-cancel")) $("inv-cancel").onclick = () => done(null);
+  const goLabel = () => mode() === "split" ? `Create ${parts().length} invoices` : "Create invoice";
+  const makeSplit = async (s, fail) => {
+    const x = splitInst(); if (!x) return fail("Choose the installment to split.");
+    const ps = parts(); if (ps.length < 2) return fail("A split needs at least 2 payments.");
+    if (ps.some(p => !(p.amt > 0))) return fail("Enter an amount for each payment."); if (ps.some(p => !p.due)) return fail("Enter a due date for each payment.");
+    const t = Math.round(ps.reduce((a, p) => a + p.amt, 0) * 100) / 100; if (Math.abs(t - x.open) > 0.005) return fail(`The payments add up to ${money2(t)}. They must equal the ${money2(x.open)} left on ${x.label}.`);
+    if (x.due && ps.some(p => p.due > x.due)) return fail(`Due dates can't be later than ${x.label}'s due date, ${fmtDate(x.due)}. To move it, use Edit Payment Schedule first.`);
+    const dup = S.docs.find(d => d.kind === "invoice" && d.student_id === s.id && ["unpaid", "partial", "overdue"].includes(invoiceStatus(d)) && (((d.data && d.data.stages) || []).includes(x.k)));
+    if (dup && !(await askConfirm({ title: "Invoice already open", text: `${dup.number} is still open for ${x.label}. Cancel it first if this arrangement replaces it. Create the split anyway?`, ok: "Create anyway" }))) return;
+    const b = $("inv-go"); b.disabled = true; b.textContent = "Creating…";
+    const group = `${s.id}-${x.k}-${Date.now()}`, sorted = ps.slice().sort((a, c) => a.due.localeCompare(c.due)), made = [];
+    try {
+      for (let i = 0; i < sorted.length; i++) {
+        const p = sorted[i], label = `${x.label} · payment ${i + 1} of ${sorted.length}`;
+        made.push(await invoiceWithLink(s, { amount: p.amt, due_date: p.due, note: "Payment arrangement", data: { stages: [x.k], items_label: label, split: { group, stage: x.k, part: i + 1, of: sorted.length, total: x.open, paid_before: num(x.paid) } } }, { description: label, stages: [x.k] }));
+      }
+      await sb.from("activity_log").insert({ user_email: S.me.email, action: "Payment arrangement created", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${x.label} ${money2(x.open)} split into ${sorted.map(p => money2(p.amt) + " due " + fmtDate(p.due, false)).join(", ")} (${made.map(d => d.number).join(", ")})` }).then(() => {}, () => {});
+      toast(`${made.length} invoices created for ${s.first_name} ${s.last_name}, each with its own payment link.`); done(made[0]);
+    } catch (e) { b.disabled = false; b.textContent = goLabel(); fail(errText(e) + (made.length ? ` (${made.map(d => d.number).join(", ")} were created.)` : "")); }
+  };
+  const makeCustom = async (s, fail) => {
+    const amt = Math.round(num($("inv-camt").value) * 100) / 100, due = $("inv-cdue").value, desc = $("inv-cdesc").value.trim() || "Payment toward balance", bal = acctOf(s).balance;
+    if (!(amt > 0)) return fail("Enter the amount."); if (amt > bal + 0.005) return fail(`That's more than ${s.first_name}'s balance of ${money2(bal)}. An invoice can't add charges.`);
+    if (!due) return fail("Enter the due date.");
+    const b = $("inv-go"); b.disabled = true; b.textContent = "Creating…";
+    try {
+      const d = await invoiceWithLink(s, { amount: amt, due_date: due, note: desc, data: { stages: [], items_label: desc, custom: true } }, { description: desc, stages: [] });
+      toast(`Invoice ${d.number} for ${money2(amt)} created with a payment link.`); done(d); openDocPdf(d, "view");
+    } catch (e) { b.disabled = false; b.textContent = "Create invoice"; fail(errText(e)); }
+  };
   $("inv-go").onclick = async () => {
     const err = $("inv-err"), fail = m => { err.hidden = false; err.textContent = m; shake($("inv-go")); };
     const s = who(); if (!s) return fail("Choose the student from the list.");
+    err.hidden = true;
+    if (mode() === "split") return makeSplit(s, fail);
+    if (mode() === "custom") return makeCustom(s, fail);
     const ks = [...document.querySelectorAll(".inv-k:checked")].map(c => c.value); if (!ks.length) return fail("Tick at least one installment.");
     const max = schedOf(s).filter(x => ks.includes(x.k)).reduce((t, x) => t + x.open, 0), amt = Math.round(num($("inv-amt").value) * 100) / 100;
     if (!(amt > 0)) return fail("Enter the amount due."); if (amt > max + 0.005) return fail(`The ticked installments only have ${money2(max)} left. An invoice can't add charges.`);

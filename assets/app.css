@@ -393,3 +393,10 @@ body[data-lead-edit="false"] #m-sent{display:none!important}
 /* Card fees (Billing settings → Payment Methods) */
 .cf-sum{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:4px 0 12px;padding:9px 12px;border-radius:10px;background:var(--mint);font-size:13.5px}
 .cf-sum small{color:var(--muted)}
+
+/* Create Invoice: split installment (payment arrangement) rows and the invoice type choice */
+.inv-mode{margin:4px 0 10px}
+.inv-part{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end}
+.inv-part .inv-px{margin-bottom:10px}
+.inv-sum{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media (max-width:640px){.inv-part{grid-template-columns:1fr 1fr}.inv-part .inv-px{grid-column:1/-1;justify-self:start;margin:0}}
