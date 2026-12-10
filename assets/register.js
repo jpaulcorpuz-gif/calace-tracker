@@ -46,7 +46,7 @@
     $("s-prog").textContent = p === "in_person" ? "CNA In-Person" : "CNA Hybrid";
     loadClasses();
   }
-  document.querySelectorAll("[data-prog]").forEach(b => b.onclick = () => { if (st.program !== b.dataset.prog) setProgram(b.dataset.prog); });
+  document.querySelectorAll("[data-prog]").forEach(b => b.onclick = () => { if (st.program !== b.dataset.prog) { setProgram(b.dataset.prog); promoRecheck(); } });
 
   // ---------- classes ----------
   async function loadClasses() {
@@ -116,7 +116,7 @@
     document.querySelectorAll("[data-cohort]").forEach(b => b.onclick = () => {
       const changed = !st.cohort || st.cohort.id !== +b.dataset.cohort;
       st.cohort = st.data.cohorts.find(c => c.id === +b.dataset.cohort); if (changed) { st.site = null; st.clin = null; }
-      markOk("start-err"); drawClass();
+      markOk("start-err"); drawClass(); if (changed) promoRecheck();
       const card = document.querySelector(`[data-cohort="${st.cohort.id}"]`); if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
     });
     track.onkeydown = e => { if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return; const cards = [...track.children], i = cards.indexOf(document.activeElement); if (i < 0) return;
@@ -234,14 +234,51 @@
     if (g) { box.hidden = false; box.querySelector("i").style.width = Math.min(100, Math.round(g.taken / g.cap * 100)) + "%";
       box.querySelector("p").textContent = g.full ? "This group is full. You can join the waitlist." : `${seatsLeft(g)} of ${g.cap} seats left in this group`; }
     else box.hidden = true;
-    const f = feeFor();
-    $("s-fee").innerHTML = f ? `<b>${money(f.amount)} registration fee</b> secures your seat once you register. You can pay by card, Zelle or check.` : "";
+    drawFee();
   }
   function feeFor() {
     if (!st.data) return null; const fees = st.data.fees;
+    if (st.promo && st.promo.fee != null) return { amount: st.promo.fee, promo: st.promo.code };
     if (st.program === "in_person") return fees.in_person;
     return st.cohort && st.cohort.start < fees.promo_from ? fees.standard : fees.promo;
   }
+  function drawFee() {
+    const f = feeFor(), tag = f && f.promo ? ` <small>with ${esc(f.promo)}</small>` : "";
+    $("s-fee").innerHTML = f ? `<b>${money(f.amount)} registration fee</b>${tag} secures your seat once you register. You can pay by card, Zelle or check.` : "";
+    if ($("f-fee")) $("f-fee").innerHTML = !f ? "Choose your class to see your registration fee." : st.cohort || st.program === "in_person"
+      ? `<b>${money(f.amount)}</b> registration fee${tag}. It secures your seat once you register, and it counts toward your tuition. You can pay by card, Zelle or check.`
+      : `Registration fee from <b>${money(f.amount)}</b>${tag}. Choose your start date to see the exact amount.`;
+  }
+
+  // ---------- promo code (Billing & Payments → Promotions in strmera) ----------
+  // Checked by the server; it's applied to the student when the registration is saved.
+  st.promo = null;
+  const promoCode = () => ($("promo_code") ? $("promo_code").value : "").toUpperCase().replace(/\s+/g, "");
+  function promoShow(err) {
+    const ok = $("promo-ok"), e = $("promo-err"), p = st.promo;
+    ok.hidden = !p; e.classList.toggle("show", !!err); if (err) e.textContent = err;
+    $("promo_code").closest(".f").classList.toggle("bad", !!err);
+    $("promo-apply").textContent = p ? "Remove" : "Apply";
+    if (p) ok.innerHTML = `<p><b>${esc(p.code)} applied</b> · ${esc(p.name)}</p>${p.description ? `<p class="hint">${esc(p.description)}</p>` : ""}${p.benefits.length ? `<ul>${p.benefits.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}${p.ends_on ? `<p class="hint">Offer ends ${esc(longDate(p.ends_on))}.</p>` : ""}`;
+    drawFee();
+  }
+  async function promoCheck(quiet) {
+    const code = promoCode();
+    if (!code) { st.promo = null; promoShow(); return true; }
+    const b = $("promo-apply"); b.disabled = true; if (!quiet) b.textContent = "Checking…";
+    try {
+      const r = await fetch(API + "promo", { method: "POST", headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey }, body: JSON.stringify({ code, program: st.program, cohort_id: st.cohort ? st.cohort.id : null }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "We couldn't check that code. Please try again.");
+      st.promo = j; $("promo_code").value = j.code; promoShow(); return true;
+    } catch (err) { st.promo = null; promoShow(err.message); return false; }
+    finally { b.disabled = false; }
+  }
+  $("promo-apply").onclick = () => { if (st.promo) { st.promo = null; $("promo_code").value = ""; promoShow(); $("promo_code").focus(); } else promoCheck(); };
+  $("promo_code").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); if (!st.promo) promoCheck(); } });
+  $("promo_code").addEventListener("input", () => { if (st.promo && promoCode() !== st.promo.code) { st.promo = null; promoShow(); } });
+  // The fee can depend on the program and start date: check the code again when they change.
+  const promoRecheck = () => { if (promoCode()) promoCheck(true); };
 
   // ---------- validation ----------
   const val = id => ($(id).value || "").trim();
@@ -338,7 +375,13 @@
   function score() { let ok = 0; TEST.forEach((p, pi) => p.qs.forEach((q, qi) => { const c = document.querySelector(`input[name="q${pi}_${qi}"]:checked`); if (c && +c.value === q[2]) ok++; })); return ok + "/" + TOTAL; }
 
   // ---------- submit ----------
-  $("form").addEventListener("submit", e => { e.preventDefault(); $("banner").hidden = true; if (validate()) openCheck(); });
+  $("form").addEventListener("submit", async e => {
+    e.preventDefault(); $("banner").hidden = true;
+    if (!validate()) return;
+    // A code typed but not applied yet: check it now. A wrong code stops here, so it can't be lost silently.
+    if (promoCode() && (!st.promo || st.promo.code !== promoCode()) && !await promoCheck()) { $("promo_code").scrollIntoView({ behavior: "smooth", block: "center" }); $("promo_code").focus({ preventScroll: true }); return; }
+    openCheck();
+  });
   $("check-done").onclick = async () => {
     const b = $("check-done"); b.disabled = true; b.textContent = "Saving your registration…";
     const minor = minorNow();
@@ -351,6 +394,7 @@
       ...(flex() ? { clinical_later: clinLater(), clinical_cohort_id: clinLater() ? null : clinClass().id } : {}),
       idylwood_ok: $("idylwood_ok").checked, waitlist: $("waitlist").checked,
       emergency_name: val("emergency_name"), emergency_phone: val("emergency_phone"), password: $("password").value, english_score: score(),
+      promo_code: st.promo ? st.promo.code : "",
     };
     try {
       const r = await fetch(API + "submit", { method: "POST", headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey }, body: JSON.stringify(body) });
@@ -385,7 +429,7 @@
       <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>${j.clinical ? "Theory starts" : "Start date"}</dt><dd>${esc(longDate(j.start))}</dd></div>
       ${j.clinical ? `<div><dt>Clinicals start</dt><dd>${j.clinical === "later" ? `You'll choose later<br><small>Finish by ${esc(shortDate(nextYear(j.start)))}</small>` : esc(longDate(j.clinical.start))}</dd></div>` : ""}
       <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div>${j.site ? `<div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>` : ""}
-      ${j.end ? `<div><dt>Ends</dt><dd>${esc(shortDate(j.end))}</dd></div>` : ""}<div><dt>Status</dt><dd>${j.waitlist ? "Waitlist" : "Registered, fee due"}</dd></div></dl>
+      ${j.end ? `<div><dt>Ends</dt><dd>${esc(shortDate(j.end))}</dd></div>` : ""}${body.promo_code ? `<div><dt>Promo code</dt><dd>${esc(body.promo_code)}</dd></div>` : ""}<div><dt>Status</dt><dd>${j.waitlist ? "Waitlist" : "Registered, fee due"}</dd></div></dl>
       <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>OASYS Application number</li><li>Student orientation</li></ul></aside>`;
   }
 

@@ -237,3 +237,13 @@ input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 
 .ptile-ic{background:#FEF3C7;color:var(--amber-deep)}
 .ptile[aria-checked="true"] .ptile-ic{background:var(--amber);color:var(--on-amber)}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .ptile-ic{background:#3A2C12;color:#FBBF24}}
+/* Registration fee and promo code */
+.regfee{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--mint);color:var(--ink-green);font-size:14.5px}
+.regfee small,.fee small{font-weight:700}
+.promo-f label small{font-weight:600;color:var(--muted);margin-left:4px}
+.promo-row{display:flex;gap:8px}.promo-row input{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.04em}
+.promo-row input::placeholder{text-transform:none;letter-spacing:0}
+.promo-row .btn{flex:none;min-width:96px}
+.promo-ok{margin-top:10px;padding:12px 14px;border:1.5px solid var(--mint-line);border-radius:12px;background:var(--sheet);font-size:14px}
+.promo-ok p{margin:0}.promo-ok p+p,.promo-ok ul+p{margin-top:6px}.promo-ok b{color:var(--ink-green)}
+.promo-ok ul{margin:8px 0 0;padding-left:20px}.promo-ok li+li{margin-top:3px}

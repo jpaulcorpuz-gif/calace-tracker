@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/brand/emblem.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/register.css?v=20261128f">
+<link rel="stylesheet" href="assets/register.css?v=20261210a">
 </head>
 <body>
 <header class="top">
@@ -150,6 +150,15 @@
       <p class="hint">You'll use your email and this password to sign in to the student portal.</p>
     </fieldset>
 
+    <fieldset class="step">
+      <legend><span class="num">6</span>Registration fee</legend>
+      <p class="regfee" id="f-fee">Choose your class to see your registration fee.</p>
+      <div class="f promo-f"><label for="promo_code">Promo code <small>optional</small></label>
+        <div class="promo-row"><input id="promo_code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30" placeholder="Enter your code"><button type="button" class="btn ghost" id="promo-apply">Apply</button></div>
+        <div class="promo-ok" id="promo-ok" role="status" hidden></div>
+        <p class="err" id="promo-err">That promo code isn't valid.</p></div>
+    </fieldset>
+
     <div class="submit">
       <button type="submit" class="btn primary big" id="submit">Continue to the reading &amp; math check</button>
       <p class="hint">Next is a short reading and basic math check (16 questions, about 3 minutes). It isn't pass or fail; it helps us support you. Registering holds a place on the roster. It isn't payment or final admission: the Registrar confirms your seat by email.</p>
@@ -185,6 +194,6 @@
 
 <footer class="foot">CAL ACE Nursing Academy · 1535 Landess Avenue, Unit 103, Milpitas, CA 95035 · <a href="mailto:calace@cna.school">calace@cna.school</a> · (408) 256-0763</footer>
 <script src="assets/config.js"></script>
-<script src="assets/register.js?v=20261208a"></script>
+<script src="assets/register.js?v=20261210a"></script>
 </body>
 </html>

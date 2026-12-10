@@ -2,6 +2,7 @@
 //
 //   GET  options?program=hybrid|in_person   open start dates, their facilities (Weekday/Weekend) and live seats
 //   POST submit                              saves the student in the tracker (shows on Leads until they pay)
+//   POST promo { code, program, cohort_id? } checks a promo code (Billing & Payments → Promotions) and what it gives
 //
 // Seats are held only by PAID students (any payment recorded), the same rule as the Business Overview.
 // Start dates, facilities and seat counts come from Class Configuration in the tracker.
@@ -120,6 +121,69 @@ async function options(req: Request) {
   return json(req, { program, today: today(), flex_from: FLEX_FROM, cohorts, fees: { promo_from: PROMO_FROM, promo: fee(PAY.promo), standard: fee(PAY.standard), in_person: fee(PAY.in_person) } });
 }
 
+// ---------------------------------------------------------------- promo codes (Billing & Payments → Promotions)
+// Same checks as staff applying a code in strmera (promoIssues): on, within its dates, for this program, uses left.
+// A brand-new student has no other code, so stacking never blocks here.
+type Benefit = { id: string; type: string; label?: string; amount?: number; pct?: number; regular?: number; plan?: string; fee?: string };
+type Promo = { id: number; code: string; name: string; description: string | null; starts_on: string | null; ends_on: string | null; programs: string[]; max_uses: number | null; stackable: boolean; active: boolean; benefits: Benefit[] };
+const PROMO_SOFT = "That promo code isn't valid. Check the spelling, or leave it blank.";
+async function findPromo(raw: unknown, program: string): Promise<Promo | null> {
+  const code = clean(raw, 40).toUpperCase().replace(/\s+/g, "");
+  if (!code) return null;
+  if (!/^[A-Z0-9_-]{3,30}$/.test(code)) throw new HttpError(400, PROMO_SOFT);
+  const { data: p } = await db.from("promotions").select("*").eq("code", code).maybeSingle();
+  if (!p || !p.active) throw new HttpError(400, PROMO_SOFT);
+  const t = today();
+  if (p.starts_on && t < p.starts_on) throw new HttpError(400, `${code} isn't available yet.`);
+  if (p.ends_on && t > p.ends_on) throw new HttpError(400, `${code} has ended.`);
+  if ((p.programs ?? []).length && !p.programs.includes(program)) throw new HttpError(400, `${code} isn't for the ${program === "in_person" ? "In-Person" : "Hybrid"} program.`);
+  if (p.max_uses) {
+    const { count } = await db.from("student_promotions").select("id", { count: "exact", head: true }).eq("promotion_id", p.id).eq("status", "applied");
+    if ((count ?? 0) >= p.max_uses) throw new HttpError(400, `${code} has been used up.`);
+  }
+  return p as Promo;
+}
+const benefitText = (b: Benefit) => b.type === "discount" ? `$${Number(b.amount)} off tuition` : b.type === "percent" ? `${Number(b.pct)}% off tuition`
+  : b.type === "waiver" ? `${b.fee || "Fee"} waived` : b.type === "addon" ? `Optional ${b.label}: $${Number(b.amount)} instead of $${Number(b.regular)}` : String(b.label || "");
+// The registration fee and plan with the code: an "upfront" benefit sets the plan (e.g. promo_50 = $50 registration).
+async function feeWith(base: typeof PAY.promo, p: Promo | null) {
+  const up = (p?.benefits ?? []).find(b => b.type === "upfront" && b.plan);
+  if (!up) return base;
+  const { data: s } = await db.from("settings").select("value").eq("key", "pay_plans").maybeSingle();
+  const plan = ((s?.value ?? {}) as Record<string, Record<string, number>>)[up.plan!];
+  if (!plan) return base;
+  const amount = Number(plan.registration ?? up.amount ?? base.amount);
+  return { plan: up.plan!, amount, link: amount <= 50 ? PAY.promo.link : PAY.standard.link };
+}
+const basePay = (program: string, start: string | null) => program === "in_person" ? PAY.in_person : start && start < PROMO_FROM ? PAY.standard : PAY.promo;
+// POST promo { code, program, cohort_id? }: is the code good, and what does it give?
+async function promo(req: Request) {
+  const d = await req.json().catch(() => ({}));
+  const program = d.program === "in_person" ? "in_person" : "hybrid";
+  const p = await findPromo(d.code, program);
+  if (!p) throw new HttpError(400, "Enter a promo code.");
+  let start: string | null = null;
+  if (d.cohort_id) { const { data: c } = await db.from("cohorts").select("start_date").eq("id", Number(d.cohort_id)).maybeSingle(); start = c?.start_date ?? null; }
+  const base = basePay(program, start), pay = await feeWith(base, p);
+  return json(req, { code: p.code, name: p.name, description: p.description, fee: pay.amount, regular_fee: base.amount,
+    benefits: p.benefits.filter(b => b.type !== "upfront" && b.type !== "referral").map(benefitText).filter(Boolean), ends_on: p.ends_on });
+}
+// After the student is saved: record the code like staff would (applyPromo in app.js): inclusions to track, discounts.
+async function applyPromo(studentId: string, p: Promo, plan: string) {
+  const items = p.benefits.filter(b => b.type === "inclusion" || b.type === "addon").map(b => ({ id: b.id, type: b.type, label: b.label, amount: Number(b.amount || 0), regular: Number(b.regular || 0), status: b.type === "addon" ? "not_selected" : "pending", date: null, by: null }));
+  const snap = { name: p.name, code: p.code, stackable: p.stackable, starts_on: p.starts_on, ends_on: p.ends_on, benefits: p.benefits };
+  const { data: sp, error } = await db.from("student_promotions").insert({ student_id: studentId, promotion_id: p.id, code: p.code, data: snap, items, applied_by: "Registration page", note: "Entered by the student when registering" }).select("id").single();
+  if (error) { console.error("promo", error.message); return; }
+  const { data: s } = await db.from("settings").select("value").eq("key", "pay_plans").maybeSingle();
+  const pl = ((s?.value ?? {}) as Record<string, Record<string, number>>)[plan] ?? {};
+  const tuition = ["registration", "reg_balance", "first_partial", "final"].reduce((t, k) => t + Number(pl[k] || 0), 0);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  for (const b of p.benefits) {
+    const amount = b.type === "discount" ? r2(Number(b.amount || 0)) : b.type === "percent" && tuition > 0 ? r2(tuition * Number(b.pct || 0) / 100) : 0;
+    if (amount > 0) await db.from("billing_adjustments").insert({ student_id: studentId, kind: "discount", label: `${p.code}: ${b.type === "percent" ? `${Number(b.pct)}% off tuition` : b.label || "Discount"}`, amount, ref: `promo:${sp.id}:${b.id}`, created_by: "Registration page" });
+  }
+}
+
 async function ipKey(req: Request) {
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("cf-connecting-ip") || "unknown";
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(SUPABASE_URL + "|" + ip));
@@ -185,7 +249,8 @@ async function submit(req: Request) {
   if (!auErr) authId = au.user?.id ?? null;
   else if (!/already|registered|exists/i.test(auErr.message)) console.error("createUser", auErr.message);
 
-  const pay = program === "in_person" ? PAY.in_person : c.start >= PROMO_FROM ? PAY.promo : PAY.standard;
+  const code = await findPromo(d.promo_code, program);   // a wrong code stops here, before anything is saved
+  const pay = await feeWith(basePay(program, c.start), code);
   const row = {
     program, pay_plan: pay.plan, first_name: first, last_name: last, email, phone, address, date_of_birth: dob, gender: gender || null,
     emergency_name: ecName, emergency_phone: ecPhone, cohort_id: c.id, schedule, site_id: g?.site_id ?? null, waitlist,
@@ -193,11 +258,12 @@ async function submit(req: Request) {
     english_score: english, referral_source: referral || null, has_ssn: true,
     guardian_name: minor ? guardian.name : null, guardian_relationship: minor ? guardian.rel : null, guardian_phone: minor ? guardian.phone : null, guardian_email: minor ? guardian.email : null,
     signup_source: "Registration page", auth_user_id: authId,
-    notes: `Registered online ${today()}${waitlist ? " (waitlist)" : ""}.${later ? " Clinical date: will choose later." : flex && k.id !== c.id ? ` Clinicals with the ${k.start} class.` : ""}${english ? ` Reading & math check: ${english}.` : ""}`,
+    notes: `Registered online ${today()}${waitlist ? " (waitlist)" : ""}.${later ? " Clinical date: will choose later." : flex && k.id !== c.id ? ` Clinicals with the ${k.start} class.` : ""}${english ? ` Reading & math check: ${english}.` : ""}${code ? ` Promo code: ${code.code}.` : ""}`,
   };
   const { data: st, error } = await db.from("students").insert(row).select("id").single();
   if (error) { if (authId) await db.auth.admin.deleteUser(authId).catch(() => null); console.error(error); throw new HttpError(500, "We couldn't save your registration. Please try again, or text us at (408) 256-1347."); }
   await db.from("registration_attempts").update({ ok: true }).eq("ip_hash", ip).gte("at", since);
+  if (code) await applyPromo(st.id, code, pay.plan).catch(e => console.error("promo", e));
   const end = later ? null : program === "in_person" ? k.weekday_end : schedule === "weekend" ? k.weekend_end : k.weekday_end;
   return json(req, { ok: true, id: st.id, waitlist, minor, start: c.start, end, schedule, site: g?.site ?? null, city: g?.city ?? "", address: g?.address ?? "",
     theory_end: flex ? c.theory_end : null, clinical: flex ? (later ? "later" : { start: k.clin?.[schedule]?.start ?? null, same: k.id === c.id }) : null,
@@ -210,6 +276,7 @@ Deno.serve(async (req) => {
   try {
     if (route === "options" && req.method === "GET") return await options(req);
     if (route === "submit" && req.method === "POST") return await submit(req);
+    if (route === "promo" && req.method === "POST") return await promo(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
     const s = e instanceof HttpError ? e.status : 500;
