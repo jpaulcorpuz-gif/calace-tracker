@@ -336,7 +336,7 @@
   // Card payments use Stripe's own Payment Element: card details go straight to Stripe, never to CAL ACE.
   const BAPI = CFG.supabaseUrl + "/functions/v1/billing/";
   const money2 = n => "$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  let BILL = null, BTAB = "pay", PAYOPT = "next", PAYM = "card";
+  let BILL = null, BTAB = "pay", PAYOPT = "next", PAYM = "card", PETYPE = "card";   // PETYPE: the tab picked inside Stripe (card, cashapp…)
   async function bapi(path, opts = {}) {
     const { data } = await sb.auth.getSession();
     const r = await fetch(BAPI + path, { ...opts, headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey, ...(data.session ? { Authorization: "Bearer " + data.session.access_token } : {}) } });
@@ -450,16 +450,19 @@
   const surRaw = (amt, sc) => Math.floor(Math.round(amt * 100) * sc.rate / 100) + Math.round((sc.fixed || 0) * 100);
   const surFee = (amt, sc) => Math.max(0, Math.min(surRaw(amt, sc), Math.floor(Math.round(amt * 100) * (sc.cap || 3) / 100))) / 100;
   // What the student pays with the method picked: the amount plus any credit card surcharge (same sum as the summary).
-  const payTotal = amt => { const sc = PAYM === "card" && BILL.how.surcharge; return amt + (sc && amt > 0 ? surFee(amt, sc) : 0); };
+  // Only a card can carry the surcharge: Cash App Pay (or any other Stripe tab) never does.
+  const surOn = () => PAYM === "card" && PETYPE === "card" && BILL.how.surcharge;
+  const payTotal = amt => { const sc = surOn(); return amt + (sc && amt > 0 ? surFee(amt, sc) : 0); };
   function paySum(amt) {
     if (!(amt > 0)) return `<p class="small muted">Enter an amount to see your total.</p>`;
-    const sc = PAYM === "card" && BILL.how.surcharge;
-    if (!sc) return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee</dt><dd>${money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt)}</dd></dl><p class="small nofee">No payment fee for this method.</p>`;
+    const sc = surOn();
+    if (!sc) return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee</dt><dd>${money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt)}</dd></dl><p class="small nofee">${PAYM === "card" && PETYPE === "cashapp" ? "Cash App Pay has no payment fee." : "No payment fee for this method."}</p>`;
     const fee = surFee(amt, sc), capped = fee * 100 < surRaw(amt, sc), rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money2(sc.fixed) : ""}`;
     return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee<small>Credit card ${esc(rate)}${capped ? `, capped at ${esc(sc.cap || 3)}%` : ""}</small></dt><dd>${money2(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt + fee)}</dd></dl>`
       + `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money2(amt)}. You'll see the exact total before you pay.</p>`;
   }
   function payBox(amt) {
+    PETYPE = "card";   // a fresh Stripe box opens on its Card tab
     const h = BILL.how, shown = amt != null ? money2(amt) : "the amount", sum = `<div id="paysum" aria-live="polite">${paySum(amt)}</div>`;
     if (PAYM === "card" && h.card) return `${sum}<p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p><div id="stripe-el" class="stripe-el"></div>
       <p class="err" id="pay-err" hidden></p><button class="btn primary big" type="button" id="pay-go">Review payment${amt > 0 ? " · " + money2(payTotal(amt)) : ""}</button>`;
@@ -515,6 +518,9 @@
     // prepaid or Cash App Pay and quote the exact fee before anything is charged.
     const elements = stripe.elements({ mode: "payment", amount: Math.max(50, Math.round((amount() || 1) * 100)), currency: "usd", paymentMethodCreation: "manual", appearance: { theme: "stripe", variables: { colorPrimary: "#0D9488", colorText: "#101D30", borderRadius: "10px", fontFamily: "Mulish, system-ui, sans-serif" } } });
     const pe = elements.create("payment", { layout: "tabs" }); pe.mount("#stripe-el");
+    // Switching between Card and Cash App Pay inside Stripe updates the fee, total and button right away.
+    pe.on("change", e => { const t = (e.value && e.value.type) || "card"; if (t === PETYPE) return; PETYPE = t;
+      const ps = $("paysum"); if (ps) ps.innerHTML = paySum(amount()); const g = $("pay-go"); if (g && !g.disabled) g.textContent = reviewLabel(); });
     $("pay-go").onclick = async () => {
       const err = $("pay-err"), b = $("pay-go"), fail = m => { err.hidden = false; err.textContent = m; b.disabled = false; b.textContent = reviewLabel(); };
       const amt = amount(); if (!(amt > 0)) return fail("Enter the amount to pay.");
