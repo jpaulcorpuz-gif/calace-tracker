@@ -7669,10 +7669,10 @@ async function loadReminderLog() {
 const CF_SAMPLE = 50;
 function cardFeeCfg(cfg) {
   const f = (cfg || billCfg()).card_fees || {}, s = f.surcharge || {}, n = (v, d) => v === null || v === undefined || v === "" || !isFinite(+v) ? d : +v;
-  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: s.on === true, srate: n(s.rate, 2.9) };
+  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: s.on === true, srate: n(s.rate, 2.9), sfixed: n(s.fixed, 0) };
 }
 const cfStripe = (amt, f) => (Math.round(Math.round(amt * 100) * f.rate / 100) + Math.round(f.fixed * 100)) / 100;
-const cfSurcharge = (amt, f) => { if (!f.on) return 0; const c = Math.round(amt * 100); return Math.max(0, Math.min(Math.floor(c * Math.min(3, f.srate) / 100), Math.floor(c * 0.03), Math.round(cfStripe(amt, f) * 100))) / 100; };
+const cfSurcharge = (amt, f) => { if (!f.on) return 0; const c = Math.round(amt * 100); return Math.max(0, Math.min(Math.floor(c * Math.min(3, f.srate) / 100) + Math.round((f.sfixed || 0) * 100), Math.floor(c * 0.03), Math.round(cfStripe(amt, f) * 100))) / 100; };
 function cardFeeSettings(cfg) {
   const f = cardFeeCfg(cfg);
   return `<h3>Card fees <small>What Stripe costs CAL ACE, and any fee students pay. Debit, prepaid, Cash App Pay, Zelle, cash and check never have a fee.</small></h3>
@@ -7680,11 +7680,12 @@ function cardFeeSettings(cfg) {
       <div class="f"><label for="bs-cf-fixed">Stripe fixed fee ($)</label><input id="bs-cf-fixed" type="number" step="0.01" min="0" max="100" value="${esc(f.fixed.toFixed(2))}"></div></div>
     <p class="cf-sum">Estimated Stripe cost on ${money2(CF_SAMPLE)}: <b id="bs-cf-est">${money2(cfStripe(CF_SAMPLE, f))}</b> <small>(admins only; students never see this)</small></p>
     <div class="checks"><label class="chk"><input type="checkbox" id="bs-cf-on"${f.on ? " checked" : ""}>Students pay a surcharge on credit cards</label></div>
-    <div class="fg"><div class="f"><label for="bs-cf-srate">Surcharge rate (%) <small>3% at most</small></label><input id="bs-cf-srate" type="number" step="0.01" min="0" max="3" value="${esc(f.srate)}"></div></div>
+    <div class="fg"><div class="f"><label for="bs-cf-srate">Surcharge rate (%) <small>3% at most</small></label><input id="bs-cf-srate" type="number" step="0.01" min="0" max="3" value="${esc(f.srate)}"></div>
+      <div class="f"><label for="bs-cf-sfixed">Surcharge fixed fee ($) <small>for example 0.30</small></label><input id="bs-cf-sfixed" type="number" step="0.01" min="0" max="1" value="${esc(f.sfixed.toFixed(2))}"></div></div>
     <p class="cf-sum">Student surcharge on a ${money2(CF_SAMPLE)} credit card payment: <b id="bs-cf-sest">${money2(cfSurcharge(CF_SAMPLE, f))}</b> · total <b id="bs-cf-stot">${money2(CF_SAMPLE + cfSurcharge(CF_SAMPLE, f))}</b></p>
     <p class="small-note">Keep the surcharge off until CAL ACE has confirmed the card network and California rules and approved it. When it's on, students see the fee and total before they pay, it's never counted as tuition, and it's listed separately on the Official Receipt.</p>`;
 }
-const readCardFees = () => ({ rate: num($("bs-cf-rate").value), fixed: Math.round(num($("bs-cf-fixed").value) * 100) / 100, surcharge: { on: $("bs-cf-on").checked, rate: num($("bs-cf-srate").value) } });
+const readCardFees = () => ({ rate: num($("bs-cf-rate").value), fixed: Math.round(num($("bs-cf-fixed").value) * 100) / 100, surcharge: { on: $("bs-cf-on").checked, rate: num($("bs-cf-srate").value), fixed: Math.round(num($("bs-cf-sfixed").value) * 100) / 100 } });
 /* Settings: Programs & Pricing, and Payment Methods. Admins change them; everyone else can read them. */
 function billSettings() {
   const cfg = billCfg(), plans = S.settings.pay_plans || {}, admin = isAdmin(), dis = admin ? "" : " disabled";
@@ -7745,9 +7746,9 @@ function wireBillSettings() {
     refund: { ...refundPolicy(), name: $("rpol-name").value.trim() || "Standard CNA Refund Policy", effective: $("rpol-eff").value || null, hours: num($("rpol-hours").value) || 160, rate: num($("rpol-rate").value) || 11.24, registration: num($("rpol-reg").value), supplies: num($("rpol-sup").value), estimator: $("rpol-est").checked, custom: $("rpol-custom").checked },
     ...(() => { const ds = readDocSettings(); return { prefixes: ds.prefixes, docs: { ...docCfg(), school: ds.school, auto_email: ds.auto_email } }; })() } });
   const keep = () => { const d = draft(); S.settings.pay_plans = d.plans; S.settings.billing = d.billing; };
-  const cfLive = () => { const r = readCardFees(), f = { rate: r.rate, fixed: r.fixed, on: r.surcharge.on, srate: r.surcharge.rate }, s = cfSurcharge(CF_SAMPLE, f);
+  const cfLive = () => { const r = readCardFees(), f = { rate: r.rate, fixed: r.fixed, on: r.surcharge.on, srate: r.surcharge.rate, sfixed: r.surcharge.fixed }, s = cfSurcharge(CF_SAMPLE, f);
     $("bs-cf-est").textContent = money2(cfStripe(CF_SAMPLE, f)); $("bs-cf-sest").textContent = money2(s); $("bs-cf-stot").textContent = money2(CF_SAMPLE + s); };
-  ["bs-cf-rate", "bs-cf-fixed", "bs-cf-srate", "bs-cf-on"].forEach(id => { if ($(id)) $(id).oninput = $(id).onchange = cfLive; });
+  ["bs-cf-rate", "bs-cf-fixed", "bs-cf-srate", "bs-cf-sfixed", "bs-cf-on"].forEach(id => { if ($(id)) $(id).oninput = $(id).onchange = cfLive; });
   wireDocSettings(keep);
   if ($("bs-addplan")) $("bs-addplan").onclick = () => { keep(); let n = 1; while (S.settings.pay_plans["plan_" + n]) n++; S.settings.pay_plans["plan_" + n] = { label: "New plan" }; BILL.dirty = true; renderBilling(); };
   if ($("bs-addfee")) $("bs-addfee").onclick = () => { keep(); S.settings.billing.fees = (S.settings.billing.fees || []).concat([{ name: "", amount: 0, per: "each" }]); BILL.dirty = true; renderBilling(); };
@@ -7763,6 +7764,7 @@ function wireBillSettings() {
     if (!(cf.rate >= 0 && cf.rate <= 100) || $("bs-cf-rate").value === "") return fail("Enter a Stripe rate between 0 and 100%.");
     if (!(cf.fixed >= 0 && cf.fixed <= 100) || $("bs-cf-fixed").value === "") return fail("Enter a Stripe fixed fee between $0.00 and $100.00.");
     if (!(cf.surcharge.rate >= 0 && cf.surcharge.rate <= 3) || $("bs-cf-srate").value === "") return fail("The credit card surcharge can be 0% to 3%.");
+    if (!(cf.surcharge.fixed >= 0 && cf.surcharge.fixed <= 1) || $("bs-cf-sfixed").value === "") return fail("The surcharge fixed fee can be $0.00 to $1.00.");
     if (cf.surcharge.on && !cfOld.on && !confirm(`Turn on a ${cf.surcharge.rate}% surcharge for students paying by credit card?\n\nOnly do this after CAL ACE has confirmed the card network and California rules and approved it.`)) return;
     $("bs-save").disabled = true; err.hidden = true;
     const now = new Date().toISOString();
@@ -7771,8 +7773,8 @@ function wireBillSettings() {
     if (error) return fail(errText(error));
     S.settings.pay_plans = d.plans; S.settings.billing = d.billing; BILL.dirty = false;
     await sb.from("activity_log").insert({ user_email: S.me.email, action: "Billing settings changed", details: "Programs & Pricing / Payment Methods" }).then(() => {}, () => {});
-    if (cf.rate !== cfOld.rate || cf.fixed !== cfOld.fixed || cf.surcharge.on !== cfOld.on || cf.surcharge.rate !== cfOld.srate)
-      await sb.from("activity_log").insert({ user_email: S.me.email, action: "Card fees changed", details: `Stripe cost ${cfOld.rate}% + ${money2(cfOld.fixed)} → ${cf.rate}% + ${money2(cf.fixed)}; student credit card surcharge ${cfOld.on ? cfOld.srate + "%" : "off"} → ${cf.surcharge.on ? cf.surcharge.rate + "%" : "off"}` }).then(() => {}, () => {});
+    if (cf.rate !== cfOld.rate || cf.fixed !== cfOld.fixed || cf.surcharge.on !== cfOld.on || cf.surcharge.rate !== cfOld.srate || cf.surcharge.fixed !== cfOld.sfixed)
+      await sb.from("activity_log").insert({ user_email: S.me.email, action: "Card fees changed", details: `Stripe cost ${cfOld.rate}% + ${money2(cfOld.fixed)} → ${cf.rate}% + ${money2(cf.fixed)}; student credit card surcharge ${cfOld.on ? cfOld.srate + "% + " + money2(cfOld.sfixed) : "off"} → ${cf.surcharge.on ? cf.surcharge.rate + "% + " + money2(cf.surcharge.fixed) : "off"}` }).then(() => {}, () => {});
     toast("Billing settings saved. Existing payments and each student's own dates aren't changed."); render();
   };
 }

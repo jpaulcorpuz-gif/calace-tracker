@@ -446,11 +446,16 @@
   }
   // Payment amount, fee and total, before checkout. A credit card surcharge only applies when CAL ACE turns it on
   // (Billing → Payment Methods → Card fees), and the server checks the card Stripe verified, so the exact fee shows at review.
+  // Fee = rate + fixed (e.g. 2.9% + $0.30), never over 3%: the same sum the server does (it rechecks the real card).
+  const surRaw = (amt, sc) => Math.floor(Math.round(amt * 100) * sc.rate / 100) + Math.round((sc.fixed || 0) * 100);
+  const surFee = (amt, sc) => Math.max(0, Math.min(surRaw(amt, sc), Math.floor(Math.round(amt * 100) * (sc.cap || 3) / 100))) / 100;
   function paySum(amt) {
     if (!(amt > 0)) return `<p class="small muted">Enter an amount to see your total.</p>`;
-    const sur = PAYM === "card" && BILL.how.surcharge;
-    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee</dt><dd>${sur ? "Shown at review" : money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${sur ? "From " + money2(amt) : money2(amt)}</dd></dl>`
-      + (sur ? `<p class="small muted">Credit cards have a ${esc(BILL.how.surcharge.rate)}% surcharge. Debit cards, prepaid cards and Cash App Pay have no fee. You'll see the exact total before you pay.</p>` : `<p class="small nofee">No payment fee for this method.</p>`);
+    const sc = PAYM === "card" && BILL.how.surcharge;
+    if (!sc) return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee</dt><dd>${money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt)}</dd></dl><p class="small nofee">No payment fee for this method.</p>`;
+    const fee = surFee(amt, sc), capped = fee * 100 < surRaw(amt, sc), rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money2(sc.fixed) : ""}`;
+    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee<small>Credit card ${esc(rate)}${capped ? `, capped at ${esc(sc.cap || 3)}%` : ""}</small></dt><dd>${money2(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt + fee)}</dd></dl>`
+      + `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money2(amt)}. You'll see the exact total before you pay.</p>`;
   }
   function payBox(amt) {
     const h = BILL.how, shown = amt != null ? money2(amt) : "the amount", sum = `<div id="paysum" aria-live="polite">${paySum(amt)}</div>`;

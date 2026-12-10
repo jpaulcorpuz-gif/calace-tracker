@@ -190,12 +190,13 @@ function checkAmount(a: Awaited<ReturnType<typeof account>>, amount: number) {
 function feeCfg(b: Record<string, any>) {
   const f = (b.card_fees ?? {}) as Record<string, any>, sc = (f.surcharge ?? {}) as Record<string, any>;
   const n = (v: unknown, d: number) => Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d;
-  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: sc.on === true, srate: Math.min(3, Math.max(0, n(sc.rate, 2.9))) };
+  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: sc.on === true, srate: Math.min(3, Math.max(0, n(sc.rate, 2.9))), sfixed: Math.min(1, Math.max(0, n(sc.fixed, 0))) };
 }
 const stripeCost = (c: number, f: ReturnType<typeof feeCfg>) => Math.round(c * f.rate / 100) + Math.round(f.fixed * 100);
 function feeCents(c: number, funding: string | null, f: ReturnType<typeof feeCfg>) {
   if (!f.on || funding !== "credit") return 0;
-  return Math.max(0, Math.min(Math.floor(c * f.srate / 100), Math.floor(c * 0.03), stripeCost(c, f)));
+  // surcharge = rate + fixed (e.g. 2.9% + $0.30), never more than 3% of the payment or the Stripe cost
+  return Math.max(0, Math.min(Math.floor(c * f.srate / 100) + Math.round(f.sfixed * 100), Math.floor(c * 0.03), stripeCost(c, f)));
 }
 // What the student picked: the next installment, the full balance, or a custom amount.
 function pickAmount(a: Awaited<ReturnType<typeof account>>, d: Record<string, any>) {
@@ -401,7 +402,7 @@ async function accountRoute(req: Request) {
     history: a.pays.filter(p => p.status !== "rejected").map(p => ({ date: p.paid_on || String(p.created_at).slice(0, 10), label: p.description || NAMES[p.stage], method: METHOD[p.method] ?? "", amount: Number(p.amount), status: p.status ?? "confirmed", ref: p.reference ?? "" })),
     documents: docs ?? [], links: (reqs ?? []).map(r => ({ url: PAY_PAGE + "?t=" + r.token, amount: Number(r.amount), description: r.description, due_date: r.due_date })),
     how: { card: !!STRIPE_KEY && (b.methods ?? {}).stripe !== false, publishable_key: b.stripe_pk ?? null, custom: b.allow_custom !== false, min_custom: Number(b.min_custom ?? 50),
-      surcharge: feeCfg(b).on ? { rate: feeCfg(b).srate } : null,
+      surcharge: feeCfg(b).on ? { rate: feeCfg(b).srate, fixed: feeCfg(b).sfixed, cap: 3 } : null,
       zelle: (b.methods ?? {}).zelle !== false ? (b.zelle_email || "payment@calacenursingacademy.com") : null, cash_check: (b.methods ?? {}).cash !== false || (b.methods ?? {}).check !== false,
       office: b.office || "CAL ACE Nursing Academy, 1535 Landess Avenue, Unit 103, Milpitas, CA 95035", payee: b.check_payee || "" },
     student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code ?? "" },
