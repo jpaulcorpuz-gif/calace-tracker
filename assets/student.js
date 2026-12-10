@@ -449,6 +449,8 @@
   // Fee = rate + fixed (e.g. 2.9% + $0.30), never over 3%: the same sum the server does (it rechecks the real card).
   const surRaw = (amt, sc) => Math.floor(Math.round(amt * 100) * sc.rate / 100) + Math.round((sc.fixed || 0) * 100);
   const surFee = (amt, sc) => Math.max(0, Math.min(surRaw(amt, sc), Math.floor(Math.round(amt * 100) * (sc.cap || 3) / 100))) / 100;
+  // What the student pays with the method picked: the amount plus any credit card surcharge (same sum as the summary).
+  const payTotal = amt => { const sc = PAYM === "card" && BILL.how.surcharge; return amt + (sc && amt > 0 ? surFee(amt, sc) : 0); };
   function paySum(amt) {
     if (!(amt > 0)) return `<p class="small muted">Enter an amount to see your total.</p>`;
     const sc = PAYM === "card" && BILL.how.surcharge;
@@ -460,7 +462,7 @@
   function payBox(amt) {
     const h = BILL.how, shown = amt != null ? money2(amt) : "the amount", sum = `<div id="paysum" aria-live="polite">${paySum(amt)}</div>`;
     if (PAYM === "card" && h.card) return `${sum}<p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p><div id="stripe-el" class="stripe-el"></div>
-      <p class="err" id="pay-err" hidden></p><button class="btn primary big" type="button" id="pay-go">Review payment${amt > 0 ? " · " + money2(amt) : ""}</button>`;
+      <p class="err" id="pay-err" hidden></p><button class="btn primary big" type="button" id="pay-go">Review payment${amt > 0 ? " · " + money2(payTotal(amt)) : ""}</button>`;
     if (PAYM === "office") return sum + officeBox(h);
     if (PAYM === "zelle" && h.zelle) return sum + `<ol class="steps"><li>Send ${shown} by Zelle to <b>${esc(h.zelle)}</b> <button class="btn ghost sm" type="button" id="copy-zelle">Copy email</button></li><li>In the memo, write <b>${esc(BILL.student.name)}${BILL.student.code ? " – " + esc(BILL.student.code) : ""}</b>.</li><li>Upload your Zelle confirmation below. It shows as <b>Verifying</b> until the office confirms the money arrived.</li></ol>
       <form id="zf" class="fgrid" novalidate><div class="f"><label for="z-amt">Amount sent</label><input id="z-amt" inputmode="decimal" value="${amt != null ? esc(amt) : ""}"></div><div class="f"><label for="z-date">Date sent</label><input id="z-date" type="date" value="${esc(DATA.today)}" max="${esc(DATA.today)}"></div>
@@ -488,7 +490,7 @@
   }
   async function wirePayBox() {
     const amount = () => PAYOPT === "custom" ? Number(String(($("pay-custom") || {}).value || "").replace(/[^0-9.]/g, "")) : PAYOPT === "full" ? BILL.balance : (BILL.next ? BILL.next.amount : BILL.balance);
-    const reviewLabel = () => "Review payment" + (amount() > 0 ? " · " + money2(amount()) : "");
+    const reviewLabel = () => "Review payment" + (amount() > 0 ? " · " + money2(payTotal(amount())) : "");
     if ($("pay-custom")) $("pay-custom").oninput = () => { const g = $("pay-go"); if (g) g.textContent = reviewLabel(); const z = $("z-amt"); if (z) z.value = amount() || ""; const ps = $("paysum"); if (ps) ps.innerHTML = paySum(amount()); };
     if ($("copy-zelle")) $("copy-zelle").onclick = async () => { try { await navigator.clipboard.writeText(BILL.how.zelle); toast("Zelle email copied."); } catch (e) { toast(BILL.how.zelle); } };
     if ($("zf")) $("zf").onsubmit = async e => {
