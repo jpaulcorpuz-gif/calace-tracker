@@ -3,7 +3,8 @@
 //
 // Student (Student Portal sign-in)
 //   GET  account                     tuition, schedule with due dates, payments, documents, open payment links, how to pay, refund estimator data
-//   POST intent  { option: "next" | "full" | "custom", amount? }   a Stripe PaymentIntent for the student's own balance
+//   POST quote   { option, amount?, payment_method? }   payment amount, card fee and total for the review step
+//   POST intent  { option: "next" | "full" | "custom", amount?, payment_method?, expect_total? }   a Stripe PaymentIntent for the student's own balance
 //   GET  doc?id=                     one of the student's own invoices / receipts / statements (snapshot to draw the PDF)
 //   POST refund-request { hours, after_day1, supplies, note }   ask CAL ACE to review a refund (changes nothing else)
 // Anyone with the link
@@ -168,9 +169,10 @@ async function stripe(path: string, body?: Record<string, string>, idem?: string
   if (!r.ok) { console.error("stripe", path, r.status, j?.error?.message); throw new HttpError(502, "The card payment couldn't be started: " + (j?.error?.message ?? r.status)); }
   return j;
 }
-async function createIntent(s: Record<string, any>, amount: number, description: string, meta: Record<string, string>, idem: string) {
+async function createIntent(s: Record<string, any>, amount: number, description: string, meta: Record<string, string>, idem: string, pm?: string) {
   const pi = await stripe("payment_intents", {
     amount: String(cents(amount)), currency: "usd", "automatic_payment_methods[enabled]": "true", description: `CAL ACE: ${description} (${s.first_name} ${s.last_name})`,
+    ...(pm ? { payment_method: pm } : {}),
     ...(s.email ? { receipt_email: s.email } : {}), "metadata[student_id]": s.id, "metadata[student]": `${s.first_name} ${s.last_name}`, "metadata[code]": s.student_code ?? "", ...Object.fromEntries(Object.entries(meta).map(([k, v]) => [`metadata[${k}]`, v])),
   }, idem);
   return { client_secret: pi.client_secret, amount, id: pi.id };
@@ -180,8 +182,23 @@ function checkAmount(a: Awaited<ReturnType<typeof account>>, amount: number) {
   if (a.balance <= 0) throw new HttpError(400, "There's nothing left to pay on this account.");
   if (cents(amount) > cents(a.balance)) throw new HttpError(400, `That's more than the balance of ${money(a.balance)}.`);
 }
-async function intent(req: Request) {
-  const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
+// Card fees (Billing → Payment Methods → Card fees). Two separate settings:
+//   rate / fixed       the estimated Stripe cost (default 2.9% + $0.30, U.S. online cards). Shown to admins only.
+//   surcharge.on/rate  a fee the student pays. OFF by default; only on a verified credit card (Stripe's own funding check),
+//                      never on debit, prepaid, Cash App Pay, Zelle, cash or check. Never more than 3% or the Stripe cost.
+// Worked out here, never trusted from the browser. Amounts in whole cents.
+function feeCfg(b: Record<string, any>) {
+  const f = (b.card_fees ?? {}) as Record<string, any>, sc = (f.surcharge ?? {}) as Record<string, any>;
+  const n = (v: unknown, d: number) => Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d;
+  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: sc.on === true, srate: Math.min(3, Math.max(0, n(sc.rate, 2.9))) };
+}
+const stripeCost = (c: number, f: ReturnType<typeof feeCfg>) => Math.round(c * f.rate / 100) + Math.round(f.fixed * 100);
+function feeCents(c: number, funding: string | null, f: ReturnType<typeof feeCfg>) {
+  if (!f.on || funding !== "credit") return 0;
+  return Math.max(0, Math.min(Math.floor(c * f.srate / 100), Math.floor(c * 0.03), stripeCost(c, f)));
+}
+// What the student picked: the next installment, the full balance, or a custom amount.
+function pickAmount(a: Awaited<ReturnType<typeof account>>, d: Record<string, any>) {
   const b = a.billing; if ((b.methods ?? {}).stripe === false) throw new HttpError(409, "Card payments are turned off. Please choose another way to pay.");
   let amount = 0, desc = "";
   if (d.option === "full") { amount = a.balance; desc = "Full balance"; }
@@ -192,8 +209,38 @@ async function intent(req: Request) {
     desc = "Payment toward balance";
   } else { if (!a.next) throw new HttpError(400, "There's nothing left to pay on this account."); amount = a.next.open; desc = a.next.label; }
   checkAmount(a, amount);
-  const idem = `stu-${s.id}-${cents(amount)}-${d.option ?? "next"}-${a.pays.length}-${today()}`;
-  return json(req, await createIntent(s, amount, desc, { source: "portal", option: String(d.option ?? "next") }, idem));
+  return { amount, desc };
+}
+// The card (or Cash App Pay) the student entered, as Stripe verified it. Created in the browser by Stripe.js.
+async function payMethod(id: unknown) {
+  const pm = String(id ?? "");
+  if (!pm) return null;
+  if (!/^pm_[A-Za-z0-9]+$/.test(pm)) throw new HttpError(400, "Enter your card details again.");
+  const p = await stripe("payment_methods/" + pm);
+  if (p.customer) throw new HttpError(400, "Enter your card details again.");
+  const funding = p.type === "card" ? String(p.card?.funding ?? "unknown") : null;
+  const label = p.type === "card" ? `${String(p.card?.brand ?? "card").replace(/^\w/, (x: string) => x.toUpperCase())} ${funding === "credit" ? "credit" : funding === "debit" ? "debit" : funding === "prepaid" ? "prepaid" : ""} card ending ${p.card?.last4 ?? ""}`.replace(/\s+/g, " ")
+    : p.type === "cashapp" ? "Cash App Pay" : p.type === "us_bank_account" ? "Bank account" : String(p.type ?? "Card").replace(/_/g, " ");
+  return { id: pm, type: String(p.type), funding, label };
+}
+// POST quote { option, amount?, payment_method? }: payment amount, fee and total for the review step.
+async function quote(req: Request) {
+  const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
+  const { amount, desc } = pickAmount(a, d), f = feeCfg(a.billing), pm = await payMethod(d.payment_method);
+  const fee = feeCents(cents(amount), pm?.funding ?? null, f) / 100;
+  return json(req, { amount, fee, total: Math.round((amount + fee) * 100) / 100, label: desc, method: pm?.label ?? null,
+    fee_label: fee > 0 ? "Credit card surcharge" : "Payment fee" });
+}
+async function intent(req: Request) {
+  const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
+  const { amount, desc } = pickAmount(a, d), f = feeCfg(a.billing), pm = await payMethod(d.payment_method);
+  const fee = feeCents(cents(amount), pm?.funding ?? null, f);
+  // The student saw this total on the review step: if anything changed since, ask them to look again.
+  if (d.expect_total != null && cents(Number(d.expect_total)) !== cents(amount) + fee) throw new HttpError(409, "The total changed. Please review your payment again.");
+  const idem = `stu-${s.id}-${cents(amount)}-${fee}-${d.option ?? "next"}-${pm?.id ?? "x"}-${a.pays.length}-${today()}`;
+  const meta: Record<string, string> = { source: "portal", option: String(d.option ?? "next"), tuition_cents: String(cents(amount)), fee_cents: String(fee) };
+  if (!fee) return json(req, { ...(await createIntent(s, amount, desc, meta, idem, pm?.id)), fee: 0, total: amount });
+  return json(req, { ...(await createIntent(s, (cents(amount) + fee) / 100, `${desc} + credit card surcharge`, meta, idem, pm?.id)), amount, fee: fee / 100, total: (cents(amount) + fee) / 100 });
 }
 async function linkInfo(req: Request) {
   const t = new URL(req.url).searchParams.get("t") ?? "";
@@ -258,7 +305,9 @@ async function webhook(req: Request) {
   if (!sid) { await addUnmatched(pi); return new Response("unmatched"); }
   const { data: s } = await db.from("students").select("*").eq("id", sid).maybeSingle();
   if (!s) return new Response("student gone");
-  const a = await account(s), amount = pi.amount_received / 100, paidOn = today(), onTerminal = isTerminal(pi);
+  // A credit card surcharge (Card fees) is kept apart from tuition: it never pays down an installment.
+  const feeC = Math.max(0, Math.min(Number(pi.metadata?.fee_cents ?? 0) || 0, pi.amount_received)), fee = feeC / 100;
+  const a = await account(s), amount = (pi.amount_received - feeC) / 100, paidOn = today(), onTerminal = isTerminal(pi);
   // Split the payment over the open installments: the link's installments first, then in order.
   const first = String(pi.metadata?.stages ?? "").split(",").filter(Boolean);
   const order = [...a.sch.filter(r => first.includes(r.k)), ...a.sch.filter(r => !first.includes(r.k))];
@@ -268,14 +317,15 @@ async function webhook(req: Request) {
   const desc = pi.metadata?.source === "link" ? (await db.from("payment_requests").select("description").eq("id", Number(pi.metadata.request_id)).maybeSingle()).data?.description : null;
   const ins = rows.map((r, i) => ({ student_id: s.id, stage: r.stage, amount: r.amount, method: onTerminal ? "terminal" : "stripe", paid_on: paidOn, source: "stripe", status: "confirmed",
     stripe_event_id: i === 0 ? pi.id : `${pi.id}:${i}`, reference: pi.latest_charge ?? pi.id, description: desc ?? NAMES[r.stage as string], verified_by: "Stripe", verified_at: new Date().toISOString(),
-    note: onTerminal ? "Office card terminal" : pi.metadata?.source === "link" ? "Paid with a payment link" : "Paid in the Student Portal" }));
+    card_fee: i === 0 ? fee : 0,
+    note: (onTerminal ? "Office card terminal" : pi.metadata?.source === "link" ? "Paid with a payment link" : "Paid in the Student Portal") + (i === 0 && fee > 0 ? ` · credit card surcharge ${money(fee)} paid separately (not tuition)` : "") }));
   const { data: saved, error } = await db.from("payments").insert(ins).select();
   if (error) { if (/duplicate/i.test(error.message)) return new Response("already recorded"); console.error(error); return new Response("error", { status: 500 }); }
   if (pi.metadata?.source === "link") await db.from("payment_requests").update({ status: "paid", paid_at: new Date().toISOString(), stripe_pi: pi.id }).eq("id", Number(pi.metadata.request_id));
   // Official Receipt for the payment, with the account as it is now.
   try {
     const after = await account(s), number = await nextNumber("receipt");
-    const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: onTerminal ? "Card on the office terminal" : "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: onTerminal ? (pi.metadata?.by || "Office terminal") : "Stripe (online payment)" } };
+    const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: onTerminal ? "Card on the office terminal" : "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: onTerminal ? (pi.metadata?.by || "Office terminal") : "Stripe (online payment)", ...(fee > 0 ? { fee, fee_label: "Credit card surcharge", total: pi.amount_received / 100 } : {}) } };
     const { data: doc, error: de } = await db.from("billing_documents").insert({ kind: "receipt", number, student_id: s.id, payment_id: saved![0].id, amount, status: "issued", data, created_by: "Stripe" }).select().single();
     if (de) throw de;
     if (s.email) {
@@ -317,7 +367,7 @@ const bytesB64 = (u: Uint8Array) => { let x = ""; for (let i = 0; i < u.length; 
 // Email the Official Receipt (PDF attached) from the CAL ACE mailbox. Throws if it couldn't be sent.
 async function mailReceipt(s: Record<string, any>, doc: Record<string, any>, balance: number) {
   const g = await gmailToken(); if (!g) throw new Error("No Gmail sending account is connected (or its sign-in expired).");
-  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>Hi ${s.first_name},</p><p>Thank you! We received your card payment of <b>${money(Number(doc.amount))}</b>.</p>
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>Hi ${s.first_name},</p><p>Thank you! We received your card payment of <b>${money(Number(doc.amount))}</b>${doc.data?.payment?.fee > 0 ? ` (plus a ${money(Number(doc.data.payment.fee))} credit card surcharge; ${money(Number(doc.data.payment.total))} charged in all)` : ""}.</p>
     <p>Your Official Receipt <b>${doc.number}</b> is attached.<br>Remaining balance: <b>${money(balance)}</b></p><p>You can also view it any time in your <a href="${PORTAL}">Student Portal</a> under Billing.</p><p>CAL ACE Nursing Academy</p></div>`;
   let pdf = ""; try { pdf = bytesB64(await docPdf(doc)).replace(/.{76}/g, "$&\r\n"); } catch (e) { console.error("receipt pdf", (e as Error).message); }
   const bd = "calace" + crypto.randomUUID().replace(/-/g, "");
@@ -351,6 +401,7 @@ async function accountRoute(req: Request) {
     history: a.pays.filter(p => p.status !== "rejected").map(p => ({ date: p.paid_on || String(p.created_at).slice(0, 10), label: p.description || NAMES[p.stage], method: METHOD[p.method] ?? "", amount: Number(p.amount), status: p.status ?? "confirmed", ref: p.reference ?? "" })),
     documents: docs ?? [], links: (reqs ?? []).map(r => ({ url: PAY_PAGE + "?t=" + r.token, amount: Number(r.amount), description: r.description, due_date: r.due_date })),
     how: { card: !!STRIPE_KEY && (b.methods ?? {}).stripe !== false, publishable_key: b.stripe_pk ?? null, custom: b.allow_custom !== false, min_custom: Number(b.min_custom ?? 50),
+      surcharge: feeCfg(b).on ? { rate: feeCfg(b).srate } : null,
       zelle: (b.methods ?? {}).zelle !== false ? (b.zelle_email || "payment@calacenursingacademy.com") : null, cash_check: (b.methods ?? {}).cash !== false || (b.methods ?? {}).check !== false,
       office: b.office || "CAL ACE Nursing Academy, 1535 Landess Avenue, Unit 103, Milpitas, CA 95035", payee: b.check_payee || "" },
     student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code ?? "" },
@@ -605,6 +656,7 @@ Deno.serve(async (req) => {
     }
     if (req.method === "POST") switch (route) {
       case "intent": return await intent(req);
+      case "quote": return await quote(req);
       case "link-intent": return await linkIntent(req);
       case "request": return await request(req);
       case "cancel-request": return await cancelRequest(req);

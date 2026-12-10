@@ -7663,6 +7663,28 @@ async function loadReminderLog() {
   $("rm-out").innerHTML = `<p class="small-note">Recent reminders</p><table class="ledger-table"><thead><tr><th>Sent</th><th>Student</th><th>Installment</th><th>How</th><th>Status</th></tr></thead><tbody>${data.map(r => { const s = S.students.find(x => x.id === r.student_id); return `<tr><td>${esc(fmtDate(String(r.sent_at).slice(0, 10)))}</td><td>${s ? esc(s.last_name + ", " + s.first_name) : ""}</td><td>${esc(INST_NAMES[r.stage] || r.stage)} · ${r.offset_days < 0 ? -r.offset_days + " days before" : r.offset_days === 0 ? "due date" : r.offset_days + " days after"}</td><td>${esc(r.channel === "sms" ? "Text" : "Email")}</td><td>${r.status === "failed" ? `<span class="red">Failed</span><small>${esc(r.detail || "")}</small>` : "Sent"}</td></tr>`; }).join("")}</tbody></table>`;
 }
 
+/* Card fees (Payment Methods). Two separate settings, both in whole cents on the server (billing Edge Function, feeCents):
+   the estimated Stripe cost (admins only, default 2.9% + $0.30 for U.S. online cards), and a student surcharge that is OFF
+   by default and, when on, applies only to a credit card Stripe has verified, capped at 3% and at the Stripe cost. */
+const CF_SAMPLE = 50;
+function cardFeeCfg(cfg) {
+  const f = (cfg || billCfg()).card_fees || {}, s = f.surcharge || {}, n = (v, d) => v === null || v === undefined || v === "" || !isFinite(+v) ? d : +v;
+  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: s.on === true, srate: n(s.rate, 2.9) };
+}
+const cfStripe = (amt, f) => (Math.round(Math.round(amt * 100) * f.rate / 100) + Math.round(f.fixed * 100)) / 100;
+const cfSurcharge = (amt, f) => { if (!f.on) return 0; const c = Math.round(amt * 100); return Math.max(0, Math.min(Math.floor(c * Math.min(3, f.srate) / 100), Math.floor(c * 0.03), Math.round(cfStripe(amt, f) * 100))) / 100; };
+function cardFeeSettings(cfg) {
+  const f = cardFeeCfg(cfg);
+  return `<h3>Card fees <small>What Stripe costs CAL ACE, and any fee students pay. Debit, prepaid, Cash App Pay, Zelle, cash and check never have a fee.</small></h3>
+    <div class="fg"><div class="f"><label for="bs-cf-rate">Stripe rate (%)</label><input id="bs-cf-rate" type="number" step="0.01" min="0" max="100" value="${esc(f.rate)}"></div>
+      <div class="f"><label for="bs-cf-fixed">Stripe fixed fee ($)</label><input id="bs-cf-fixed" type="number" step="0.01" min="0" max="100" value="${esc(f.fixed.toFixed(2))}"></div></div>
+    <p class="cf-sum">Estimated Stripe cost on ${money2(CF_SAMPLE)}: <b id="bs-cf-est">${money2(cfStripe(CF_SAMPLE, f))}</b> <small>(admins only; students never see this)</small></p>
+    <div class="checks"><label class="chk"><input type="checkbox" id="bs-cf-on"${f.on ? " checked" : ""}>Students pay a surcharge on credit cards</label></div>
+    <div class="fg"><div class="f"><label for="bs-cf-srate">Surcharge rate (%) <small>3% at most</small></label><input id="bs-cf-srate" type="number" step="0.01" min="0" max="3" value="${esc(f.srate)}"></div></div>
+    <p class="cf-sum">Student surcharge on a ${money2(CF_SAMPLE)} credit card payment: <b id="bs-cf-sest">${money2(cfSurcharge(CF_SAMPLE, f))}</b> · total <b id="bs-cf-stot">${money2(CF_SAMPLE + cfSurcharge(CF_SAMPLE, f))}</b></p>
+    <p class="small-note">Keep the surcharge off until CAL ACE has confirmed the card network and California rules and approved it. When it's on, students see the fee and total before they pay, it's never counted as tuition, and it's listed separately on the Official Receipt.</p>`;
+}
+const readCardFees = () => ({ rate: num($("bs-cf-rate").value), fixed: Math.round(num($("bs-cf-fixed").value) * 100) / 100, surcharge: { on: $("bs-cf-on").checked, rate: num($("bs-cf-srate").value) } });
 /* Settings: Programs & Pricing, and Payment Methods. Admins change them; everyone else can read them. */
 function billSettings() {
   const cfg = billCfg(), plans = S.settings.pay_plans || {}, admin = isAdmin(), dis = admin ? "" : " disabled";
@@ -7691,6 +7713,7 @@ function billSettings() {
     <div class="fg">${field("bs-pk", "Stripe publishable key (pk_test_… for the Sandbox, pk_live_… when live)", cfg.stripe_pk || "", "text", "w")}
       <div class="f"><label for="bs-min">Smallest custom amount a student can pay</label><input id="bs-min" type="number" step="1" min="1" value="${esc(num(cfg.min_custom) || 50)}"></div></div>
     <div class="checks"><label class="chk"><input type="checkbox" id="bs-custom"${cfg.allow_custom !== false ? " checked" : ""}>Students can pay a custom amount (not only the next installment or the full balance)</label></div>
+    ${cardFeeSettings(cfg)}
     <p class="small-note">The secret key and webhook secret go only in Supabase (Edge Functions → Secrets: <code>STRIPE_SECRET_KEY</code>, <code>STRIPE_WEBHOOK_SECRET</code>). In Stripe, add a webhook endpoint for <code>payment_intent.succeeded</code> at <code>${esc(CFG.supabaseUrl)}/functions/v1/billing/webhook</code>. Test everything in the Sandbox before switching to live keys.</p>
     ${terminalSettings(dis)}
   </section>
@@ -7716,11 +7739,15 @@ function wireBillSettings() {
     methods: Object.fromEntries(["stripe", "zelle", "cash", "check", "terminal"].map(k => [k, $("bs-m-" + k).checked])),
     zelle_email: $("bs-zelle").value.trim(), check_payee: $("bs-payee").value.trim(), office: $("bs-office").value.trim(),
     stripe_pk: $("bs-pk").value.trim() || null, allow_custom: $("bs-custom").checked, min_custom: num($("bs-min").value) || 50, referral_amount: num($("bs-ref").value) || 50,
+    card_fees: readCardFees(),
     terminal: { ...termCfg(), provider: $("bs-tprov").value, reader_id: $("bs-treader").value.trim(), location: $("bs-tloc").value.trim(), auto_import: $("bs-timport").checked },
     reminders: { ...(billCfg().reminders || {}), enabled: $("rm-on").checked, offsets: [...document.querySelectorAll(".rm-off:checked")].map(i => +i.value), email: $("rm-email").checked, sms: $("rm-sms").checked },
     refund: { ...refundPolicy(), name: $("rpol-name").value.trim() || "Standard CNA Refund Policy", effective: $("rpol-eff").value || null, hours: num($("rpol-hours").value) || 160, rate: num($("rpol-rate").value) || 11.24, registration: num($("rpol-reg").value), supplies: num($("rpol-sup").value), estimator: $("rpol-est").checked, custom: $("rpol-custom").checked },
     ...(() => { const ds = readDocSettings(); return { prefixes: ds.prefixes, docs: { ...docCfg(), school: ds.school, auto_email: ds.auto_email } }; })() } });
   const keep = () => { const d = draft(); S.settings.pay_plans = d.plans; S.settings.billing = d.billing; };
+  const cfLive = () => { const r = readCardFees(), f = { rate: r.rate, fixed: r.fixed, on: r.surcharge.on, srate: r.surcharge.rate }, s = cfSurcharge(CF_SAMPLE, f);
+    $("bs-cf-est").textContent = money2(cfStripe(CF_SAMPLE, f)); $("bs-cf-sest").textContent = money2(s); $("bs-cf-stot").textContent = money2(CF_SAMPLE + s); };
+  ["bs-cf-rate", "bs-cf-fixed", "bs-cf-srate", "bs-cf-on"].forEach(id => { if ($(id)) $(id).oninput = $(id).onchange = cfLive; });
   wireDocSettings(keep);
   if ($("bs-addplan")) $("bs-addplan").onclick = () => { keep(); let n = 1; while (S.settings.pay_plans["plan_" + n]) n++; S.settings.pay_plans["plan_" + n] = { label: "New plan" }; BILL.dirty = true; renderBilling(); };
   if ($("bs-addfee")) $("bs-addfee").onclick = () => { keep(); S.settings.billing.fees = (S.settings.billing.fees || []).concat([{ name: "", amount: 0, per: "each" }]); BILL.dirty = true; renderBilling(); };
@@ -7732,6 +7759,11 @@ function wireBillSettings() {
     if (bad) return fail(`The ${bad[1].label} plan doesn't add up to the tuition. Installments only split the tuition; they can't add or remove charges.`);
     if (d.billing.zelle_email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.billing.zelle_email)) return fail("Check the Zelle email.");
     if (d.billing.stripe_pk && !/^pk_(test|live)_[A-Za-z0-9]+$/.test(d.billing.stripe_pk)) return fail("The Stripe publishable key starts with pk_test_ or pk_live_. Never paste the secret key (sk_…) here.");
+    const cf = d.billing.card_fees, cfOld = cardFeeCfg();
+    if (!(cf.rate >= 0 && cf.rate <= 100) || $("bs-cf-rate").value === "") return fail("Enter a Stripe rate between 0 and 100%.");
+    if (!(cf.fixed >= 0 && cf.fixed <= 100) || $("bs-cf-fixed").value === "") return fail("Enter a Stripe fixed fee between $0.00 and $100.00.");
+    if (!(cf.surcharge.rate >= 0 && cf.surcharge.rate <= 3) || $("bs-cf-srate").value === "") return fail("The credit card surcharge can be 0% to 3%.");
+    if (cf.surcharge.on && !cfOld.on && !confirm(`Turn on a ${cf.surcharge.rate}% surcharge for students paying by credit card?\n\nOnly do this after CAL ACE has confirmed the card network and California rules and approved it.`)) return;
     $("bs-save").disabled = true; err.hidden = true;
     const now = new Date().toISOString();
     const { error } = await sb.from("settings").upsert([{ key: "pay_plans", value: d.plans, updated_at: now }, { key: "billing", value: d.billing, updated_at: now }]);
@@ -7739,6 +7771,8 @@ function wireBillSettings() {
     if (error) return fail(errText(error));
     S.settings.pay_plans = d.plans; S.settings.billing = d.billing; BILL.dirty = false;
     await sb.from("activity_log").insert({ user_email: S.me.email, action: "Billing settings changed", details: "Programs & Pricing / Payment Methods" }).then(() => {}, () => {});
+    if (cf.rate !== cfOld.rate || cf.fixed !== cfOld.fixed || cf.surcharge.on !== cfOld.on || cf.surcharge.rate !== cfOld.srate)
+      await sb.from("activity_log").insert({ user_email: S.me.email, action: "Card fees changed", details: `Stripe cost ${cfOld.rate}% + ${money2(cfOld.fixed)} → ${cf.rate}% + ${money2(cf.fixed)}; student credit card surcharge ${cfOld.on ? cfOld.srate + "%" : "off"} → ${cf.surcharge.on ? cf.surcharge.rate + "%" : "off"}` }).then(() => {}, () => {});
     toast("Billing settings saved. Existing payments and each student's own dates aren't changed."); render();
   };
 }

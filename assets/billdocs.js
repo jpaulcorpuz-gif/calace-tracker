@@ -106,7 +106,7 @@ async function docPdf(d, cfgIn) {
     txt("PAYMENT RECEIVED", L + 12, top - 22, { bold: true, size: 9.5, color: TEAL });
     txt(m2(D.payment.amount), Rr - 12, top - 28, { bold: true, size: 24, color: NAVY, right: true });
     txt(`${D.payment.label} | ${D.payment.method}`, L + 12, top - 40, { size: 10 });
-    txt("Paid " + longDay2(D.payment.date), L + 12, top - 53, { size: 10 });
+    txt("Paid " + longDay2(D.payment.date) + (Number(D.payment.fee) > 0 ? ` | ${D.payment.fee_label || "Credit card surcharge"} ${m2(D.payment.fee)} (not tuition) | Total charged ${m2(D.payment.total)}` : ""), L + 12, top - 53, { size: 10, max: 400 });
     txt(d.status === "void" ? "VOID" : "CONFIRMED", Rr - 12, top - 53, { bold: true, size: 9, color: d.status === "void" ? RED : TEAL, right: true });
   });
   if (kind === "invoice") box(62, top => {

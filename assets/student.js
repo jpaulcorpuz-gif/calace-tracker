@@ -444,21 +444,47 @@
       catch (e) { err.hidden = false; err.textContent = e.message; btn.disabled = false; }
     };
   }
+  // Payment amount, fee and total, before checkout. A credit card surcharge only applies when CAL ACE turns it on
+  // (Billing → Payment Methods → Card fees), and the server checks the card Stripe verified, so the exact fee shows at review.
+  function paySum(amt) {
+    if (!(amt > 0)) return `<p class="small muted">Enter an amount to see your total.</p>`;
+    const sur = PAYM === "card" && BILL.how.surcharge;
+    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee</dt><dd>${sur ? "Shown at review" : money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${sur ? "From " + money2(amt) : money2(amt)}</dd></dl>`
+      + (sur ? `<p class="small muted">Credit cards have a ${esc(BILL.how.surcharge.rate)}% surcharge. Debit cards, prepaid cards and Cash App Pay have no fee. You'll see the exact total before you pay.</p>` : `<p class="small nofee">No payment fee for this method.</p>`);
+  }
   function payBox(amt) {
-    const h = BILL.how, shown = amt != null ? money2(amt) : "the amount";
-    if (PAYM === "card" && h.card) return `<p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p><div id="stripe-el" class="stripe-el"></div>
-      <p class="err" id="pay-err" hidden></p><button class="btn primary big" type="button" id="pay-go">Pay ${shown}</button>`;
-    if (PAYM === "zelle" && h.zelle) return `<ol class="steps"><li>Send ${shown} by Zelle to <b>${esc(h.zelle)}</b> <button class="btn ghost sm" type="button" id="copy-zelle">Copy email</button></li><li>In the memo, write <b>${esc(BILL.student.name)}${BILL.student.code ? " – " + esc(BILL.student.code) : ""}</b>.</li><li>Upload your Zelle confirmation below. It shows as <b>Verifying</b> until the office confirms the money arrived.</li></ol>
+    const h = BILL.how, shown = amt != null ? money2(amt) : "the amount", sum = `<div id="paysum" aria-live="polite">${paySum(amt)}</div>`;
+    if (PAYM === "card" && h.card) return `${sum}<p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p><div id="stripe-el" class="stripe-el"></div>
+      <p class="err" id="pay-err" hidden></p><button class="btn primary big" type="button" id="pay-go">Review payment${amt > 0 ? " · " + money2(amt) : ""}</button>`;
+    if (PAYM === "office") return sum + officeBox(h);
+    if (PAYM === "zelle" && h.zelle) return sum + `<ol class="steps"><li>Send ${shown} by Zelle to <b>${esc(h.zelle)}</b> <button class="btn ghost sm" type="button" id="copy-zelle">Copy email</button></li><li>In the memo, write <b>${esc(BILL.student.name)}${BILL.student.code ? " – " + esc(BILL.student.code) : ""}</b>.</li><li>Upload your Zelle confirmation below. It shows as <b>Verifying</b> until the office confirms the money arrived.</li></ol>
       <form id="zf" class="fgrid" novalidate><div class="f"><label for="z-amt">Amount sent</label><input id="z-amt" inputmode="decimal" value="${amt != null ? esc(amt) : ""}"></div><div class="f"><label for="z-date">Date sent</label><input id="z-date" type="date" value="${esc(DATA.today)}" max="${esc(DATA.today)}"></div>
         <div class="f w"><label for="z-ref">Zelle confirmation or reference number</label><input id="z-ref" maxlength="80"></div>
         <div class="f w"><label for="z-file">Screenshot of the Zelle payment</label><input id="z-file" type="file" accept="application/pdf,image/*"></div>
         <p class="err w" id="z-err" hidden></p><div class="w"><button class="btn primary" type="submit" id="z-go">Submit for verification</button></div></form>`;
-    if (PAYM === "office") return `<p>Visit <b>CAL ACE Nursing Academy</b> to pay with cash or check:<br>${esc(h.office)}</p>${h.payee ? `<p>Checks payable to <b>${esc(h.payee)}</b>.</p>` : ""}<p class="small muted">You'll get an Official Receipt once the office records it.</p>`;
     return `<p class="muted">Choose how you'll pay.</p>`;
+  }
+  const officeBox = h => `<p>Visit <b>CAL ACE Nursing Academy</b> to pay with cash or check:<br>${esc(h.office)}</p>${h.payee ? `<p>Checks payable to <b>${esc(h.payee)}</b>.</p>` : ""}<p class="small muted">You'll get an Official Receipt once the office records it.</p>`;
+  // The review step: what goes toward tuition, any fee, and the total, as the server worked it out. Resolves true to pay.
+  function reviewPay(q) {
+    return new Promise(done => {
+      const old = $("pay-review"); if (old) old.remove();
+      const d = document.createElement("dialog"); d.id = "pay-review"; d.className = "payrev"; d.setAttribute("aria-labelledby", "payrev-h");
+      d.innerHTML = `<h2 id="payrev-h">Review payment</h2>
+        <dl class="paysum"><dt>Payment amount<small>${esc(q.label)}</small></dt><dd>${money2(q.amount)}</dd><dt>${esc(q.fee_label)}</dt><dd>${money2(q.fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(q.total)}</dd></dl>
+        ${q.fee > 0 ? `<p class="small muted">The surcharge isn't tuition: ${money2(q.amount)} goes toward your balance. It's listed separately on your Official Receipt.</p>` : `<p class="small nofee">No payment fee for this method.</p>`}
+        ${q.method ? `<p class="small muted">${esc(q.method)}</p>` : ""}
+        <div class="payrev-acts"><button class="btn ghost" type="button" value="no">Back</button><button class="btn primary" type="button" value="yes">Pay ${money2(q.total)}</button></div>`;
+      document.body.appendChild(d);
+      d.querySelectorAll("button").forEach(b => b.onclick = () => d.close(b.value));
+      d.addEventListener("close", () => { done(d.returnValue === "yes"); d.remove(); });
+      d.showModal(); d.querySelector('[value="yes"]').focus();
+    });
   }
   async function wirePayBox() {
     const amount = () => PAYOPT === "custom" ? Number(String(($("pay-custom") || {}).value || "").replace(/[^0-9.]/g, "")) : PAYOPT === "full" ? BILL.balance : (BILL.next ? BILL.next.amount : BILL.balance);
-    if ($("pay-custom")) $("pay-custom").oninput = () => { const g = $("pay-go"); if (g) g.textContent = "Pay " + (amount() > 0 ? money2(amount()) : ""); const z = $("z-amt"); if (z) z.value = amount() || ""; };
+    const reviewLabel = () => "Review payment" + (amount() > 0 ? " · " + money2(amount()) : "");
+    if ($("pay-custom")) $("pay-custom").oninput = () => { const g = $("pay-go"); if (g) g.textContent = reviewLabel(); const z = $("z-amt"); if (z) z.value = amount() || ""; const ps = $("paysum"); if (ps) ps.innerHTML = paySum(amount()); };
     if ($("copy-zelle")) $("copy-zelle").onclick = async () => { try { await navigator.clipboard.writeText(BILL.how.zelle); toast("Zelle email copied."); } catch (e) { toast(BILL.how.zelle); } };
     if ($("zf")) $("zf").onsubmit = async e => {
       e.preventDefault(); const err = $("z-err"), b = $("z-go"), fail = m => { err.hidden = false; err.textContent = m; };
@@ -478,18 +504,25 @@
     const pk = BILL.how.publishable_key; if (!pk) { $("stripe-el").innerHTML = `<p class="muted">Card payments aren't available right now. Please use Zelle or pay at the office.</p>`; $("pay-go").hidden = true; return; }
     try { await loadScript("https://js.stripe.com/v3/"); } catch (e) { $("stripe-el").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     const stripe = window.Stripe(pk);
-    const elements = stripe.elements({ mode: "payment", amount: Math.max(50, Math.round((amount() || 1) * 100)), currency: "usd", appearance: { theme: "stripe", variables: { colorPrimary: "#0D9488", colorText: "#101D30", borderRadius: "10px", fontFamily: "Mulish, system-ui, sans-serif" } } });
+    // paymentMethodCreation "manual": Stripe checks the card first, so the server can tell a credit card from debit,
+    // prepaid or Cash App Pay and quote the exact fee before anything is charged.
+    const elements = stripe.elements({ mode: "payment", amount: Math.max(50, Math.round((amount() || 1) * 100)), currency: "usd", paymentMethodCreation: "manual", appearance: { theme: "stripe", variables: { colorPrimary: "#0D9488", colorText: "#101D30", borderRadius: "10px", fontFamily: "Mulish, system-ui, sans-serif" } } });
     const pe = elements.create("payment", { layout: "tabs" }); pe.mount("#stripe-el");
     $("pay-go").onclick = async () => {
-      const err = $("pay-err"), b = $("pay-go"), fail = m => { err.hidden = false; err.textContent = m; b.disabled = false; b.textContent = "Pay " + money2(amount()); };
+      const err = $("pay-err"), b = $("pay-go"), fail = m => { err.hidden = false; err.textContent = m; b.disabled = false; b.textContent = reviewLabel(); };
       const amt = amount(); if (!(amt > 0)) return fail("Enter the amount to pay.");
-      b.disabled = true; b.textContent = "Processing…"; err.hidden = true;
+      b.disabled = true; b.textContent = "Checking…"; err.hidden = true;
       elements.update({ amount: Math.round(amt * 100) });
       const { error: se } = await elements.submit(); if (se) return fail(se.message);
-      let intent; try { intent = await bapi("intent", { method: "POST", body: JSON.stringify({ option: PAYOPT, amount: amt }) }); } catch (x) { return fail(x.message); }
-      const { error, paymentIntent } = await stripe.confirmPayment({ elements, clientSecret: intent.client_secret, confirmParams: { return_url: location.href.split("#")[0] + "#payments" }, redirect: "if_required" });
+      const { error: pme, paymentMethod } = await stripe.createPaymentMethod({ elements }); if (pme) return fail(pme.message);
+      const ask = { option: PAYOPT, amount: amt, payment_method: paymentMethod.id };
+      let q; try { q = await bapi("quote", { method: "POST", body: JSON.stringify(ask) }); } catch (x) { return fail(x.message); }
+      if (!await reviewPay(q)) { b.disabled = false; b.textContent = reviewLabel(); return; }
+      b.textContent = "Processing…";
+      let intent; try { intent = await bapi("intent", { method: "POST", body: JSON.stringify({ ...ask, expect_total: q.total }) }); } catch (x) { return fail(x.message); }
+      const { error, paymentIntent } = await stripe.confirmPayment({ clientSecret: intent.client_secret, confirmParams: { payment_method: paymentMethod.id, return_url: location.href.split("#")[0] + "#payments" }, redirect: "if_required" });
       if (error) return fail(error.message);
-      if (paymentIntent && paymentIntent.status === "succeeded") { $("paycard").innerHTML = `<h2>Payment received</h2><p>Thank you! ${money2(amt)} was paid. Your Official Receipt will appear under Receipts in a moment, and we've emailed you a copy.</p>`; setTimeout(() => payments(true), 4000); }
+      if (paymentIntent && paymentIntent.status === "succeeded") { $("paycard").innerHTML = `<h2>Payment received</h2><p>Thank you! ${money2(intent.total)} was paid${intent.fee > 0 ? ` (${money2(q.amount)} toward your balance + ${money2(intent.fee)} credit card surcharge)` : ""}. Your Official Receipt will appear under Receipts in a moment, and we've emailed you a copy.</p>`; setTimeout(() => payments(true), 4000); }
       else fail("The payment is still processing. Check back in a few minutes.");
     };
   }

@@ -405,3 +405,12 @@ button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px
 .cert.ready{border:2px solid var(--accent);background:var(--mint)}
 .cert.ready h2{display:flex;align-items:center;gap:8px}.cert.ready h2 svg{width:22px;height:22px}
 .cert .btn svg{width:18px;height:18px}
+/* Payment amount, fee and total before checkout, and the review step */
+.paysum{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 0;margin:14px 0 8px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--soft);font-size:14px}
+.paysum dt{color:var(--muted)}.paysum dt small{display:block;font-size:12px}.paysum dd{margin:0;padding-left:16px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.paysum .tot{color:var(--ink);font-weight:800;border-top:1px solid var(--line);padding-top:7px;margin-top:2px}
+.nofee{color:var(--ink-green);font-weight:700;margin:0 0 10px}
+.payrev{width:min(440px,calc(100% - 24px));border:1px solid var(--line);border-radius:var(--r);background:var(--sheet);color:var(--ink);padding:20px;box-shadow:var(--shadow)}
+.payrev::backdrop{background:rgba(12,26,24,.45)}
+.payrev h2{margin:0 0 4px;font-size:19px}
+.payrev-acts{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
