@@ -190,11 +190,14 @@ function checkAmount(a: Awaited<ReturnType<typeof account>>, amount: number) {
 function feeCfg(b: Record<string, any>) {
   const f = (b.card_fees ?? {}) as Record<string, any>, sc = (f.surcharge ?? {}) as Record<string, any>;
   const n = (v: unknown, d: number) => Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d;
-  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: sc.on === true, srate: Math.min(3, Math.max(0, n(sc.rate, 2.9))), sfixed: Math.min(1, Math.max(0, n(sc.fixed, 0))) };
+  return { rate: n(f.rate, 2.9), fixed: n(f.fixed, 0.30), on: sc.on === true, srate: Math.min(3, Math.max(0, n(sc.rate, 2.9))), sfixed: Math.min(1, Math.max(0, n(sc.fixed, 0))),
+    cards: sc.cards === "all" ? "all" : "credit" };   // cards: "credit" (credit cards only) or "all" (credit, debit and prepaid; set by CAL ACE 2026-12-11)
 }
+// What the fee is called on receipts, emails and the Stripe description.
+function feeName(f: ReturnType<typeof feeCfg>) { return f.cards === "all" ? "card merchant fee" : "credit card surcharge"; }
 const stripeCost = (c: number, f: ReturnType<typeof feeCfg>) => Math.round(c * f.rate / 100) + Math.round(f.fixed * 100);
 function feeCents(c: number, funding: string | null, f: ReturnType<typeof feeCfg>) {
-  if (!f.on || funding !== "credit") return 0;
+  if (!f.on || !funding || (f.cards === "credit" && funding !== "credit")) return 0;   // funding null = not a card (Cash App Pay etc.)
   // surcharge = rate + fixed (e.g. 2.9% + $0.30), never more than 3% of the payment or the Stripe cost
   return Math.max(0, Math.min(Math.floor(c * f.srate / 100) + Math.round(f.sfixed * 100), Math.floor(c * 0.03), stripeCost(c, f)));
 }
@@ -230,7 +233,7 @@ async function quote(req: Request) {
   const { amount, desc } = pickAmount(a, d), f = feeCfg(a.billing), pm = await payMethod(d.payment_method);
   const fee = feeCents(cents(amount), pm?.funding ?? null, f) / 100;
   return json(req, { amount, fee, total: Math.round((amount + fee) * 100) / 100, label: desc, method: pm?.label ?? null,
-    fee_label: fee > 0 ? "Credit card surcharge" : "Merchant fee" });
+    fee_label: fee > 0 ? (f.cards === "all" ? "Card merchant fee" : "Credit card surcharge") : "Merchant fee" });
 }
 async function intent(req: Request) {
   const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
@@ -241,7 +244,7 @@ async function intent(req: Request) {
   const idem = `stu-${s.id}-${cents(amount)}-${fee}-${d.option ?? "next"}-${pm?.id ?? "x"}-${a.pays.length}-${today()}`;
   const meta: Record<string, string> = { source: "portal", option: String(d.option ?? "next"), tuition_cents: String(cents(amount)), fee_cents: String(fee) };
   if (!fee) return json(req, { ...(await createIntent(s, amount, desc, meta, idem, pm?.id)), fee: 0, total: amount });
-  return json(req, { ...(await createIntent(s, (cents(amount) + fee) / 100, `${desc} + credit card surcharge`, meta, idem, pm?.id)), amount, fee: fee / 100, total: (cents(amount) + fee) / 100 });
+  return json(req, { ...(await createIntent(s, (cents(amount) + fee) / 100, `${desc} + ${feeName(f)}`, meta, idem, pm?.id)), amount, fee: fee / 100, total: (cents(amount) + fee) / 100 });
 }
 async function linkInfo(req: Request) {
   const t = new URL(req.url).searchParams.get("t") ?? "";
@@ -251,7 +254,7 @@ async function linkInfo(req: Request) {
   const { billing } = await settings(), f = feeCfg(billing);
   return json(req, { status: r.status === "open" && new Date(r.expires_at) < new Date() ? "expired" : r.status, amount: Number(r.amount), description: r.description, due_date: r.due_date,
     first_name: s?.first_name ?? "", code: s?.student_code ?? "", paid_at: r.paid_at,
-    surcharge: f.on ? { rate: f.srate, fixed: f.sfixed, cap: 3 } : null });
+    surcharge: f.on ? { rate: f.srate, fixed: f.sfixed, cap: 3, cards: f.cards } : null });
 }
 async function linkIntent(req: Request) {
   const d = await req.json().catch(() => ({}));
@@ -268,7 +271,7 @@ async function linkIntent(req: Request) {
   // The student saw this total before paying: if anything changed since, ask them to look again.
   if (d.expect_total != null && cents(Number(d.expect_total)) !== cents(amount) + fee) throw new HttpError(409, "The total changed. Please check it and pay again.");
   const meta = { source: "link", request_id: String(r.id), stages: (r.stages ?? []).join(","), tuition_cents: String(cents(amount)), fee_cents: String(fee) };
-  const out = await createIntent(s, total, fee ? `${r.description} + credit card surcharge` : r.description, meta, `link-${r.id}-${cents(amount)}-${fee}-${pm?.id ?? "x"}`, pm?.id);
+  const out = await createIntent(s, total, fee ? `${r.description} + ${feeName(f)}` : r.description, meta, `link-${r.id}-${cents(amount)}-${fee}-${pm?.id ?? "x"}`, pm?.id);
   return json(req, { ...out, amount, fee: fee / 100, total });
 }
 async function request(req: Request) {
@@ -328,14 +331,14 @@ async function webhook(req: Request) {
   const ins = rows.map((r, i) => ({ student_id: s.id, stage: r.stage, amount: r.amount, method: onTerminal ? "terminal" : "stripe", paid_on: paidOn, source: "stripe", status: "confirmed",
     stripe_event_id: i === 0 ? pi.id : `${pi.id}:${i}`, reference: pi.latest_charge ?? pi.id, description: desc ?? NAMES[r.stage as string], verified_by: "Stripe", verified_at: new Date().toISOString(),
     card_fee: i === 0 ? fee : 0,
-    note: (onTerminal ? "Office card terminal" : pi.metadata?.source === "link" ? "Paid with a payment link" : "Paid in the Student Portal") + (i === 0 && fee > 0 ? ` · credit card surcharge ${money(fee)} paid separately (not tuition)` : "") }));
+    note: (onTerminal ? "Office card terminal" : pi.metadata?.source === "link" ? "Paid with a payment link" : "Paid in the Student Portal") + (i === 0 && fee > 0 ? ` · ${feeName(feeCfg(a.billing))} ${money(fee)} paid separately (not tuition)` : "") }));
   const { data: saved, error } = await db.from("payments").insert(ins).select();
   if (error) { if (/duplicate/i.test(error.message)) return new Response("already recorded"); console.error(error); return new Response("error", { status: 500 }); }
   if (pi.metadata?.source === "link") await db.from("payment_requests").update({ status: "paid", paid_at: new Date().toISOString(), stripe_pi: pi.id }).eq("id", Number(pi.metadata.request_id));
   // Official Receipt for the payment, with the account as it is now.
   try {
     const after = await account(s), number = await nextNumber("receipt");
-    const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: onTerminal ? "Card on the office terminal" : "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: onTerminal ? (pi.metadata?.by || "Office terminal") : "Stripe (online payment)", ...(fee > 0 ? { fee, fee_label: "Credit card surcharge", total: pi.amount_received / 100 } : {}) } };
+    const data = { ...snapshot(after, "Stripe"), payment: { id: saved![0].id, amount, label: desc ?? rows.map(r => NAMES[r.stage as string]).join(" + "), method: onTerminal ? "Card on the office terminal" : "Card via Stripe", date: paidOn, ref: pi.latest_charge ?? pi.id, by: onTerminal ? (pi.metadata?.by || "Office terminal") : "Stripe (online payment)", ...(fee > 0 ? { fee, fee_label: feeCfg(after.billing).cards === "all" ? "Card merchant fee" : "Credit card surcharge", total: pi.amount_received / 100 } : {}) } };
     const { data: doc, error: de } = await db.from("billing_documents").insert({ kind: "receipt", number, student_id: s.id, payment_id: saved![0].id, amount, status: "issued", data, created_by: "Stripe" }).select().single();
     if (de) throw de;
     if (s.email) {
@@ -377,7 +380,7 @@ const bytesB64 = (u: Uint8Array) => { let x = ""; for (let i = 0; i < u.length; 
 // Email the Official Receipt (PDF attached) from the CAL ACE mailbox. Throws if it couldn't be sent.
 async function mailReceipt(s: Record<string, any>, doc: Record<string, any>, balance: number) {
   const g = await gmailToken(); if (!g) throw new Error("No Gmail sending account is connected (or its sign-in expired).");
-  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>Hi ${s.first_name},</p><p>Thank you! We received your card payment of <b>${money(Number(doc.amount))}</b>${doc.data?.payment?.fee > 0 ? ` (plus a ${money(Number(doc.data.payment.fee))} credit card surcharge; ${money(Number(doc.data.payment.total))} charged in all)` : ""}.</p>
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>Hi ${s.first_name},</p><p>Thank you! We received your card payment of <b>${money(Number(doc.amount))}</b>${doc.data?.payment?.fee > 0 ? ` (plus a ${money(Number(doc.data.payment.fee))} ${String(doc.data.payment.fee_label || "credit card surcharge").toLowerCase()}; ${money(Number(doc.data.payment.total))} charged in all)` : ""}.</p>
     <p>Your Official Receipt <b>${doc.number}</b> is attached.<br>Remaining balance: <b>${money(balance)}</b></p><p>You can also view it any time in your <a href="${PORTAL}">Student Portal</a> under Billing.</p><p>CAL ACE Nursing Academy</p></div>`;
   let pdf = ""; try { pdf = bytesB64(await docPdf(doc)).replace(/.{76}/g, "$&\r\n"); } catch (e) { console.error("receipt pdf", (e as Error).message); }
   const bd = "calace" + crypto.randomUUID().replace(/-/g, "");
@@ -411,7 +414,7 @@ async function accountRoute(req: Request) {
     history: a.pays.filter(p => p.status !== "rejected").map(p => ({ date: p.paid_on || String(p.created_at).slice(0, 10), label: p.description || NAMES[p.stage], method: METHOD[p.method] ?? "", amount: Number(p.amount), status: p.status ?? "confirmed", ref: p.reference ?? "" })),
     documents: docs ?? [], links: (reqs ?? []).map(r => ({ url: PAY_PAGE + "?t=" + r.token, amount: Number(r.amount), description: r.description, due_date: r.due_date })),
     how: { card: !!STRIPE_KEY && (b.methods ?? {}).stripe !== false, publishable_key: b.stripe_pk ?? null, custom: b.allow_custom !== false, min_custom: Number(b.min_custom ?? 50),
-      surcharge: feeCfg(b).on ? { rate: feeCfg(b).srate, fixed: feeCfg(b).sfixed, cap: 3 } : null,
+      surcharge: feeCfg(b).on ? { rate: feeCfg(b).srate, fixed: feeCfg(b).sfixed, cap: 3, cards: feeCfg(b).cards } : null,
       zelle: (b.methods ?? {}).zelle !== false ? (b.zelle_email || "payment@calacenursingacademy.com") : null, cash_check: (b.methods ?? {}).cash !== false || (b.methods ?? {}).check !== false,
       office: b.office || "CAL ACE Nursing Academy, 1535 Landess Avenue, Unit 103, Milpitas, CA 95035", payee: b.check_payee || "" },
     student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code ?? "" },

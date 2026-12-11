@@ -459,8 +459,8 @@
     const sc = surOn();
     if (!sc) return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Merchant fee</dt><dd>${money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt)}</dd></dl><p class="small nofee">${PAYM === "card" && PETYPE === "cashapp" ? "Cash App Pay has no merchant fee." : "No merchant fee for this method."}</p>`;
     const fee = surFee(amt, sc), capped = fee * 100 < surRaw(amt, sc), rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money2(sc.fixed) : ""}`;
-    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Merchant fee<small>Credit card ${esc(rate)}${capped ? `, capped at ${esc(sc.cap || 3)}%` : ""}</small></dt><dd>${money2(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt + fee)}</dd></dl>`
-      + `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money2(amt)}. You'll see the exact total before you pay.</p>`;
+    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Merchant fee<small>${sc.cards === "all" ? "Card" : "Credit card"} ${esc(rate)}${capped ? `, capped at ${esc(sc.cap || 3)}%` : ""}</small></dt><dd>${money2(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt + fee)}</dd></dl>`
+      + (sc.cards === "all" ? `<p class="small muted">The merchant fee applies to all card payments, credit and debit. Cash App Pay has no fee, so your total would be ${money2(amt)}.</p>` : `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money2(amt)}. You'll see the exact total before you pay.</p>`);
   }
   function payBox(amt) {
     PETYPE = "card";   // a fresh Stripe box opens on its Card tab
@@ -536,7 +536,7 @@
       let intent; try { intent = await bapi("intent", { method: "POST", body: JSON.stringify({ ...ask, expect_total: q.total }) }); } catch (x) { return fail(x.message); }
       const { error, paymentIntent } = await stripe.confirmPayment({ clientSecret: intent.client_secret, confirmParams: { payment_method: paymentMethod.id, return_url: location.href.split("#")[0] + "#payments" }, redirect: "if_required" });
       if (error) return fail(error.message);
-      if (paymentIntent && paymentIntent.status === "succeeded") { $("paycard").innerHTML = `<h2>Payment received</h2><p>Thank you! ${money2(intent.total)} was paid${intent.fee > 0 ? ` (${money2(q.amount)} toward your balance + ${money2(intent.fee)} credit card surcharge)` : ""}. Your Official Receipt will appear under Receipts in a moment, and we've emailed you a copy.</p>`; setTimeout(() => payments(true), 4000); }
+      if (paymentIntent && paymentIntent.status === "succeeded") { $("paycard").innerHTML = `<h2>Payment received</h2><p>Thank you! ${money2(intent.total)} was paid${intent.fee > 0 ? ` (${money2(q.amount)} toward your balance + ${money2(intent.fee)} merchant fee)` : ""}. Your Official Receipt will appear under Receipts in a moment, and we've emailed you a copy.</p>`; setTimeout(() => payments(true), 4000); }
       else fail("The payment is still processing. Check back in a few minutes.");
     };
   }

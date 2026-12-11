@@ -33,8 +33,9 @@
       const fee = quoted ? quoted.fee : estFee(), total = quoted ? quoted.total : amt + fee;
       if (!sc) return "";
       const rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money(sc.fixed) : ""}`;
-      return `<dl class="paysum"><dt>Payment amount</dt><dd>${money(amt)}</dd><dt>Merchant fee${fee > 0 ? `<small>Credit card ${esc(rate)}</small>` : ""}</dt><dd>${money(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money(total)}</dd></dl>`
-        + (quoted ? (quoted.fee > 0 ? `<p class="small muted">Your ${esc(quoted.method || "card")} is a credit card, so the fee applies.</p>` : `<p class="small nofee">No fee for ${esc(quoted.method || "this payment method")}. Your total is ${money(total)}.</p>`)
+      return `<dl class="paysum"><dt>Payment amount</dt><dd>${money(amt)}</dd><dt>Merchant fee${fee > 0 ? `<small>${sc.cards === "all" ? "Card" : "Credit card"} ${esc(rate)}</small>` : ""}</dt><dd>${money(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money(total)}</dd></dl>`
+        + (quoted ? (quoted.fee > 0 ? `<p class="small muted">${sc.cards === "all" ? "The merchant fee applies to card payments." : `Your ${esc(quoted.method || "card")} is a credit card, so the fee applies.`}</p>` : `<p class="small nofee">No fee for ${esc(quoted.method || "this payment method")}. Your total is ${money(total)}.</p>`)
+          : petype === "card" && sc.cards === "all" ? `<p class="small muted">The merchant fee applies to all card payments, credit and debit. Cash App Pay has no fee, so your total would be ${money(amt)}.</p>`
           : petype === "card" ? `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money(amt)}. You'll see the exact total before you're charged.</p>`
           : `<p class="small nofee">Cash App Pay has no merchant fee.</p>`);
     };
@@ -63,7 +64,7 @@
       let intent; try { intent = await call("link-intent", { t, payment_method: paymentMethod.id, expect_total: q.total }); } catch (e) { return fail(e.message); }
       const { error, paymentIntent } = await stripe.confirmPayment({ clientSecret: intent.client_secret, confirmParams: { payment_method: paymentMethod.id, return_url: location.href }, redirect: "if_required" });
       if (error) return fail(error.message);
-      if (paymentIntent && paymentIntent.status === "succeeded") card(head + `<p class="note ok">Payment received. Thank you! ${money(intent.total)} was paid${intent.fee > 0 ? ` (${money(intent.amount)} toward your balance + ${money(intent.fee)} credit card surcharge)` : ""}. We've emailed you a confirmation, and your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
+      if (paymentIntent && paymentIntent.status === "succeeded") card(head + `<p class="note ok">Payment received. Thank you! ${money(intent.total)} was paid${intent.fee > 0 ? ` (${money(intent.amount)} toward your balance + ${money(intent.fee)} merchant fee)` : ""}. We've emailed you a confirmation, and your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
       else fail("The payment is still processing. Check back in a few minutes.");
     };
   }
