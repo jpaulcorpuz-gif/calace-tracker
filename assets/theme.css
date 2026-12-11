@@ -1104,3 +1104,23 @@ i.att-c.unverified{display:inline-grid}
 
 /* Attendance: each group shows all its students (no inner scroll bar); only sideways scrolling for many dates */
 .att-scroll.ov-tablewrap{max-height:none;overflow-y:hidden}
+
+/* ---------- Motion (all switched off by the Animations switch, see styles.css data-motion="off") ---------- */
+/* 1. Cards and rows come in one after another when a page opens */
+@keyframes stg-rise{from{opacity:0;transform:translateY(8px)}}
+@keyframes stg-fade{from{opacity:0}}
+.stg-in{animation:stg-rise .34s cubic-bezier(.23,1,.32,1) both;animation-delay:calc(var(--stg-i,0) * 32ms)}
+tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name columns stay put */
+/* 3. Chart lines draw, the standing ring turns in, progress bars grow */
+@keyframes line-draw{from{stroke-dashoffset:1}}
+@keyframes ring-in{from{opacity:0;transform:rotate(-60deg) scale(.92)}}
+@keyframes bar-grow{from{transform:scaleX(0)}}
+.enter .wk-cur,.enter .wk-prev{stroke-dasharray:1;animation:line-draw .9s cubic-bezier(.23,1,.32,1) both}
+.enter .wk-cur{animation-delay:.12s}
+.enter .ring{animation:ring-in .6s cubic-bezier(.23,1,.32,1) both}
+.enter .ovb-track>i,.enter .ws-prog>i{transform-origin:left center;animation:bar-grow .7s cubic-bezier(.23,1,.32,1) both;animation-delay:.1s}
+/* 4. The highlight slides between tabs */
+.tabs,.seg,.seg-mini,.cc-tabs,.bill-views{position:relative}
+.tabs>button,.seg>button,.seg-mini>button,.cc-tabs>button,.bill-views>button{position:relative;z-index:1}
+.seg-ghost{position:absolute;z-index:0;border-radius:8px;background:var(--mint);pointer-events:none}
+.tabs>button.seg-hide,.seg>button.seg-hide,.seg-mini>button.seg-hide,.cc-tabs>button.seg-hide,.bill-views>button.seg-hide{background:transparent!important;box-shadow:none!important;transition:none!important}

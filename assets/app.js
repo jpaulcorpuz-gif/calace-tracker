@@ -235,7 +235,58 @@ function ageAt(dob, on) { if (!dob) return null; const b = new Date(dob + "T00:0
 function isMinor(s) { const a = ageAt(s.date_of_birth, startOf(s) || ISO_TODAY); return a != null && a < 18; }
 function setConn(text, state) { const c = $("conn"); c.innerHTML = `<i class="dot ${state}" aria-hidden="true"></i>`; c.append(text); }
 function shake(el) { if (!el) return; el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake"); setTimeout(() => el.classList.remove("shake"), 450); }
-function routeAnim() { const w = $("wrap"); w.classList.remove("route"); void w.offsetWidth; w.classList.add("route"); setTimeout(() => w.classList.remove("route"), 320); }
+let enterTimer = null;
+function routeAnim() {
+  const w = $("wrap"); w.classList.remove("route"); void w.offsetWidth; w.classList.add("route"); setTimeout(() => w.classList.remove("route"), 320);
+  if (!motionOn()) return;
+  // "enter" lets the chart lines, ring and progress bars draw in (CSS); it's only on while a page opens, so live updates don't replay it.
+  w.classList.remove("enter"); void w.offsetWidth; w.classList.add("enter"); clearTimeout(enterTimer); enterTimer = setTimeout(() => w.classList.remove("enter"), 1100);
+  staggerIn(w);
+  document.querySelectorAll("#ledger b.num, #wrap .ring-pct, #wrap .hc b.num, #wrap .ring-key b.num, #wrap .ov-v").forEach(countUp);
+}
+// Cards and rows come in one after another (the first 14 in each list; longer lists show the rest at once).
+const STAGGER_SEL = "tbody > tr, .mlist > *, .lms-card, .sd, .rp, .rs, .ra, .hc, .ov-tile, .cc-row";
+function staggerIn(w) {
+  const seen = new Map();
+  w.querySelectorAll(STAGGER_SEL).forEach(el => {
+    const i = seen.get(el.parentNode) || 0; seen.set(el.parentNode, i + 1);
+    if (i >= 14) return;
+    el.style.setProperty("--stg-i", i); el.classList.remove("stg-in"); el.classList.add("stg-in");
+    el.addEventListener("animationend", () => { el.classList.remove("stg-in"); el.style.removeProperty("--stg-i"); }, { once: true });
+  });
+}
+// Numbers count up from 0 to their value ("$1,250", "88%", "12"), then show the exact original text.
+function countUp(el) {
+  const text = el.textContent, m = text.match(/^(\D*?)(\d[\d,]*(?:\.\d+)?)([\s\S]*)$/); if (!m) return;
+  const target = parseFloat(m[2].replace(/,/g, "")); if (!(target > 1)) return;
+  const dec = (m[2].split(".")[1] || "").length, commas = m[2].includes(",");
+  const fmt = v => commas ? v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) : v.toFixed(dec);
+  const t0 = performance.now(), dur = 650;
+  const step = now => {
+    if (!el.isConnected || el.textContent === text && now > t0 + dur) return;
+    const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = p < 1 ? m[1] + fmt(dec ? target * e : Math.round(target * e)) + m[3] : text;
+    if (p < 1) requestAnimationFrame(step);
+  };
+  el.textContent = m[1] + fmt(0) + m[3]; requestAnimationFrame(step);
+}
+// The highlighted tab slides to the one you picked instead of jumping (any .tabs / .seg style button group).
+const PILL_SEL = ".tabs, .seg, .seg-mini, .cc-tabs, .bill-views", PILLS = new Map();
+function slidePills() {
+  document.querySelectorAll(PILL_SEL).forEach(g => {
+    const btns = [...g.children].filter(b => b.tagName === "BUTTON"), on = btns.find(b => b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-selected") === "true");
+    const key = (g.id || g.getAttribute("aria-label") || g.className) + "|" + btns.length;
+    if (!on) { PILLS.delete(key); return; }
+    const r = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth, h: on.offsetHeight, b: on }, prev = PILLS.get(key); PILLS.set(key, r);
+    if (!prev || prev.b === on || !motionOn() || !prev.w || !r.w || (prev.x === r.x && prev.y === r.y && prev.w === r.w)) return;
+    const ghost = document.createElement("span"); ghost.className = "seg-ghost"; ghost.setAttribute("aria-hidden", "true");
+    ghost.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
+    g.appendChild(ghost); on.classList.add("seg-hide");
+    const a = ghost.animate([{ transform: `translate(${prev.x - r.x}px,${prev.y - r.y}px)`, width: prev.w + "px" }, { transform: "none", width: r.w + "px" }], { duration: 280, easing: "cubic-bezier(.23,1,.32,1)" });
+    const done = () => { ghost.remove(); on.style.transition = "none"; on.classList.remove("seg-hide"); void on.offsetWidth; on.style.transition = ""; }; a.onfinish = done; a.oncancel = done;
+  });
+}
+{ let q = false; new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; slidePills(); }); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-pressed", "aria-selected"] }); }
 function errText(e) {
   const m = (e && (e.message || e.error_description)) || "";
   if (/row-level security|permission/i.test(m)) return "You don't have permission to change this. Ask an admin to add you to the staff list.";
@@ -3068,7 +3119,7 @@ function renderHome() {
   if (change === -100 && weekTotal > 0) change = -99;
   const chart = `<svg viewBox="0 0 ${W} ${H}" class="wk" role="img" aria-label="Payments this week ${money(weekTotal)}, last week ${money(lastTotal)}">
     ${[0, .5, 1].map(f => `<line x1="12" x2="${W - 12}" y1="${18 + (H - 46) * f}" y2="${18 + (H - 46) * f}" class="wk-grid"/>`).join("")}
-    <path d="${smoothPath(prevPts)}" class="wk-prev"/><path d="${smoothPath(curPts)}" class="wk-cur"/>
+    <path d="${smoothPath(prevPts)}" class="wk-prev" pathLength="1"/><path d="${smoothPath(curPts)}" class="wk-cur" pathLength="1"/>
     ${cur[peak] > 0 ? `<line x1="${X(peak)}" x2="${X(peak)}" y1="${Y(cur[peak])}" y2="${H - 26}" class="wk-peak"/><circle cx="${X(peak)}" cy="${Y(cur[peak])}" r="4.5" class="wk-dot"/>
       <g transform="translate(${Math.min(W - 70, Math.max(6, X(peak) - 32))},${Math.max(0, Y(cur[peak]) - 30)})"><rect width="64" height="20" rx="6" class="wk-tag"/><text x="32" y="14" text-anchor="middle">${esc(money(cur[peak]))}</text></g>` : ""}
     ${days.map((d, i) => `<text x="${X(i)}" y="${H - 6}" text-anchor="middle" class="wk-day${d === ISO_TODAY ? " today" : ""}">${new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "short" })}</text>
