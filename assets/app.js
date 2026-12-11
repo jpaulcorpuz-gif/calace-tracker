@@ -672,6 +672,9 @@ function payCell(s, k, urgent) {
   const how = lp ? [methodName(lp.method), lp.paid_on ? fmtDate(lp.paid_on) : ""].filter(Boolean).join(", ") : "";
   const tag = paid > 0 ? `<span class="pm${lp && lp.method ? "" : " miss"}" aria-hidden="true">${esc(payTag(lp) || "No method")}</span>` : "";
   if (paid >= due) return `<button class="tk amt done" type="button" data-pay="${k}" aria-label="${name}: paid ${money(paid)}${how ? ", " + esc(how) : ""}" title="Paid ${money(paid)}${how ? ", " + esc(how) : ""}">${money(paid)}</button>${tag}`;
+  // Nothing left to pay overall (paid ahead in an earlier stage, or a discount/credit): this stage counts as paid.
+  if (moneyOf(s).balance <= 0) { const t = `Paid in full${paid > 0 ? ": " + money(paid) + " here" : ""}, nothing left to pay (covered by earlier payments)`;
+    return `<button class="tk amt done" type="button" data-pay="${k}" aria-label="${name}: ${esc(t)}" title="${esc(t)}">${paid > 0 ? money(paid) : CHECK}</button>${tag}`; }
   if (paid > 0) return `<button class="tk amt part" type="button" data-pay="${k}" aria-label="${name}: ${money(paid)} of ${money(due)} paid" title="${money(paid)} of ${money(due)} paid">${money(paid)}</button>${tag}`;
   return `<button class="tk amt ${urgent ? "due" : ""}" type="button" data-pay="${k}" aria-label="${name}: ${money(due)} due" title="${money(due)} due"></button>`;
 }
