@@ -23,21 +23,47 @@
     if (info.status === "paid") return card(head + `<p class="note ok">This payment was received. Thank you! Your Official Receipt is in your Student Portal.</p>`);
     if (info.status !== "open") return card(head + `<p class="note">This payment link ${info.status === "expired" ? "has expired" : "was cancelled"}. Ask CAL ACE for a new one, or pay in your <a href="../">Student Portal</a>.</p>`);
     if (!cfg.card || !cfg.publishable_key) return card(head + `<p class="note">Card payments aren't available right now. Pay by Zelle or at the office, or sign in to your <a href="../">Student Portal</a>.</p>`);
-    card(head + `<p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p>
-      <div id="pe" class="stripe-el"></div><p class="err" id="err" hidden></p><button class="btn primary big" type="button" id="go">Pay ${money(info.amount)}</button>
+    // Card fee (when the school has it on): shown up front, credit cards only; the server works out the exact amount from the card.
+    const sc = info.surcharge, amt = info.amount;
+    const surRaw = a => Math.floor(Math.round(a * 100) * sc.rate / 100) + Math.round((sc.fixed || 0) * 100);
+    const surFee = a => Math.max(0, Math.min(surRaw(a), Math.floor(Math.round(a * 100) * (sc.cap || 3) / 100))) / 100;
+    let petype = "card", quoted = null;   // quoted: the exact total for the card entered (after "Pay" checks it)
+    const estFee = () => sc && petype === "card" ? surFee(amt) : 0;
+    const sum = () => {
+      const fee = quoted ? quoted.fee : estFee(), total = quoted ? quoted.total : amt + fee;
+      if (!sc) return "";
+      const rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money(sc.fixed) : ""}`;
+      return `<dl class="paysum"><dt>Payment amount</dt><dd>${money(amt)}</dd><dt>Payment fee${fee > 0 ? `<small>Credit card ${esc(rate)}</small>` : ""}</dt><dd>${money(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money(total)}</dd></dl>`
+        + (quoted ? (quoted.fee > 0 ? `<p class="small muted">Your ${esc(quoted.method || "card")} is a credit card, so the fee applies.</p>` : `<p class="small nofee">No fee for ${esc(quoted.method || "this payment method")}. Your total is ${money(total)}.</p>`)
+          : petype === "card" ? `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money(amt)}. You'll see the exact total before you're charged.</p>`
+          : `<p class="small nofee">Cash App Pay has no payment fee.</p>`);
+    };
+    const total = () => quoted ? quoted.total : amt + estFee();
+    const label = () => "Pay " + money(total());
+    card(head + `<div id="paysum" aria-live="polite">${sum()}</div><p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p>
+      <div id="pe" class="stripe-el"></div><p class="err" id="err" hidden></p><button class="btn primary big" type="button" id="go">${label()}</button>
       <p class="small muted">Prefer Zelle, cash or check? Sign in to your <a href="../">Student Portal</a> for instructions.</p>`);
+    const redraw = () => { $("paysum").innerHTML = sum(); if (!$("go").disabled) $("go").textContent = label(); };
     await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://js.stripe.com/v3/"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
     const stripe = window.Stripe(cfg.publishable_key);
-    const elements = stripe.elements({ mode: "payment", amount: Math.round(info.amount * 100), currency: "usd", appearance: { theme: "stripe", variables: { colorPrimary: "#0D9488", colorText: "#101D30", borderRadius: "10px" } } });
-    elements.create("payment", { layout: "tabs" }).mount("#pe");
+    // paymentMethodCreation "manual": Stripe checks the card first, so the server can tell credit from debit before anything is charged.
+    const elements = stripe.elements({ mode: "payment", amount: Math.round(amt * 100), currency: "usd", paymentMethodCreation: "manual", appearance: { theme: "stripe", variables: { colorPrimary: "#0D9488", colorText: "#101D30", borderRadius: "10px" } } });
+    const pe = elements.create("payment", { layout: "tabs" }); pe.mount("#pe");
+    // Switching between Card and Cash App Pay, or changing the card, clears the checked total.
+    pe.on("change", e => { const ty = (e.value && e.value.type) || "card"; if (ty !== petype || quoted) { petype = ty; quoted = null; redraw(); } });
     $("go").onclick = async () => {
-      const b = $("go"), err = $("err"), fail = m => { err.hidden = false; err.textContent = m; b.disabled = false; b.textContent = "Pay " + money(info.amount); };
-      b.disabled = true; b.textContent = "Processing…"; err.hidden = true;
+      const b = $("go"), err = $("err"), fail = m => { err.hidden = false; err.textContent = m; b.disabled = false; b.textContent = label(); };
+      const shown = total(); b.disabled = true; b.textContent = "Checking…"; err.hidden = true;
       const { error: se } = await elements.submit(); if (se) return fail(se.message);
-      let intent; try { intent = await call("link-intent", { t }); } catch (e) { return fail(e.message); }
-      const { error, paymentIntent } = await stripe.confirmPayment({ elements, clientSecret: intent.client_secret, confirmParams: { return_url: location.href }, redirect: "if_required" });
+      const { error: pme, paymentMethod } = await stripe.createPaymentMethod({ elements }); if (pme) return fail(pme.message);
+      let q; try { q = await call("link-intent", { t, payment_method: paymentMethod.id, quote: true }); } catch (e) { return fail(e.message); }
+      // The exact total differs from what was on the button (e.g. a debit card has no fee): show it and let them press Pay again.
+      if (Math.round(q.total * 100) !== Math.round(shown * 100)) { quoted = q; redraw(); b.disabled = false; b.textContent = label(); return; }
+      b.textContent = "Processing…";
+      let intent; try { intent = await call("link-intent", { t, payment_method: paymentMethod.id, expect_total: q.total }); } catch (e) { return fail(e.message); }
+      const { error, paymentIntent } = await stripe.confirmPayment({ clientSecret: intent.client_secret, confirmParams: { payment_method: paymentMethod.id, return_url: location.href }, redirect: "if_required" });
       if (error) return fail(error.message);
-      if (paymentIntent && paymentIntent.status === "succeeded") card(head + `<p class="note ok">Payment received. Thank you! We've emailed you a confirmation, and your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
+      if (paymentIntent && paymentIntent.status === "succeeded") card(head + `<p class="note ok">Payment received. Thank you! ${money(intent.total)} was paid${intent.fee > 0 ? ` (${money(intent.amount)} toward your balance + ${money(intent.fee)} credit card surcharge)` : ""}. We've emailed you a confirmation, and your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
       else fail("The payment is still processing. Check back in a few minutes.");
     };
   }

@@ -248,8 +248,10 @@ async function linkInfo(req: Request) {
   const { data: r } = await db.from("payment_requests").select("*").eq("token", t).maybeSingle();
   if (!r) throw new HttpError(404, "This payment link isn't valid. Ask CAL ACE for a new one.");
   const { data: s } = await db.from("students").select("first_name, last_name, student_code").eq("id", r.student_id).maybeSingle();
+  const { billing } = await settings(), f = feeCfg(billing);
   return json(req, { status: r.status === "open" && new Date(r.expires_at) < new Date() ? "expired" : r.status, amount: Number(r.amount), description: r.description, due_date: r.due_date,
-    first_name: s?.first_name ?? "", code: s?.student_code ?? "", paid_at: r.paid_at });
+    first_name: s?.first_name ?? "", code: s?.student_code ?? "", paid_at: r.paid_at,
+    surcharge: f.on ? { rate: f.srate, fixed: f.sfixed, cap: 3 } : null });
 }
 async function linkIntent(req: Request) {
   const d = await req.json().catch(() => ({}));
@@ -259,8 +261,15 @@ async function linkIntent(req: Request) {
   if (r.status !== "open" || new Date(r.expires_at) < new Date()) throw new HttpError(409, "This payment link has expired. Ask CAL ACE for a new one.");
   const { data: s } = await db.from("students").select("*").eq("id", r.student_id).maybeSingle();
   if (!s) throw new HttpError(404, "This payment link isn't valid.");
-  const a = await account(s); checkAmount(a, Number(r.amount));
-  return json(req, await createIntent(s, Number(r.amount), r.description, { source: "link", request_id: String(r.id), stages: (r.stages ?? []).join(",") }, `link-${r.id}-${cents(Number(r.amount))}`));
+  const a = await account(s), amount = Number(r.amount); checkAmount(a, amount);
+  // Same card fee rule as the Student Portal: only on a verified credit card, worked out here from the card Stripe checked.
+  const f = feeCfg(a.billing), pm = await payMethod(d.payment_method), fee = feeCents(cents(amount), pm?.funding ?? null, f), total = (cents(amount) + fee) / 100;
+  if (d.quote) return json(req, { amount, fee: fee / 100, total, method: pm?.label ?? null });
+  // The student saw this total before paying: if anything changed since, ask them to look again.
+  if (d.expect_total != null && cents(Number(d.expect_total)) !== cents(amount) + fee) throw new HttpError(409, "The total changed. Please check it and pay again.");
+  const meta = { source: "link", request_id: String(r.id), stages: (r.stages ?? []).join(","), tuition_cents: String(cents(amount)), fee_cents: String(fee) };
+  const out = await createIntent(s, total, fee ? `${r.description} + credit card surcharge` : r.description, meta, `link-${r.id}-${cents(amount)}-${fee}-${pm?.id ?? "x"}`, pm?.id);
+  return json(req, { ...out, amount, fee: fee / 100, total });
 }
 async function request(req: Request) {
   const me = await staffMe(req), d = await req.json().catch(() => ({}));
