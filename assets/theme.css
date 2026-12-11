@@ -1101,3 +1101,6 @@ i.att-c.unverified{display:inline-grid}
 .chat-page{--chx-h:calc(100vh - 170px)}
 .dh-chat{margin-left:auto;margin-right:8px;align-self:flex-start;white-space:nowrap}
 .inbox-page{--ibx-h:calc(100vh - 170px)}
+
+/* Attendance: each group shows all its students (no inner scroll bar); only sideways scrolling for many dates */
+.att-scroll.ov-tablewrap{max-height:none;overflow-y:hidden}

@@ -6668,7 +6668,10 @@ function attCellEditor(td) {
     <input class="att-note" placeholder="Note (optional)" value="${esc((r && r.note) || "")}" aria-label="Note">
     <div class="att-pop-acts"><button class="primary sm" type="button" data-p="save">Save</button><button class="ghost sm" type="button" data-p="x">Cancel</button></div>`;
   document.body.appendChild(pop);
-  const rc = td.getBoundingClientRect(); pop.style.top = (window.scrollY + rc.bottom + 6) + "px"; pop.style.left = Math.max(8, Math.min(window.scrollX + rc.left - 80, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8)) + "px";
+  // Below the cell, or above it when there isn't room (the last rows of a group), so Save is always on screen.
+  const rc = td.getBoundingClientRect(), vh = document.documentElement.clientHeight, h = pop.offsetHeight;
+  const below = rc.bottom + 6 + h <= vh - 8 || rc.top - 6 - h < 8;
+  pop.style.top = (window.scrollY + (below ? Math.min(rc.bottom + 6, Math.max(8, vh - h - 8)) : rc.top - 6 - h)) + "px"; pop.style.left = Math.max(8, Math.min(window.scrollX + rc.left - 80, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8)) + "px";
   let status = r ? r.status : null;
   pop.querySelectorAll('[data-p="present"],[data-p="absent"]').forEach(b => b.onclick = () => { status = b.dataset.p; pop.querySelectorAll(".att-seg button").forEach(x => x.setAttribute("aria-checked", x === b)); });
   const close = () => { pop.remove(); document.removeEventListener("mousedown", out, true); td.focus(); };
