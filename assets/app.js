@@ -107,7 +107,7 @@ const S = {
   me: null, loaded: false, page: "home", program: "hybrid",
   students: [], payments: [], payAll: [], files: [], cohorts: [], sites: [], cohortSites: [], settings: {}, log: [],
   q: "", cohort: "", sched: "", loc: "", view: "all", logProg: "", logLimit: 300,
-  localTouch: {}, seenLogId: 0, drive: null, other: "rna", status: "paid", lview: "all", lprog: "",
+  localTouch: {}, seenLogId: 0, drive: null, other: "rna", status: "paid", lview: "all", lprog: "", lcohort: "",
   sel: new Set(), selCtx: ""   // ticked students on the current list (student ids, or "r"+id for RNA/HHA/BLS/CEU sign-ups)
 };
 
@@ -522,9 +522,9 @@ function renderHeader() {
   const isLog = S.page === "log", isDrive = S.page === "drive", isOther = S.page === "other", isLeads = S.page === "leads";
   ["f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = isLog || isDrive || isOther || isLeads || S.page === "overview");
   $("views").hidden = !(isOther || isLeads);   // the CNA pages use the status dropdown instead of tabs
-  $("f-lprog").hidden = !isLeads;
+  $("f-lprog").hidden = !isLeads; $("f-lcohort").hidden = !isLeads;
   if (S.page === "home") {
-    ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc", "f-lprog"].forEach(id => $(id).hidden = true);
+    ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc", "f-lprog", "f-lcohort"].forEach(id => $(id).hidden = true);
     const first = ((S.me && S.me.full_name) || "").split(" ")[0] || "there";
     $("prog-title").innerHTML = `<span class="hello">Hello, <b>${esc(first)}</b>!</span>`;
     $("ledger").innerHTML = `<span>${esc(TODAY.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }))}. Here's where things stand.</span>`;
@@ -1203,9 +1203,25 @@ function leadMatch(v, s) {
   if (v === "done") return !nx;
   return true;
 }
+// Leads: filter by start date ("none" = no start date picked yet).
+function leadCohortOk(s) { return !S.lcohort || (S.lcohort === "none" ? !s.cohort_id : String(s.cohort_id) === S.lcohort); }
+function leadCohortOpts() {
+  const leads = leadList().filter(s => !S.lprog || s.program === S.lprog), n = id => leads.filter(s => s.cohort_id === id).length;
+  const cs = S.cohorts.filter(c => leads.some(s => s.cohort_id === c.id));
+  const upcoming = cs.filter(c => c.start_date >= ISO_TODAY).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const past = cs.filter(c => c.start_date < ISO_TODAY).sort((a, b) => b.start_date.localeCompare(a.start_date));
+  const none = leads.filter(s => !s.cohort_id).length;
+  if (S.lcohort && S.lcohort !== "none" && !cs.some(c => String(c.id) === S.lcohort)) S.lcohort = "";
+  if (S.lcohort === "none" && !none) S.lcohort = "";
+  const o = c => { const k = n(c.id); return `<option value="${c.id}"${String(c.id) === S.lcohort ? " selected" : ""}>${esc((S.lprog ? "" : lab(PROGRAMS, c.program) + " · ") + fmtDate(c.start_date) + " · " + k + (k === 1 ? " lead" : " leads"))}</option>`; };
+  $("f-lcohort").innerHTML = `<option value="">All start dates</option>`
+    + (upcoming.length ? `<optgroup label="Upcoming">${upcoming.map(o).join("")}</optgroup>` : "")
+    + (past.length ? `<optgroup label="Already started">${past.map(o).join("")}</optgroup>` : "")
+    + (none ? `<option value="none"${S.lcohort === "none" ? " selected" : ""}>No start date yet · ${none} ${none === 1 ? "lead" : "leads"}</option>` : "");
+}
 function leadsFiltered() {
   const q = S.q.trim().toLowerCase();
-  return leadList().filter(s => (!S.lprog || s.program === S.lprog) && leadMatch(S.lview, s)
+  return leadList().filter(s => (!S.lprog || s.program === S.lprog) && leadCohortOk(s) && leadMatch(S.lview, s)
     && (!q || [s.first_name, s.last_name, s.email, s.phone, s.notes, s.student_code].join(" ").toLowerCase().includes(q)))
     .sort((a, b) => { const x = nextFollowup(a), y = nextFollowup(b); return (x ? x.due : "9999") .localeCompare(y ? y.due : "9999") || (a.last_name || "").localeCompare(b.last_name || ""); });
 }
@@ -1213,7 +1229,8 @@ function leadsHeader() {
   $("prog-title").textContent = "Leads";
   $("q").placeholder = "Search name, email, phone or notes";
   opts($("f-lprog"), "All programs", PROGRAMS, S.lprog);
-  const base = leadList().filter(s => !S.lprog || s.program === S.lprog);
+  leadCohortOpts();
+  const base = leadList().filter(s => (!S.lprog || s.program === S.lprog) && leadCohortOk(s));
   $("views").innerHTML = LEAD_VIEWS.map(([k, l]) => `<button type="button" data-lview="${k}" aria-pressed="${S.lview === k}">${esc(l)}</button>`).join("");
   $("ledger").innerHTML = LEAD_VIEWS.map(([k, l], i) => { const n = base.filter(s => leadMatch(k, s)).length;
     return `<button type="button" class="${k === "due" && n ? "held" : ""}" data-lview="${k}" aria-pressed="${S.lview === k}"><b class="num">${n}</b> ${i === 0 ? (n === 1 ? "lead" : "leads") : esc(l.toLowerCase())}</button>`; }).join("");
@@ -9090,7 +9107,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.stu) { openDrawer(t.dataset.stu, "history"); return; }
   if (t.dataset.view) { S.view = (S.view === t.dataset.view && t.closest("#ledger")) ? "all" : t.dataset.view; render(); routeAnim(); return; }
   if (t.id === "add-student" || t.dataset.add) { openDrawer(null); return; }
-  if (t.id === "clear-filters") { S.q = ""; $("q").value = ""; S.status = "paid"; S.cohort = ""; S.sched = ""; S.loc = ""; S.view = "all"; render(); return; }
+  if (t.id === "clear-filters") { S.lcohort = ""; S.q = ""; $("q").value = ""; S.status = "paid"; S.cohort = ""; S.sched = ""; S.loc = ""; S.view = "all"; render(); return; }
   if (t.id === "export-csv") { exportCsv(); return; }
   if (t.id === "sign-out") { await signOutHere(); return; }
   if (t.id === "log-more") { S.logLimit += 300; renderLog(); return; }
@@ -9133,7 +9150,7 @@ $("nav-scrim").addEventListener("click", () => setNav(false));
 document.addEventListener("click", e => { const b = e.target.closest(".rail button"); if (b && b.id !== "motion-toggle" && document.body.classList.contains("nav-open")) setNav(false); }, true);   // capture: runs before the menu redraws
 $("filt-toggle").addEventListener("click", () => { const open = !document.body.classList.contains("filters-open"); document.body.classList.toggle("filters-open", open); $("filt-toggle").setAttribute("aria-expanded", open); });
 function updateFiltBtn() {
-  const n = S.page === "log" ? (S.logProg ? 1 : 0) : S.page === "students" ? [S.status !== "paid", S.cohort, S.sched, S.loc].filter(Boolean).length : S.page === "other" ? (OT.date[S.other] && !(oCfg().period && OT.date[S.other] === "week") ? 1 : 0) : S.page === "leads" ? (S.lprog ? 1 : 0) : 0;
+  const n = S.page === "log" ? (S.logProg ? 1 : 0) : S.page === "students" ? [S.status !== "paid", S.cohort, S.sched, S.loc].filter(Boolean).length : S.page === "other" ? (OT.date[S.other] && !(oCfg().period && OT.date[S.other] === "week") ? 1 : 0) : S.page === "leads" ? [S.lprog, S.lcohort].filter(Boolean).length : 0;
   $("filt-toggle").textContent = n ? `Filters (${n})` : "Filters";
   $("filt-toggle").hidden = !(S.page === "students" || S.page === "log" || S.page === "other" || S.page === "leads");
 }
@@ -9145,6 +9162,7 @@ window.addEventListener("resize", () => { if (popCtx) closePop(); });
 let qT; $("q").addEventListener("input", e => { clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value; if (S.page === "other") render(); else renderMain(); }, 120); });
 $("f-status").addEventListener("change", e => { S.status = e.target.value; render(); routeAnim(); });
 $("f-lprog").addEventListener("change", e => { S.lprog = e.target.value; render(); routeAnim(); });
+$("f-lcohort").addEventListener("change", e => { S.lcohort = e.target.value; render(); routeAnim(); });
 $("f-odate").addEventListener("change", e => { OT.date[S.other] = e.target.value; OT.limit = 300; render(); routeAnim(); });
 $("f-cohort").addEventListener("change", e => { S.cohort = e.target.value; renderMain(); });
 $("f-sched").addEventListener("change", e => { S.sched = e.target.value; renderMain(); });
