@@ -471,7 +471,7 @@ function renderRail() {
   $("sched-ct").textContent = (S.events || []).filter(e => e.day === ISO_TODAY).length || "";
   document.querySelectorAll(".rail [data-icon]").forEach(b => { const s = b.querySelector("span"); if (s && !s.querySelector(".ic")) s.insertAdjacentHTML("afterbegin", icon(b.dataset.icon)); });
   $("nav-staff").setAttribute("aria-current", S.page === "staff");
-  $("nav-classes").setAttribute("aria-current", S.page === "classes"); $("nav-classes-li").hidden = !pageAllowed("classes"); $("nav-portal").setAttribute("aria-current", S.page === "portal"); $("nav-portal-li").hidden = !pageAllowed("portal");
+  $("nav-classes").setAttribute("aria-current", S.page === "classes"); $("nav-classes-li").hidden = !pageAllowed("classes");
   $("nav-tpl").setAttribute("aria-current", S.page === "templates"); $("nav-export").setAttribute("aria-current", S.page === "export");
   $("nav-tpl-li").hidden = !can("templates"); $("nav-export-li").hidden = !canFlag("export"); $("tools-group").hidden = !can("templates") && !canFlag("export") && !pageAllowed("classes") && !pageAllowed("portal");
   $("export-ct").textContent = S.exportSet && S.exportSet.keys.length ? S.exportSet.keys.length : "";
@@ -489,7 +489,7 @@ function renderRail() {
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -536,7 +536,7 @@ function renderHeader() {
     portal: ["Student Portal", "The student dashboard and the announcements students see there."],
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
     attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
-    lms: ["Learning Management System", "Everything academic for one program and start date: materials, attendance, members, grades and messages."],
+    lms: ["Student Management", "Everything for one program and start date: materials, attendance, members, grades, messages and the Student Portal."],
     workspace: ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt, correct a score or give a student more time."],
@@ -554,7 +554,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Learning Management System</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Student Management</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3472,7 +3472,7 @@ function renderLms() {
     ["members", "Members", "Students and instructors", "users", pageAllowed("members") ? "members" : null, coh ? nStu : ""],
     ["grades", "Grades", "Gradebook and attempts", "award", pageAllowed("grades") ? "grades" : null],
     ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
-    ["announcements", "Announcements", "School and cohort updates", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} showing now` : ""],
+    ["portal", "Student Portal", "Student dashboard link and announcements", "users", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} ${nAnn === 1 ? "announcement" : "announcements"} showing` : ""],
     ["chat", "Chat", "Groups, direct messages, support", "chat", pageAllowed("chat") ? "chat" : null, S.chatUnread ? `${S.chatUnread} unread` : ""],
     ["inbox", "Inbox", "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""],
     ...(pageAllowed("library") ? [["classrooms", "Library & Classrooms", "LMS v2 preview: programs and cohort classrooms", "folder", "library", "Admins only"]] : []),
