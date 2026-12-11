@@ -318,9 +318,10 @@
     const byDay = new Map(days.map(d => [d.day, d]));
     const months = []; for (let d = new Date(D(days[0].day).getFullYear(), D(days[0].day).getMonth(), 1), last = days[days.length - 1].day.slice(0, 7); isoOf(d).slice(0, 7) <= last && months.length < 12; d.setMonth(d.getMonth() + 1)) months.push(isoOf(d).slice(0, 7));
     const month = ym => { const [y, m] = ym.split("-").map(Number), first = new Date(y, m - 1, 1), n = new Date(y, m, 0).getDate();
-      const cells = [...Array(first.getDay())].map(() => `<span class="cd blank"></span>`).concat([...Array(n)].map((_, i) => { const iso = `${ym}-${String(i + 1).padStart(2, "0")}`, d = byDay.get(iso), k = d ? (KIND[d.kind] || ["", ""]) : null;
+      const cells = [...Array((first.getDay() + 6) % 7)].map(() => `<span class="cd blank"></span>`)   // weeks start on Monday
+        .concat([...Array(n)].map((_, i) => { const iso = `${ym}-${String(i + 1).padStart(2, "0")}`, d = byDay.get(iso), k = d ? (KIND[d.kind] || ["", ""]) : null;
         return `<span class="cd${k ? " " + k[1] : ""}${iso === today ? " today" : ""}" title="${d ? esc(k[0] + (d.label ? " · " + d.label : "") + (d.detail ? " · " + d.detail : "")) : ""}">${i + 1}</span>`; }));
-      return `<div class="cm"><p class="cm-h">${esc(first.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</p><div class="cg">${["S", "M", "T", "W", "T", "F", "S"].map(x => `<span class="cw">${x}</span>`).join("")}${cells.join("")}</div></div>`; };
+      return `<div class="cm"><p class="cm-h">${esc(first.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</p><div class="cg">${["M", "T", "W", "T", "F", "S", "S"].map(x => `<span class="cw">${x}</span>`).join("")}${cells.join("")}</div></div>`; };
     const up = days.filter(d => d.day >= today && d.kind !== "hol").slice(0, 8);
     const kinds = [...new Set(days.map(d => d.kind))];
     pane(`<div class="card"><h2>Your class calendar</h2><p class="muted">${esc(s.program === "in_person" ? "CNA In-Person" : (s.schedule === "weekend" ? "Weekend" : "Weekday") + " track")} · ${esc(shortDate(c.start))} – ${esc(shortDate(c.end))}. From the official CAL ACE class calendar.</p>
