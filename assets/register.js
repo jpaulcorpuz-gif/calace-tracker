@@ -205,13 +205,13 @@
       cmk: "Clinical make-up day", hol: "Holiday, no class", "clin-wk": "Weekday clinicals", "clin-we": "Weekend clinicals", class: "In-person class day" };
     const seen = new Set();
     const month = ym => {
-      const [y, m] = ym.split("-").map(Number), m1 = new Date(y, m - 1, 1), lead = m1.getDay(), n = new Date(y, m, 0).getDate();
+      const [y, m] = ym.split("-").map(Number), m1 = new Date(y, m - 1, 1), lead = (m1.getDay() + 6) % 7, n = new Date(y, m, 0).getDate();   // weeks start on Monday
       const cells = [...Array(lead)].map(() => `<span class="ccal-d blank" aria-hidden="true"></span>`).concat([...Array(n)].map((_, i) => {
         const d = `${ym}-${String(i + 1).padStart(2, "0")}`, k = kindOf(d), isStart = d === c.start, isEnd = ends.includes(d); if (k) seen.add(k);
         const tip = [isStart ? "First day" : "", isEnd ? "Last day" : "", label[k] || ""].filter(Boolean).join(" · ");
         return `<span class="ccal-d${k ? " k-" + k : ""}${isStart ? " start" : ""}${isEnd ? " end" : ""}" role="gridcell"${tip ? ` title="${esc(tip)}" aria-label="${esc(longDate(d) + ": " + tip)}"` : ""}>${i + 1}</span>`; }));
       return `<div class="ccal-month"><p class="ccal-mh">${esc(m1.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</p>
-        <div class="ccal-grid" role="grid" aria-label="${esc(m1.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}">${["S", "M", "T", "W", "T", "F", "S"].map(d => `<span class="ccal-wd" aria-hidden="true">${d}</span>`).join("")}${cells.join("")}</div></div>`;
+        <div class="ccal-grid" role="grid" aria-label="${esc(m1.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}">${["M", "T", "W", "T", "F", "S", "S"].map(d => `<span class="ccal-wd" aria-hidden="true">${d}</span>`).join("")}${cells.join("")}</div></div>`;
     };
     box.hidden = false;
     const monthsHtml = months.map(month).join("");

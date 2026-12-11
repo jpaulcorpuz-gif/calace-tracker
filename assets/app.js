@@ -3133,7 +3133,9 @@ function homeAction(t) {
 const SCHED_KINDS = [["theory", "Theory class", "#0D9488"], ["clinical", "Clinical", "#2E86DE"], ["orientation", "Orientation", "#8E5BD8"], ["exam", "Exam / skills test", "#E9A23B"],
   ["ceu", "CEU class", "#5B6CE0"], ["bls", "BLS class", "#E0533C"], ["event", "Event / meeting", "#D6589B"], ["other", "Other", "#8A979C"]];
 const SCHED_PROGRAMS = [["", "No program"], ["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"], ["rna", "RNA"], ["hha", "HHA"], ["bls", "BLS"], ["ceu", "CEU"]];
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];   // indexed by getDay()
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];   // calendars show Monday to Sunday
+const monOffset = d => (d.getDay() + 6) % 7;   // days since Monday
 S.cal = { ym: ISO_TODAY.slice(0, 7), day: ISO_TODAY, site: "", inst: "", kind: "", starts: true, view: "cal", span: "week", focus: ISO_TODAY, who: "", evPast: false };
 const kindColor = k => (SCHED_KINDS.find(x => x[0] === k) || SCHED_KINDS[7])[2];
 function t12(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + (m ? ":" + String(m).padStart(2, "0") : "") + (h < 12 ? " AM" : " PM"); }
@@ -3180,11 +3182,11 @@ function schedEntryClick(ev) {
 const hoursOf = e => { if (!e.start_time || !e.end_time) return 0; const [a, b] = [e.start_time, e.end_time].map(t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; }); return Math.max(0, b - a) / 60; };
 const fmtHours = h => (Math.round(h * 10) / 10).toString().replace(/\.0$/, "") + (h === 1 ? " hr" : " hrs");
 
-/* Instructors view: who teaches what, for one day, one week (Sun–Sat) or one month. */
+/* Instructors view: who teaches what, for one day, one week (Mon–Sun) or one month. */
 function instRange() {
   const c = S.cal, f = new Date(c.focus + "T00:00:00");
   if (c.span === "day") return { from: c.focus, to: c.focus, title: f.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }) };
-  if (c.span === "week") { const s = new Date(f); s.setDate(f.getDate() - f.getDay()); const e = new Date(s); e.setDate(s.getDate() + 6);
+  if (c.span === "week") { const s = new Date(f); s.setDate(f.getDate() - monOffset(f)); const e = new Date(s); e.setDate(s.getDate() + 6);
     return { from: iso(s), to: iso(e), title: `${fmtDate(iso(s), false)} – ${fmtDate(iso(e))}` }; }
   const s = new Date(f.getFullYear(), f.getMonth(), 1), e = new Date(f.getFullYear(), f.getMonth() + 1, 0);
   return { from: iso(s), to: iso(e), title: s.toLocaleDateString("en-US", { month: "long", year: "numeric" }) };
@@ -3271,7 +3273,7 @@ function renderSchedule() {
   if (S.cal.view === "inst") return renderInstSchedule();
   if (S.cal.view === "events") return renderEventsView();
   const w = $("wrap"), c = S.cal, edit = can("schedule", 2);
-  const [y, m] = c.ym.split("-").map(Number), first = new Date(y, m - 1, 1), start = new Date(first); start.setDate(1 - first.getDay());
+  const [y, m] = c.ym.split("-").map(Number), first = new Date(y, m - 1, 1), start = new Date(first); start.setDate(1 - monOffset(first));
   const cells = [...Array(42)].map((_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return iso(d); });
   const evs = calEvents(cells[0], cells[41]), byDay = d => evs.filter(e => e.day === d);
   const insts = [...new Set((S.events || []).map(e => e.instructor).filter(Boolean))].sort();
@@ -3293,7 +3295,7 @@ function renderSchedule() {
     </div>
     <div class="cal-wrap">
       <div class="cal-grid" role="grid" aria-label="Calendar">
-        ${WEEKDAYS.map(d => `<div class="cal-wd" role="columnheader">${d}</div>`).join("")}
+        ${WEEK_ORDER.map(i => `<div class="cal-wd" role="columnheader">${WEEKDAYS[i]}</div>`).join("")}
         ${cells.map(d => { const list = byDay(d), out = d.slice(0, 7) !== c.ym;
           return `<div class="cal-cell${out ? " out" : ""}${d === ISO_TODAY ? " today" : ""}${d === c.day ? " sel" : ""}" role="gridcell" tabindex="0" data-calday="${d}" aria-label="${esc(new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }))}, ${list.length} ${list.length === 1 ? "entry" : "entries"}">
             <span class="cal-n">${+d.slice(8)}</span>
@@ -3356,7 +3358,7 @@ function openEvent(id, defaults) {
     </div>
     <p class="small-note">Leave both times empty for an all-day entry.</p></section>
     ${!id ? `<section><label class="chk"><input type="checkbox" id="ev-rep"> Repeats every week</label>
-      <div id="ev-repbox" hidden><div class="ev-days" role="group" aria-label="Days">${WEEKDAYS.map((d, i) => `<label class="ev-dow"><input type="checkbox" value="${i}"${i === dow ? " checked" : ""}><span>${d}</span></label>`).join("")}</div>
+      <div id="ev-repbox" hidden><div class="ev-days" role="group" aria-label="Days">${WEEK_ORDER.map(i => [WEEKDAYS[i], i]).map(([d, i]) => `<label class="ev-dow"><input type="checkbox" value="${i}"${i === dow ? " checked" : ""}><span>${d}</span></label>`).join("")}</div>
       ${field("ev-until", "Until", iso(new Date(new Date(ev.day + "T00:00:00").getTime() + 41 * 864e5)), "date")}
       <p class="small-note" id="ev-repn"></p></div></section>`
       : series.length > 1 ? `<section><label class="chk"><input type="checkbox" id="ev-all"> Apply changes to all ${series.length} days in this series (each keeps its own date)</label></section>` : ""}
