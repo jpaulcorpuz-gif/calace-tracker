@@ -1124,3 +1124,7 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .tabs>button,.seg>button,.seg-mini>button,.cc-tabs>button,.bill-views>button{position:relative;z-index:1}
 .seg-ghost{position:absolute;z-index:0;border-radius:8px;background:var(--mint);pointer-events:none}
 .tabs>button.seg-hide,.seg>button.seg-hide,.seg-mini>button.seg-hide,.cc-tabs>button.seg-hide,.bill-views>button.seg-hide{background:transparent!important;box-shadow:none!important;transition:none!important}
+
+/* "Clear filters" bar under the Students list */
+.list-foot{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;padding:14px 16px;margin-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.list-foot b{color:var(--ink)}

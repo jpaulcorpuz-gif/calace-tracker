@@ -764,6 +764,13 @@ function markChanges(w, prev, sigs) {
     const tr = w.querySelector(`tr[data-id="${CSS.escape(id)}"]`); if (tr) tr.classList.add("remote");
   });
 }
+// "Clear filters" bar under the list, shown whenever a search or filter is narrowing it (every program).
+function listFoot(shown, total, noun, on) {
+  if (!on) return "";
+  return `<div class="list-foot"><span>Showing <b>${shown.toLocaleString("en-US")}</b> of ${total.toLocaleString("en-US")} ${noun}</span><button class="ghost" type="button" id="clear-filters">Clear filters</button></div>`;
+}
+function cnaFiltersOn() { return !!(S.q || S.status !== "paid" || S.cohort || S.sched || S.loc || (S.view && S.view !== "all")); }
+function otherFiltersOn() { const d = OT.date[S.other] || "", v = OT.view[S.other] || "all"; return !!(S.q || v !== "all" || (d && !(oCfg().period && d === "week"))); }
 function renderGrid() {
   const w = $("wrap");
   if (!S.loaded) { w.innerHTML = `<div class="skel" aria-label="Loading students"><i></i><i></i><i></i><i></i></div>`; return; }
@@ -776,14 +783,14 @@ function renderGrid() {
   }
   if (PHONE.matches) {
     prevSigs = null;
-    w.innerHTML = `<p class="mc-count">${list.length} ${list.length === 1 ? "student" : "students"}</p><div class="mlist">${list.map((s, i) => card(s, i)).join("")}</div>
+    w.innerHTML = `<p class="mc-count">${list.length} ${list.length === 1 ? "student" : "students"}</p><div class="mlist">${list.map((s, i) => card(s, i)).join("")}</div>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
       <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk hold"></i>Needed before clinicals</span><span>Tap a box to change it. Every change is logged.</span></div>`;
     return;
   }
   const firstShow = !S.shownGrid; S.shownGrid = true;
   const sigs = cellSigs(list), prev = prevSigs; prevSigs = sigs;
   const keepX = w.scrollLeft, keepY = w.scrollTop;
-  w.innerHTML = `<table class="grid${firstShow ? " enter" : ""}">${head(list.length)}<tbody>${list.map((s, i) => row(s, i)).join("")}</tbody></table>
+  w.innerHTML = `<table class="grid${firstShow ? " enter" : ""}">${head(list.length)}<tbody>${list.map((s, i) => row(s, i)).join("")}</tbody></table>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
    <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk amt done">$800</i>Paid in full</span><span><i class="tk amt part">$400</i>Partly paid</span><span><i class="tk due"></i>Payment due now</span><span><i class="tk hold"></i>Needed before clinicals</span><span><i class="tk"></i>Not yet</span><span>Under payments: S Stripe, Z Zelle, C Cash, T Terminal, CH Check, then the date paid.</span><span>Click any box to change it. Every change is logged.</span></div>`;
   w.scrollLeft = keepX; w.scrollTop = keepY;
   if (firstShow) { w.querySelectorAll("tbody tr").forEach((tr, i) => tr.style.setProperty("--i", Math.min(i, 24))); setTimeout(() => { const g = w.querySelector(".grid"); if (g) g.classList.remove("enter"); }, 1200); }
@@ -1045,7 +1052,7 @@ function renderOther() {
   }
   const shown = list.slice(0, OT.limit);
   const more = list.length > shown.length ? `<button class="ghost more" type="button" id="rec-more">Show ${Math.min(300, list.length - shown.length)} more of ${list.length - shown.length}</button>` : "";
-  if (PHONE.matches) { OT.prev = null; w.innerHTML = `<p class="mc-count">${list.length.toLocaleString("en-US")} ${list.length === 1 ? "sign-up" : "sign-ups"}</p><div class="mlist">${shown.map((r, i) => oCard(cfg, r, i)).join("")}</div>${more}`; return; }
+  if (PHONE.matches) { OT.prev = null; w.innerHTML = `<p class="mc-count">${list.length.toLocaleString("en-US")} ${list.length === 1 ? "sign-up" : "sign-ups"}</p><div class="mlist">${shown.map((r, i) => oCard(cfg, r, i)).join("")}</div>${more}${listFoot(list.length, (oRows(S.other) || []).length, "sign-ups", otherFiltersOn())}`; return; }
   const sig = new Map(); shown.forEach(r => cfg.ticks.forEach(([k]) => sig.set(r.id + "|" + k, oTickOn(r, k))));
   const prev = OT.prev && OT.prev.page === S.other ? OT.prev.sig : null; OT.prev = { page: S.other, sig };
   const keepX = w.scrollLeft, keepY = w.scrollTop;
@@ -1055,7 +1062,7 @@ function renderOther() {
       ${cfg.ticks.map(([, l], i) => `<th class="rot${i === 0 ? " gs" : ""}" scope="col"><div><span>${esc(l)}</span></div></th>`).join("")}
       <th class="lbl gs" scope="col">${cfg.note ? "Notes" : ""}</th></tr></thead>
     <tbody>${shown.map((r, i) => oRow(cfg, r, i)).join("")}</tbody></table>
-    ${more}
+    ${more}${listFoot(list.length, (oRows(S.other) || []).length, "sign-ups", otherFiltersOn())}
     <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk"></i>Not yet</span><span>Newest sign-ups first. Click a box to change it, or a name to see everything. Every change is logged.</span></div>`;
   w.scrollLeft = keepX; w.scrollTop = keepY;
   if (prev) sig.forEach((v, key) => { if (prev.has(key) && prev.get(key) !== v) { const [id, k] = key.split("|"); const td = w.querySelector(`tr[data-rid="${id}"] td[data-ck="${CSS.escape(k)}"]`); if (td) td.classList.add("chg"); } });
