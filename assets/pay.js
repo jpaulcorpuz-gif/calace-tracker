@@ -33,10 +33,10 @@
       const fee = quoted ? quoted.fee : estFee(), total = quoted ? quoted.total : amt + fee;
       if (!sc) return "";
       const rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money(sc.fixed) : ""}`;
-      return `<dl class="paysum"><dt>Payment amount</dt><dd>${money(amt)}</dd><dt>Payment fee${fee > 0 ? `<small>Credit card ${esc(rate)}</small>` : ""}</dt><dd>${money(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money(total)}</dd></dl>`
+      return `<dl class="paysum"><dt>Payment amount</dt><dd>${money(amt)}</dd><dt>Merchant fee${fee > 0 ? `<small>Credit card ${esc(rate)}</small>` : ""}</dt><dd>${money(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money(total)}</dd></dl>`
         + (quoted ? (quoted.fee > 0 ? `<p class="small muted">Your ${esc(quoted.method || "card")} is a credit card, so the fee applies.</p>` : `<p class="small nofee">No fee for ${esc(quoted.method || "this payment method")}. Your total is ${money(total)}.</p>`)
           : petype === "card" ? `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money(amt)}. You'll see the exact total before you're charged.</p>`
-          : `<p class="small nofee">Cash App Pay has no payment fee.</p>`);
+          : `<p class="small nofee">Cash App Pay has no merchant fee.</p>`);
     };
     const total = () => quoted ? quoted.total : amt + estFee();
     const label = () => "Pay " + money(total());

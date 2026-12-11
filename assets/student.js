@@ -457,9 +457,9 @@
   function paySum(amt) {
     if (!(amt > 0)) return `<p class="small muted">Enter an amount to see your total.</p>`;
     const sc = surOn();
-    if (!sc) return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee</dt><dd>${money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt)}</dd></dl><p class="small nofee">${PAYM === "card" && PETYPE === "cashapp" ? "Cash App Pay has no payment fee." : "No payment fee for this method."}</p>`;
+    if (!sc) return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Merchant fee</dt><dd>${money2(0)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt)}</dd></dl><p class="small nofee">${PAYM === "card" && PETYPE === "cashapp" ? "Cash App Pay has no merchant fee." : "No merchant fee for this method."}</p>`;
     const fee = surFee(amt, sc), capped = fee * 100 < surRaw(amt, sc), rate = `${sc.rate}%${sc.fixed > 0 ? " + " + money2(sc.fixed) : ""}`;
-    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Payment fee<small>Credit card ${esc(rate)}${capped ? `, capped at ${esc(sc.cap || 3)}%` : ""}</small></dt><dd>${money2(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt + fee)}</dd></dl>`
+    return `<dl class="paysum"><dt>Payment amount</dt><dd>${money2(amt)}</dd><dt>Merchant fee<small>Credit card ${esc(rate)}${capped ? `, capped at ${esc(sc.cap || 3)}%` : ""}</small></dt><dd>${money2(fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(amt + fee)}</dd></dl>`
       + `<p class="small muted">The fee is for credit cards only. Debit cards, prepaid cards and Cash App Pay have no fee, so your total would be ${money2(amt)}. You'll see the exact total before you pay.</p>`;
   }
   function payBox(amt) {
@@ -482,8 +482,8 @@
       const old = $("pay-review"); if (old) old.remove();
       const d = document.createElement("dialog"); d.id = "pay-review"; d.className = "payrev"; d.setAttribute("aria-labelledby", "payrev-h");
       d.innerHTML = `<h2 id="payrev-h">Review payment</h2>
-        <dl class="paysum"><dt>Payment amount<small>${esc(q.label)}</small></dt><dd>${money2(q.amount)}</dd><dt>${esc(q.fee_label)}</dt><dd>${money2(q.fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(q.total)}</dd></dl>
-        ${q.fee > 0 ? `<p class="small muted">The surcharge isn't tuition: ${money2(q.amount)} goes toward your balance. It's listed separately on your Official Receipt.</p>` : `<p class="small nofee">No payment fee for this method.</p>`}
+        <dl class="paysum"><dt>Payment amount<small>${esc(q.label)}</small></dt><dd>${money2(q.amount)}</dd><dt>Merchant fee${q.fee > 0 ? `<small>${esc(q.fee_label)}</small>` : ""}</dt><dd>${money2(q.fee)}</dd><dt class="tot">Total</dt><dd class="tot">${money2(q.total)}</dd></dl>
+        ${q.fee > 0 ? `<p class="small muted">The surcharge isn't tuition: ${money2(q.amount)} goes toward your balance. It's listed separately on your Official Receipt.</p>` : `<p class="small nofee">No merchant fee for this method.</p>`}
         ${q.method ? `<p class="small muted">${esc(q.method)}</p>` : ""}
         <div class="payrev-acts"><button class="btn ghost" type="button" value="no">Back</button><button class="btn primary" type="button" value="yes">Pay ${money2(q.total)}</button></div>`;
       document.body.appendChild(d);

@@ -230,7 +230,7 @@ async function quote(req: Request) {
   const { amount, desc } = pickAmount(a, d), f = feeCfg(a.billing), pm = await payMethod(d.payment_method);
   const fee = feeCents(cents(amount), pm?.funding ?? null, f) / 100;
   return json(req, { amount, fee, total: Math.round((amount + fee) * 100) / 100, label: desc, method: pm?.label ?? null,
-    fee_label: fee > 0 ? "Credit card surcharge" : "Payment fee" });
+    fee_label: fee > 0 ? "Credit card surcharge" : "Merchant fee" });
 }
 async function intent(req: Request) {
   const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
