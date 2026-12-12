@@ -197,6 +197,7 @@ const ICONS = {
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  dollar: '<path d="M12 3v18"/><path d="M16.5 7.5c-.8-1.3-2.4-2-4.5-2-2.5 0-4 1.3-4 3.1 0 1.9 1.6 2.6 4 3.1s4 1.3 4 3.2c0 1.9-1.6 3.3-4.2 3.3-2.1 0-3.7-.8-4.6-2.2"/>',
   file: '<path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
@@ -430,7 +431,7 @@ function subscribe() {
       render(); if (draftId === (p.new && p.new.id)) { renderHistory(); refresh283b(); }
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "payments" }, p => {
-      if (p.eventType === "DELETE") removeLocal(S.payAll, p.old.id); else upsertLocal(S.payAll, p.new); syncPays(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling();
+      if (p.eventType === "DELETE") removeLocal(S.payAll, p.old.id); else upsertLocal(S.payAll, p.new); syncPays(); if (p.eventType === "INSERT") ntToast("pay", p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling();
       render(); refreshLedger(); refresh283b();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_adjustments" }, p => benefitChange("adjust", p))
@@ -443,7 +444,8 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "billing_documents" }, p => { if (p.eventType === "DELETE") removeLocal(S.docs, p.old.id); else upsertLocal(S.docs, p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "student_files" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
-      refreshDocs();
+      if (p.eventType === "INSERT") ntToast(p.new.kind === "receipt" ? "pay" : "doc", p.new, true);
+      refreshDocs(); refreshNotif();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "schedule_events" }, p => {
       S.events = S.events || [];
@@ -8305,6 +8307,7 @@ function renderMain() {
   if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
   if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
+  refreshNotif();
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
     if (first) S.page = first; else { $("wrap").innerHTML = `<div class="empty"><h3>No pages to show yet</h3><p>Your account doesn't have access to any part of the tracker. Ask an admin to set your permissions.</p></div>`; renderRail(); return; }
@@ -8781,6 +8784,80 @@ async function removeDoc(id) {
     toast(`${docLabel(f.kind)} removed. It's in Google Drive's trash for 30 days.`);
   } catch (e) { docError("Couldn't remove the file: " + e.message); }
   refreshDocs();
+}
+
+/* ---------------- Notifications: $ (payments) and document (student uploads) in the header ---------------- */
+// Payments: online/Stripe payments, payments other staff record, payments waiting to be verified, and receipts students upload.
+// Documents: requirement files students upload from their Student Portal. "Seen" is remembered per staff member on this browser.
+const NT = { open: null };
+function ntSeenKey() { return "strmera.notifSeen." + ((S.me && S.me.email) || ""); }
+function ntSeen() {
+  let v = null; try { v = JSON.parse(localStorage.getItem(ntSeenKey()) || "null"); } catch (e) {}
+  if (!v) { const d = new Date(Date.now() - 3 * 864e5).toISOString(); v = { pay: d, doc: d }; try { localStorage.setItem(ntSeenKey(), JSON.stringify(v)); } catch (e) {} }   // first time: the last 3 days count as new
+  return v;
+}
+function ntMarkSeen(kind) { const v = ntSeen(); v[kind] = new Date().toISOString(); try { localStorage.setItem(ntSeenKey(), JSON.stringify(v)); } catch (e) {} }
+function ntItems(kind) {
+  if (!S.loaded || !S.me) return [];
+  const since = new Date(Date.now() - 30 * 864e5).toISOString(), stu = id => S.students.find(x => x.id === id), me = String(S.me.email || "").toLowerCase();
+  const fromStudent = f => /^Student:/i.test(f.uploaded_by || "") && String(f.uploaded_at || "") >= since && stu(f.student_id);
+  let out = [];
+  if (kind === "pay") {
+    out = S.payAll.filter(p => (p.status === "confirmed" || p.status === "pending") && String(p.created_at || "") >= since && stu(p.student_id)
+        && !/^project1/i.test(p.created_by || "") && String(p.created_by || "").toLowerCase() !== me)
+      .map(p => ({ id: "p" + p.id, at: p.created_at, s: stu(p.student_id), title: money2(p.amount) + " · " + (lab(STAGES, p.stage) || "Payment"),
+        sub: (p.status === "pending" ? "Waiting to be verified · " : "") + (lab(METHODS, p.method) || p.method || "Payment") + (p.created_by ? " · recorded by " + String(p.created_by).split("@")[0] : " · paid online"), warn: p.status === "pending" }))
+      .concat(S.files.filter(f => f.kind === "receipt" && fromStudent(f))
+        .map(f => ({ id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: f.file_name || "Receipt", warn: true })));
+  } else {
+    out = S.files.filter(f => f.kind !== "receipt" && fromStudent(f))
+      .map(f => ({ id: "d" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: docLabel(f.kind) || f.kind, sub: f.file_name || "" }));
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
+}
+function ntAgo(iso) {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (m < 1) return "just now"; if (m < 60) return m + " min ago"; const h = Math.round(m / 60); if (h < 24) return h + " h ago";
+  const d = Math.round(h / 24); return d === 1 ? "yesterday" : d < 7 ? d + " days ago" : fmtDate(String(iso).slice(0, 10));
+}
+function ntAllowed(kind) { return kind === "pay" ? can("payments") || can("overview") : can("cna"); }
+function refreshNotif() {
+  const box = $("notif"); if (!box) return;
+  if (!S.loaded || !S.me) { box.hidden = true; return; }
+  const seen = ntSeen(), kinds = [["pay", "dollar", "Payments"], ["doc", "file", "Student uploads"]].filter(([k]) => ntAllowed(k));
+  box.hidden = !kinds.length;
+  box.innerHTML = kinds.map(([k, ic, label]) => {
+    const n = ntItems(k).filter(x => String(x.at) > seen[k]).length;
+    return `<button type="button" class="nt-btn nt-${k}${n ? " on" : ""}" data-nt="${k}" aria-haspopup="dialog" aria-expanded="${NT.open === k}" aria-label="${label}${n ? `: ${n} new` : ""}" title="${label}">${icon(ic)}${n ? `<span class="nt-ct">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
+  }).join("");
+  box.querySelectorAll("[data-nt]").forEach(b => b.onclick = e => { e.stopPropagation(); NT.open === b.dataset.nt ? ntClose() : ntOpen(b.dataset.nt); });
+  if (NT.open) ntPanel();
+}
+function ntOpen(kind) { NT.open = kind; NT.seenBefore = ntSeen()[kind]; ntMarkSeen(kind); refreshNotif(); }
+function ntClose() { NT.open = null; const p = $("nt-pop"); if (p) p.remove(); refreshNotif(); }
+function ntPanel() {
+  const btn = document.querySelector(`[data-nt="${NT.open}"]`); if (!btn) return;
+  let pop = $("nt-pop"); if (!pop) { pop = document.createElement("div"); pop.id = "nt-pop"; pop.className = "nt-pop"; pop.setAttribute("role", "dialog"); document.body.appendChild(pop); }
+  const kind = NT.open, items = ntItems(kind), title = kind === "pay" ? "Payments" : "Student uploads";
+  pop.setAttribute("aria-label", title);
+  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "pay" ? "dollar" : "file")}${title}</b><span>Last 30 days</span></div>
+    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" data-ntstu="${x.s.id}">
+      <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s.first_name + " " + x.s.last_name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
+      : `<p class="nt-empty">${kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
+  const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
+  pop.style.width = w + "px"; pop.style.top = (r.bottom + 8) + "px"; pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
+  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = +b.dataset.ntstu; ntClose(); openDrawer(id, null); });
+}
+document.addEventListener("click", e => { if (NT.open && !e.target.closest("#nt-pop") && !e.target.closest("[data-nt]")) ntClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && NT.open) { const k = NT.open; ntClose(); const b = document.querySelector(`[data-nt="${k}"]`); if (b) b.focus(); } });
+window.addEventListener("resize", () => { if (NT.open) ntPanel(); });
+// A new payment or student upload arriving live: a short toast for the people who'd see it in the bell.
+function ntToast(kind, row, file) {
+  if (!S.loaded || !S.me || !ntAllowed(kind)) return;
+  const s = S.students.find(x => x.id === row.student_id); if (!s) return;
+  if (!file) { if (/^project1/i.test(row.created_by || "") || String(row.created_by || "").toLowerCase() === String(S.me.email || "").toLowerCase() || !(row.status === "confirmed" || row.status === "pending")) return;
+    toast(`New payment: ${s.first_name} ${s.last_name}, ${money2(row.amount)}`); }
+  else { if (!/^Student:/i.test(row.uploaded_by || "")) return; toast(row.kind === "receipt" ? `${s.first_name} ${s.last_name} uploaded a payment receipt` : `${s.first_name} ${s.last_name} uploaded ${docLabel(row.kind) || "a document"}`); }
 }
 
 /* ---------------- Google Cloud page (admins) ---------------- */
