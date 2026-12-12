@@ -20,15 +20,17 @@ const STAGES = [["registration", "Registration", "Reg"], ["reg_balance", "Reg ba
 const METHODS = [["stripe", "Stripe", "S"], ["zelle", "Zelle", "Z"], ["cash", "Cash", "C"], ["terminal", "Terminal", "T"], ["check", "Check", "CH"]];
 const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Live Scan"], ["tb_test", "TB test", "TB test"], ["physical_exam", "Physical exam", "Physical"], ["onboarding", "Onboarding letter", "Onboarding"], ["valid_id", "Valid ID", "Valid ID"], ["skills_checklist", "Skills checklist", "Skills"]];
 const CLINICAL_REQS = ["form_283b", "live_scan", "tb_test", "physical_exam", "onboarding", "valid_id"];
-// Covid vaccination: required only for students at American River Center (Sacramento), needed before clinicals there.
+// Covid vaccination: required only for students at the Sacramento sites American River Center and Cedarwood, needed before clinicals there.
 const COVID = ["covid_vaccine", "Covid vaccination", "Covid"];
 const GRID_REQS = [...REQS.slice(0, 6), COVID, ...REQS.slice(6)];
 const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_attendance", "Clinical attendance", "Clinical"]];
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
 const DOCS = [["live_scan", "Live Scan"], ["283b_signed", "Signed 283B"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
+const COVID_DOC = ["covid_card", "Covid vaccination card"];   // only for students at the Covid sites (or who already have one on file)
+function docsFor(s) { return isSac(s) || currentDoc(s.id, "covid_card") ? DOCS.concat([COVID_DOC]) : DOCS; }
 const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"], ["rna_hha", "RNA/HHA/BLS documents"]]);   // Drive folders to choose: the documents plus receipts students upload
-const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id" };   // the database ticks these on upload
+const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_card: "covid_vaccine" };   // the database ticks these on upload
 const DRIVE_FN = CFG.supabaseUrl + "/functions/v1/drive/";
 const DOC_MAX_BYTES = 10 * 1024 * 1024;
 const DOC_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
@@ -232,9 +234,9 @@ function methodCode(m) { return (METHODS.find(x => x[0] === m) || [0, 0, ""])[2]
 function fullName(s) { return (s.last_name || "") + ", " + (s.first_name || ""); }
 function cohortOf(s) { return S.cohorts.find(c => c.id === s.cohort_id) || null; }
 function siteOf(s) { return S.sites.find(x => x.id === s.site_id) || null; }
-function isSac(s) { const x = siteOf(s); return !!x && /american river/i.test(x.name + " " + x.short_name); }   // Covid vaccination applies to American River Center only (not Cedarwood)
+function isSac(s) { const x = siteOf(s); return !!x && /american river|cedarwood/i.test(x.name + " " + x.short_name); }   // Covid vaccination applies to American River Center and Cedarwood (Sacramento)
 function reqsFor(s) { return isSac(s) ? GRID_REQS : REQS; }
-function reqCell(s, k, l, cls) { return k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: American River Center only" title="Covid vaccination: American River Center only">–</button>` : toggleCell(k, l, s[k], cls); }
+function reqCell(s, k, l, cls) { return k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: American River Center and Cedarwood only" title="Covid vaccination: American River Center and Cedarwood only">–</button>` : toggleCell(k, l, s[k], cls); }
 function startOf(s) { const c = cohortOf(s); return c ? c.start_date : ""; }
 function endOf(s) { if (s.end_date) return s.end_date; const c = cohortOf(s); return c ? (s.schedule === "weekend" && c.weekend_end ? c.weekend_end : c.weekday_end) || "" : ""; }
 function ageAt(dob, on) { if (!dob) return null; const b = new Date(dob + "T00:00:00"), d = new Date((on || ISO_TODAY) + "T00:00:00"); let a = d.getFullYear() - b.getFullYear(); if (d < new Date(d.getFullYear(), b.getMonth(), b.getDate())) a--; return a; }
@@ -2113,7 +2115,7 @@ const STUDENT_COLS = [
   ["Enrollment", [["Program", s => lab(PROGRAMS, s.program)], ["Pay plan", s => planName(s.pay_plan)], ["Start date", s => startOf(s)], ["End date", s => endOf(s)], ["Schedule", s => s.schedule],
     ["Clinical site", s => (siteOf(s) || {}).short_name], ["Waitlist", s => yn(s.waitlist)], ["Withdrawn", s => yn(s.withdrawn)], ["Dropped", s => yn(s.dropped)], ["Orientation", s => yn(s.orientation)], ["OASYS", s => s.oasys_status]]],
   ["Payments", STAGES.map(([k, l]) => [l + " paid", s => paidFor(s, k)]).concat([["Total paid", s => moneyOf(s).paid], ["Balance", s => moneyOf(s).balance], ["Standing", s => { const a = assess(s); return a.text + (a.why ? " (" + a.why + ")" : ""); }]])],
-  ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)], ["Covid vaccination (American River)", s => isSac(s) ? yn(s.covid_vaccine) : ""]])],
+  ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)], ["Covid vaccination (Sacramento sites)", s => isSac(s) ? yn(s.covid_vaccine) : ""]])],
   ["Attendance and exams", [...ATT, ...EXAMS].map(([k, l]) => [l, s => yn(s[k])]).concat([["Course evaluation", s => yn(s.evaluation)]])],
   ["Follow-up emails", FOLLOWUPS.map(([k, l]) => [l + " sent", s => s[k] ? String(s[k]).slice(0, 10) : ""])],
   ["Notes", [["Notes", s => s.notes], ["Notes by", s => s.notes_by]]]
@@ -8516,7 +8518,7 @@ function openDrawer(id, focus) {
       ${isNew ? "" : `<section id="sec-283b"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
       <section><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
-        <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (American River)", s.covid_vaccine) : ""}</div></section>
+        <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (Sacramento sites)", s.covid_vaccine) : ""}</div></section>
 
       <section><h3>Attendance and exams</h3>
         <div class="checks">${[...ATT, ...EXAMS].map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-evaluation", "Course evaluation", s.evaluation)}</div></section>
@@ -8660,7 +8662,7 @@ function ready283b(s) {
     ["Attendance", !att, att ? att + " not ticked" : ""], ["Skills checklist", !!s.skills_checklist, ""], ["Payments", m.balance <= 0.005, m.balance > 0.005 ? money(m.balance) + " balance" : ""]];
   return { items, ready: !s.withdrawn && !s.dropped && items.every(i => i[1]) };
 }
-function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS, kind); }
+function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS.concat([COVID_DOC]), kind); }
 function refresh283b() {
   const box = $("c283-box"); if (!box || !draftId) return;
   const s = S.students.find(x => x.id === draftId); if (!s) return;
@@ -8703,10 +8705,11 @@ function refreshDocs() {
   const note = !S.drive ? `<p class="small-note">Checking the Google Cloud connection…</p>`
     : ready ? "" : `<p class="small-note warn-note">Uploads are paused until Google Cloud is set up. ${S.me.role === "admin" ? `Finish the steps on the <button type="button" class="linkish-ink" data-page="drive">Google Cloud page</button>.` : "Ask an admin to finish the Google Cloud page."}</p>`;
   const folders = S.settings.drive_folders || {};
-  box.innerHTML = note + DOCS.map(([kind, label]) => {
+  box.innerHTML = note + docsFor(s).map(([kind, label]) => {
     const f = currentDoc(s.id, kind);
     const busy = docBusy[s.id + "|" + kind];
-    const hasFolder = !!(folders[kind] && folders[kind].id), ok = ready && hasFolder;
+    const fk = kind === "covid_card" && !(folders.covid_card && folders.covid_card.id) ? "tb_test" : kind;   // the Covid cards folder is made inside the TB test folder on first upload
+    const hasFolder = !!(folders[fk] && folders[fk].id), ok = ready && hasFolder;
     const empty = hasFolder || !ready ? "No file yet"
       : S.me.role === "admin" ? `No Drive folder chosen yet. <button type="button" class="linkish-ink" data-page="drive">Choose one</button>` : "No Drive folder chosen yet. Ask an admin.";
     return `<div class="doc" data-doc="${kind}">
@@ -8723,7 +8726,7 @@ function refreshDocs() {
       </div>
     </div>`;
   }).join("") + receiptsHtml(s) + `<span class="err" id="doc-err" hidden></span>`;
-  DOCS.forEach(([kind]) => { const inp = $("doc-in-" + kind); if (inp) inp.onchange = () => { const file = inp.files[0]; inp.value = ""; if (file) uploadDoc(s, kind, file); }; });
+  docsFor(s).forEach(([kind]) => { const inp = $("doc-in-" + kind); if (inp) inp.onchange = () => { const file = inp.files[0]; inp.value = ""; if (file) uploadDoc(s, kind, file); }; });
   box.querySelectorAll("[data-docpick]").forEach(b => b.onclick = () => $("doc-in-" + b.dataset.docpick).click());
   box.querySelectorAll("[data-docview]").forEach(b => b.onclick = () => viewDoc(+b.dataset.docview));
   box.querySelectorAll("[data-docrm]").forEach(b => b.onclick = async () => {
@@ -8753,7 +8756,7 @@ async function uploadDoc(s, kind, file) {
     // Mirror the database's auto-tick so the grid and card update without waiting for the live feed.
     const req = DOC_REQ[kind], ticked = req && !s[req];
     if (ticked) { S.localTouch[s.id] = Date.now(); s[req] = true; const cb = $("r-" + req); if (cb) cb.checked = true; render(); }
-    toast(`${label} ${had ? "replaced" : "saved to Google Drive"} for ${s.first_name} ${s.last_name}${ticked ? `. ${lab(REQS, req)} is now ticked.` : "."}`);
+    toast(`${label} ${had ? "replaced" : "saved to Google Drive"} for ${s.first_name} ${s.last_name}${ticked ? `. ${lab(GRID_REQS, req)} is now ticked.` : "."}`);
   } catch (e) { docError(`Couldn't upload the ${label}: ${e.message}`); }
   finally { delete docBusy[s.id + "|" + kind]; refreshDocs(); }
 }
@@ -9262,7 +9265,7 @@ function exportCsv() {
     name = `calace-logs-${ISO_TODAY}.csv`;
   } else {
     cols = ["Student ID", "Last Name", "First Name", "Email", "Phone", "Program", "Pay Plan", "Start Date", "End Date", "Schedule", "Clinical Site", "Waitlist", "Withdrawn", "Dropped",
-      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (American River)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
+      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (Sacramento Sites)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
     rows = filtered().map(s => { const a = assess(s); return [s.student_code, s.last_name, s.first_name, s.email, s.phone, lab(PROGRAMS, s.program), PLAN_NAMES[s.pay_plan], startOf(s), endOf(s), s.schedule, (siteOf(s) || {}).name, yn(s.waitlist), yn(s.withdrawn), yn(s.dropped),
       ...STAGES.map(([k]) => paidFor(s, k)), a.m.balance, ...REQS.map(([k]) => yn(s[k])), yn(s.waiver_minor), isSac(s) ? yn(s.covid_vaccine) : "", yn(s.orientation), ...ATT.map(([k]) => yn(s[k])), ...EXAMS.map(([k]) => yn(s[k])), s.oasys_status, s.english_score, a.text + (a.why ? " (" + a.why + ")" : ""), s.notes]; });
     name = `${lab(PROGRAMS, S.program).replace(/\s+/g, "-")}-${ISO_TODAY}.csv`;

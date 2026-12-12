@@ -62,7 +62,10 @@ const REQS: [string, string, string][] = [
   ["onboarding", "Onboarding letter", "Read and sign every page of the Detailed Student Onboarding document."],
   ["valid_id", "Valid photo ID", "Driver's license, state ID or passport."],
 ];
-const DOCS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID" };
+const DOCS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card" };
+// Covid vaccination: only students at the Sacramento sites American River Center and Cedarwood (same rule as the tracker).
+const COVID_REQ: [string, string, string] = ["covid_vaccine", "Covid vaccination card", "Your Covid-19 vaccination card or record. Required at your clinical site."];
+const covidSite = (site: { name?: string | null; short_name?: string | null } | null) => !!site && /american river|cedarwood/i.test(`${site.name ?? ""} ${site.short_name ?? ""}`);
 
 // ---------------------------------------------------------------- who is signed in
 async function me(req: Request) {
@@ -211,7 +214,7 @@ async function dashboard(req: Request) {
     site: site ? { name: String(site.name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address, city: site.city, kind: site.kind } : null,
     classroom: room && (room.link || room.code) ? room : null,
     days: days ?? [], track,
-    requirements: REQS.map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: (files ?? []).find(f => f.kind === REQ_TO_KIND[k])?.file_name ?? null })),
+    requirements: (covidSite(site) ? [...REQS, COVID_REQ] : REQS).map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: (files ?? []).find(f => f.kind === REQ_TO_KIND[k])?.file_name ?? null })),
     progress: { theory: !!s.theory_attendance, clinical: !!s.clinical_attendance, quizzes: !!s.quizzes, final_exam: !!s.final_exam, skills: !!s.skills_checklist },
     payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
       options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })),
@@ -264,8 +267,20 @@ async function cert283b(req: Request) {
 // ---------------------------------------------------------------- requirement uploads
 // Same as a staff upload from the tracker: the file goes into that document's Google Drive folder as
 // "{First Last} - {Start Date}.ext", the database ticks the requirement, and the student's earlier file for it goes to Drive's trash.
-const UPLOAD_KINDS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID" };
-const REQ_TO_KIND: Record<string, string> = { live_scan: "live_scan", form_283b: "283b_signed", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id" };
+const UPLOAD_KINDS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card" };
+const REQ_TO_KIND: Record<string, string> = { live_scan: "live_scan", form_283b: "283b_signed", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_vaccine: "covid_card" };
+// Covid cards go into a "Covid vaccination cards" folder made inside the TB test folder the first time (the tracker does the same).
+async function covidFolder(folders: Record<string, { id: string; name: string }>): Promise<{ id: string; name: string } | null> {
+  if (folders.covid_card?.id) return folders.covid_card;
+  if (!folders.tb_test?.id) return null;
+  const r = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name", { method: "POST", headers: { Authorization: `Bearer ${await driveToken()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Covid vaccination cards", mimeType: "application/vnd.google-apps.folder", parents: [folders.tb_test.id] }) });
+  if (!r.ok) { console.error("covid folder", r.status, await r.text().catch(() => "")); return null; }
+  const g = await r.json(), made = { id: String(g.id), name: String(g.name || "Covid vaccination cards") };
+  const { data: now } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
+  await db.from("settings").upsert({ key: "drive_folders", value: { ...((now?.value ?? {}) as Record<string, unknown>), covid_card: made } });
+  return made;
+}
 const UP_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
 let dtoken: { value: string; exp: number } | null = null;
 async function driveToken(): Promise<string> {
@@ -287,11 +302,16 @@ async function upload(req: Request) {
   const form = await req.formData();
   const kind = REQ_TO_KIND[String(form.get("requirement") ?? "")], file = form.get("file");
   if (!kind) throw new HttpError(400, "This requirement can't be uploaded here.");
+  if (kind === "covid_card") {
+    const { data: st } = s.site_id ? await db.from("sites").select("name, short_name").eq("id", s.site_id).maybeSingle() : { data: null };
+    if (!covidSite(st)) throw new HttpError(400, "Your clinical site doesn't need a Covid vaccination card.");
+  }
   if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose a file to upload.");
   if (file.size > 10 * 1024 * 1024) throw new HttpError(413, "Files can be up to 10 MB. Try a smaller photo or a PDF.");
   if (file.type && !UP_TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF or a photo (JPG, PNG or HEIC).");
   const { data: fs } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
-  const folder = ((fs?.value ?? {}) as Record<string, { id: string; name: string }>)[kind];
+  const all = (fs?.value ?? {}) as Record<string, { id: string; name: string }>;
+  const folder = kind === "covid_card" ? await covidFolder(all) : all[kind];
   if (!folder?.id) throw new HttpError(503, `Uploads for ${UPLOAD_KINDS[kind]} aren't set up yet. Email it to docs@cna.school instead.`);
   const { data: c } = s.cohort_id ? await db.from("cohorts").select("start_date").eq("id", s.cohort_id).maybeSingle() : { data: null };
   const full = `${s.first_name} ${s.last_name}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
