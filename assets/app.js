@@ -18,7 +18,7 @@ async function signOutHere() {
 const PROGRAMS = [["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"]];
 const STAGES = [["registration", "Registration", "Reg"], ["reg_balance", "Reg balance", "Bal"], ["first_partial", "1st partial", "1st"], ["final", "Final payment", "Final"]];
 const METHODS = [["stripe", "Stripe", "S"], ["zelle", "Zelle", "Z"], ["cash", "Cash", "C"], ["terminal", "Terminal", "T"], ["check", "Check", "CH"]];
-const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Live Scan"], ["tb_test", "TB test", "TB test"], ["physical_exam", "Physical exam", "Physical"], ["onboarding", "Onboarding letter", "Onboarding"], ["valid_id", "Valid ID", "Valid ID"], ["skills_checklist", "Skills checklist", "Skills"]];
+const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Live Scan"], ["tb_test", "TB test", "TB test"], ["physical_exam", "Physical exam", "Physical"], ["onboarding", "Onboarding letter", "Onboarding"], ["valid_id", "Valid ID", "Valid ID"], ["skills_checklist", "Skills checklist", "Skills"], ["oasys", "OASYS", "OASYS"]];   // OASYS: tick only; kept in step with oasys_status by the database
 const CLINICAL_REQS = ["form_283b", "live_scan", "tb_test", "physical_exam", "onboarding", "valid_id"];
 // Covid vaccination: required only for students at the Sacramento sites American River Center and Cedarwood, needed before clinicals there.
 const COVID = ["covid_vaccine", "Covid vaccination", "Covid"];
@@ -42,7 +42,7 @@ const FIELD_LABELS = {
   referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
   program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
   waitlist: "Waitlist", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
-  oasys_status: "OASYS", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
+  oasys_status: "OASYS status", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
 };
 [...REQS, ...ATT, ...EXAMS].forEach(([k, l]) => FIELD_LABELS[k] = l);
 // Leads: three follow-up emails. Each is due this many days after the previous step (sign-up for the first).
@@ -883,17 +883,17 @@ function tickOn(r, k) {
   if (DOC_FILE[k] && !(k in r.data)) return hasFile(r.data[DOC_FILE[k]]);
   return isOn(r.data[k]);
 }
-const RNA_HHA = (prog, balance, docs, training) => ({
+const RNA_HHA = (prog, balance, docs, training, reqs = []) => ({
   label: prog, table: "rna_hha_registrations", match: r => (r.data.Program || r.program) === prog, blank: { Program: prog },
   when: "Registered", name: r => r.data["Full Name"], email: "Email", phone: "Phone",
   cols: [["Start Date", "Start date"]], dateLabel: "Start date", dateOf: r => parseMDY(r.data["Start Date"]),
-  ticks: [["Registration $50", "Reg $50"], ["Paid in Full", "Balance " + balance], ...docs.map(k => [k, k]), ...training],
+  ticks: [["Registration $50", "Reg $50"], ["Paid in Full", "Balance " + balance], ...docs.map(k => [k, k]), ...reqs, ...training],
   note: "Comment",
   card: [
     ["Contact", [["Full Name", "Full name", "text", "w"], ["Email", "Email", "email"], ["Phone", "Phone", "tel"], ["Address", "Home address with city", "text", "w"], ["CNA Certification", "Active CNA certification?", "text"], ["CNA License Number", "CNA license number", "text"]]],
     ["Enrollment", [["Program", "Program", ["RNA", "HHA"]], ["Start Date", "Start date (M/D/YYYY)", "text"], ["RNA Date", "Date chosen on the form", "ro"], ["Registered", "Signed up", "ro"], ["Added By", "Added by", "ro"]]],
     ["Payments", [["Registration $50", "Registration $50 paid", "tick"], ["Registration $50 Comment", "Registration note (e.g. Z 10/20)", "text"], ["Paid in Full", "Balance " + balance + " paid", "tick"], ["Paid in Full Comment", "Balance note", "text"], ["Payment Proof File", "Proof of payment (uploaded)", "file"]]],
-    ["Documents", [...docs.map(k => [DOC_FILE[k], k + " file", "file"]), ...docs.map(k => [k, k, "tick"])]],
+    ["Documents", [...docs.map(k => [DOC_FILE[k], k + " file", "file"]), ...docs.map(k => [k, k, "tick"]), ...reqs.map(([k, l]) => [k, l, "tick"])]],
     ["Training", training.map(([k, l]) => [k, l, "tick"])],
     ["Notes", [["Comment", "Notes", "long"]]]
   ],
@@ -903,7 +903,8 @@ const RNA_HHA = (prog, balance, docs, training) => ({
 const OTHER = {
   rna: RNA_HHA("RNA", "$550", ["CNA License"], [["Attendance", "Attendance"], ["Complete", "Complete"], ["Waitlist", "Waitlist"]]),
   hha: RNA_HHA("HHA", "$600", ["CNA License", "Live Scan", "Physical Exam", "TB Test", "283D"],
-    [["Theory 1", "Theory 1"], ["Theory 2", "Theory 2"], ["Clinical 1", "Clinical 1"], ["Clinical 2", "Clinical 2"], ["Complete", "Complete"], ["Waitlist", "Waitlist"]]),
+    [["Theory 1", "Theory 1"], ["Theory 2", "Theory 2"], ["Clinical 1", "Clinical 1"], ["Clinical 2", "Clinical 2"], ["Complete", "Complete"], ["Waitlist", "Waitlist"]],
+    [["OASYS", "OASYS"]]),
   bls: {
     label: "BLS", table: "bls_registrations", match: () => true, blank: {},
     when: "Timestamp", email: "Email", phone: "Phone Number",
@@ -2118,7 +2119,7 @@ const STUDENT_COLS = [
   ["Student", [["Student ID", s => s.student_code], ["Last name", s => s.last_name], ["First name", s => s.first_name], ["Email", s => s.email], ["Phone", s => s.phone], ["Address", s => s.address],
     ["Date of birth", s => s.date_of_birth], ["Gender", s => s.gender], ["Emergency contact", s => s.emergency_name], ["Emergency phone", s => s.emergency_phone], ["English assessment", s => s.english_score]]],
   ["Enrollment", [["Program", s => lab(PROGRAMS, s.program)], ["Pay plan", s => planName(s.pay_plan)], ["Start date", s => startOf(s)], ["End date", s => endOf(s)], ["Schedule", s => s.schedule],
-    ["Clinical site", s => (siteOf(s) || {}).short_name], ["Waitlist", s => yn(s.waitlist)], ["Withdrawn", s => yn(s.withdrawn)], ["Dropped", s => yn(s.dropped)], ["Orientation", s => yn(s.orientation)], ["OASYS", s => s.oasys_status]]],
+    ["Clinical site", s => (siteOf(s) || {}).short_name], ["Waitlist", s => yn(s.waitlist)], ["Withdrawn", s => yn(s.withdrawn)], ["Dropped", s => yn(s.dropped)], ["Orientation", s => yn(s.orientation)], ["OASYS status", s => s.oasys_status]]],
   ["Payments", STAGES.map(([k, l]) => [l + " paid", s => paidFor(s, k)]).concat([["Total paid", s => moneyOf(s).paid], ["Balance", s => moneyOf(s).balance], ["Standing", s => { const a = assess(s); return a.text + (a.why ? " (" + a.why + ")" : ""); }]])],
   ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)], ["Covid vaccination (Sacramento sites)", s => isSac(s) ? yn(s.covid_vaccine) : ""]])],
   ["Attendance and exams", [...ATT, ...EXAMS].map(([k, l]) => [l, s => yn(s[k])]).concat([["Course evaluation", s => yn(s.evaluation)]])],
@@ -8496,7 +8497,7 @@ function openDrawer(id, focus) {
         ${field("f-code", "Student ID", s.student_code || "")}
         ${field("f-emname", "Emergency contact", s.emergency_name)}${field("f-emphone", "Emergency phone", s.emergency_phone, "tel")}
         ${field("f-english", "English assessment (e.g. 15/15)", s.english_score || "")}
-        ${sel("f-oasys", "OASYS", s.oasys_status || "", OASYS.map(o => [o, o || "Not set"]))}
+        ${sel("f-oasys", "OASYS status", s.oasys_status || "", OASYS.map(o => [o, o || "Not set"]))}
         ${field("f-referral", "How they heard about CAL ACE", s.referral_source || "")}
       </div>
       ${s.guardian_name || s.guardian_phone || (s.date_of_birth && isMinor(s)) ? `<h3 style="margin-top:14px">Parent or guardian <small>Students under 18</small></h3><div class="fg">
@@ -9358,7 +9359,7 @@ function exportCsv() {
     name = `calace-logs-${ISO_TODAY}.csv`;
   } else {
     cols = ["Student ID", "Last Name", "First Name", "Email", "Phone", "Program", "Pay Plan", "Start Date", "End Date", "Schedule", "Clinical Site", "Waitlist", "Withdrawn", "Dropped",
-      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (Sacramento Sites)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
+      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (Sacramento Sites)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS status", "English", "Standing", "Notes"];
     rows = filtered().map(s => { const a = assess(s); return [s.student_code, s.last_name, s.first_name, s.email, s.phone, lab(PROGRAMS, s.program), PLAN_NAMES[s.pay_plan], startOf(s), endOf(s), s.schedule, (siteOf(s) || {}).name, yn(s.waitlist), yn(s.withdrawn), yn(s.dropped),
       ...STAGES.map(([k]) => paidFor(s, k)), a.m.balance, ...REQS.map(([k]) => yn(s[k])), yn(s.waiver_minor), isSac(s) ? yn(s.covid_vaccine) : "", yn(s.orientation), ...ATT.map(([k]) => yn(s[k])), ...EXAMS.map(([k]) => yn(s[k])), s.oasys_status, s.english_score, a.text + (a.why ? " (" + a.why + ")" : ""), s.notes]; });
     name = `${lab(PROGRAMS, S.program).replace(/\s+/g, "-")}-${ISO_TODAY}.csv`;
