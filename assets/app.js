@@ -20,6 +20,9 @@ const STAGES = [["registration", "Registration", "Reg"], ["reg_balance", "Reg ba
 const METHODS = [["stripe", "Stripe", "S"], ["zelle", "Zelle", "Z"], ["cash", "Cash", "C"], ["terminal", "Terminal", "T"], ["check", "Check", "CH"]];
 const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Live Scan"], ["tb_test", "TB test", "TB test"], ["physical_exam", "Physical exam", "Physical"], ["onboarding", "Onboarding letter", "Onboarding"], ["valid_id", "Valid ID", "Valid ID"], ["skills_checklist", "Skills checklist", "Skills"]];
 const CLINICAL_REQS = ["form_283b", "live_scan", "tb_test", "physical_exam", "onboarding", "valid_id"];
+// Covid vaccination: required only for students at a Sacramento clinical site (needed before clinicals there).
+const COVID = ["covid_vaccine", "Covid vaccination", "Covid"];
+const GRID_REQS = [...REQS.slice(0, 6), COVID, ...REQS.slice(6)];
 const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_attendance", "Clinical attendance", "Clinical"]];
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
@@ -36,7 +39,7 @@ const FIELD_LABELS = {
   gender: "Gender", emergency_name: "Emergency contact", emergency_phone: "Emergency phone", student_code: "Student ID",
   referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
   program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
-  waitlist: "Waitlist", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", orientation: "Attended orientation",
+  waitlist: "Waitlist", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
   oasys_status: "OASYS", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
 };
 [...REQS, ...ATT, ...EXAMS].forEach(([k, l]) => FIELD_LABELS[k] = l);
@@ -229,6 +232,9 @@ function methodCode(m) { return (METHODS.find(x => x[0] === m) || [0, 0, ""])[2]
 function fullName(s) { return (s.last_name || "") + ", " + (s.first_name || ""); }
 function cohortOf(s) { return S.cohorts.find(c => c.id === s.cohort_id) || null; }
 function siteOf(s) { return S.sites.find(x => x.id === s.site_id) || null; }
+function isSac(s) { const x = siteOf(s); return !!x && /sacramento/i.test(x.name + " " + x.short_name); }
+function reqsFor(s) { return isSac(s) ? GRID_REQS : REQS; }
+function reqCell(s, k, l, cls) { return k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: Sacramento clinical sites only" title="Covid vaccination: Sacramento clinical sites only">–</button>` : toggleCell(k, l, s[k], cls); }
 function startOf(s) { const c = cohortOf(s); return c ? c.start_date : ""; }
 function endOf(s) { if (s.end_date) return s.end_date; const c = cohortOf(s); return c ? (s.schedule === "weekend" && c.weekend_end ? c.weekend_end : c.weekday_end) || "" : ""; }
 function ageAt(dob, on) { if (!dob) return null; const b = new Date(dob + "T00:00:00"), d = new Date((on || ISO_TODAY) + "T00:00:00"); let a = d.getFullYear() - b.getFullYear(); if (d < new Date(d.getFullYear(), b.getMonth(), b.getDate())) a--; return a; }
@@ -345,6 +351,7 @@ function assess(s) {
   const missing = CLINICAL_REQS.filter(k => !s[k]).map(k => (REQS.find(r => r[0] === k) || [0, 0, k])[2]);
   if (!s.orientation) missing.push("Orientation");
   if (isMinor(s) && !s.waiver_minor) missing.push("Minor waiver");
+  if (isSac(s) && !s.covid_vaccine) missing.push("Covid vaccination");
   const trainingDone = s.theory_attendance && s.clinical_attendance && s.quizzes && s.final_exam && s.skills_checklist;
   const oasysDone = ["Submitted", "Approved"].includes(s.oasys_status);
   const examHolds = [];
@@ -480,7 +487,7 @@ const STATUSES = [["paid", "Paid"], ["noassign", "No assignment"], ["incomplete"
 function pastEnd(s) { const e = endOf(s); return !!e && e < ISO_TODAY; }
 function paidIds() { const t = new Map(); S.payments.forEach(p => t.set(p.student_id, (t.get(p.student_id) || 0) + num(p.amount))); return new Set([...t].filter(([, v]) => v > 0).map(([k]) => k)); }
 function noAssignment(s) { return !s.cohort_id || !s.site_id || !(s.schedule === "weekday" || s.schedule === "weekend"); }
-function missingReqs(s) { return REQS.filter(([k]) => k !== "skills_checklist" && !s[k]); }
+function missingReqs(s) { return reqsFor(s).filter(([k]) => k !== "skills_checklist" && !s[k]); }
 function statusMatch(st, s, paid) {
   if (st === "any") return true;
   if (st === "completed") return pastEnd(s);
@@ -705,7 +712,7 @@ function card(s, i) {
       <div class="mc-bal ${a.m.balance > 0 ? "owe" : "zero"}">${a.m.balance > 0 ? money(a.m.balance) : "Paid"}<small>of ${money(a.m.due)}</small></div></div>
     <div class="mc-state"><span class="pill ${a.tone}">${a.text}</span>${a.why ? `<span class="why">${esc(a.why)}</span>` : ""}</div>
     ${grp("Payments", STAGES.map(([k, , sh]) => it(`<span class="pw-wrap">${payCell(s, k, k === "registration" || started)}</span>`, sh)).join(""))}
-    ${grp("Requirements", REQS.map(([k, l, sh]) => it(toggleCell(k, l, s[k], soon && CLINICAL_REQS.includes(k) ? "hold" : ""), sh)).join(""))}
+    ${grp("Requirements", reqsFor(s).map(([k, l, sh]) => it(reqCell(s, k, l, soon && (CLINICAL_REQS.includes(k) || k === "covid_vaccine") ? "hold" : ""), sh)).join(""))}
     ${grp("Attendance and exams", [...ATT, ...EXAMS].map(([k, l, sh]) => it(toggleCell(k, l, s[k], ""), sh)).join(""))}
     ${s.notes ? `<p class="mc-note">${esc(s.notes)}</p>` : ""}
     <div class="acts"><button type="button" data-open="notes">${s.notes ? "Edit note" : "Add note"}</button><button type="button" data-open="history">History${nlog ? " (" + nlog + ")" : ""}</button></div>
@@ -718,7 +725,7 @@ function row(s, i) {
   let cells = "";
   const started = daysUntil(start) <= 0, soon = daysUntil(start) <= 14;
   STAGES.forEach(([k], i) => { cells += `<td class="cell pc${i === 0 ? " gs" : ""}" data-ck="pay.${k}"><span class="pw-wrap">${payCell(s, k, k === "registration" || started)}</span></td>`; });
-  REQS.forEach(([k, l], i) => { const need = soon && CLINICAL_REQS.includes(k); cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${toggleCell(k, l, s[k], need ? "hold" : "")}</td>`; });
+  GRID_REQS.forEach(([k, l], i) => { const need = soon && (CLINICAL_REQS.includes(k) || k === "covid_vaccine"); cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${reqCell(s, k, l, need ? "hold" : "")}</td>`; });
   ATT.forEach(([k, l], i) => { cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${toggleCell(k, l, s[k], "")}</td>`; });
   EXAMS.forEach(([k, l], i) => { cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${toggleCell(k, l, s[k], "")}</td>`; });
   return `<tr data-id="${esc(s.id)}" class="${a.out ? "inactive" : ""}">
@@ -735,9 +742,9 @@ function head(n) {
   const rot = (arr, pay) => arr.map(([k, l, short], i) => `<th class="rot${pay ? " pw" : ""}${i === 0 ? " gs" : ""}" scope="col"><div><span>${esc(short)}</span></div></th>`).join("");
   return `<thead>
    <tr class="g"><th class="sticky"></th><th></th><th></th>
-     <th colspan="${STAGES.length}" class="gs">Payments</th><th colspan="${REQS.length}" class="gs">Requirements</th><th colspan="${ATT.length}" class="gs">Attendance</th><th colspan="${EXAMS.length}" class="gs">Exams</th><th class="gs"></th></tr>
+     <th colspan="${STAGES.length}" class="gs">Payments</th><th colspan="${GRID_REQS.length}" class="gs">Requirements</th><th colspan="${ATT.length}" class="gs">Attendance</th><th colspan="${EXAMS.length}" class="gs">Exams</th><th class="gs"></th></tr>
    <tr class="c"><th class="sticky lbl who" scope="col">${pickAll()}Students <span class="cnt">${n}</span></th><th class="lbl" scope="col">Standing</th><th class="lbl" scope="col" style="text-align:right">Balance</th>
-     ${rot(STAGES, true)}${rot(REQS)}${rot(ATT)}${rot(EXAMS)}
+     ${rot(STAGES, true)}${rot(GRID_REQS)}${rot(ATT)}${rot(EXAMS)}
      <th class="lbl gs" scope="col">Notes</th></tr></thead>`;
 }
 let prevSigs = null;
@@ -745,7 +752,7 @@ function cellSigs(list) {
   const m = new Map();
   list.forEach(s => {
     STAGES.forEach(([k]) => m.set(s.id + "|pay." + k, paidFor(s, k) + "|" + payTag(lastPay(s, k))));
-    [...REQS, ...ATT, ...EXAMS].forEach(([k]) => m.set(s.id + "|" + k, !!s[k]));
+    [...GRID_REQS, ...ATT, ...EXAMS].forEach(([k]) => m.set(s.id + "|" + k, !!s[k]));
     const a = assess(s); m.set(s.id + "|state", a.text + "|" + a.why); m.set(s.id + "|bal", a.m.balance);
   });
   return m;
@@ -1370,7 +1377,7 @@ function emailValues(s) {
   const onboarding = (S.settings.onboarding_link && S.settings.onboarding_link.url) || "";
   if (!s) return { staff_name: (S.me && S.me.full_name) || "The CAL ACE team", onboarding_link: onboarding };
   const c = cohortOf(s), reg = num(plan(s).registration), site = siteOf(s), m = moneyOf(s);
-  const missing = REQS.filter(([k]) => k !== "skills_checklist" && !s[k]).map(([, l]) => l);
+  const missing = reqsFor(s).filter(([k]) => k !== "skills_checklist" && !s[k]).map(([, l]) => l);
   return { first_name: s.first_name || "", last_name: s.last_name || "", program: lab(PROGRAMS, s.program), start_date: c ? fmtDate(c.start_date) : "soon",
     schedule: s.schedule === "weekend" ? "weekend" : s.schedule === "weekday" ? "weekday" : "", site: site ? site.short_name : "your clinical site",
     registration: reg > 0 ? money(reg) : "", balance: money(m.balance), missing_requirements: missing.length ? missing.join(", ") : "nothing — you're all set",
@@ -2106,7 +2113,7 @@ const STUDENT_COLS = [
   ["Enrollment", [["Program", s => lab(PROGRAMS, s.program)], ["Pay plan", s => planName(s.pay_plan)], ["Start date", s => startOf(s)], ["End date", s => endOf(s)], ["Schedule", s => s.schedule],
     ["Clinical site", s => (siteOf(s) || {}).short_name], ["Waitlist", s => yn(s.waitlist)], ["Withdrawn", s => yn(s.withdrawn)], ["Dropped", s => yn(s.dropped)], ["Orientation", s => yn(s.orientation)], ["OASYS", s => s.oasys_status]]],
   ["Payments", STAGES.map(([k, l]) => [l + " paid", s => paidFor(s, k)]).concat([["Total paid", s => moneyOf(s).paid], ["Balance", s => moneyOf(s).balance], ["Standing", s => { const a = assess(s); return a.text + (a.why ? " (" + a.why + ")" : ""); }]])],
-  ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)]])],
+  ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)], ["Covid vaccination (Sacramento)", s => isSac(s) ? yn(s.covid_vaccine) : ""]])],
   ["Attendance and exams", [...ATT, ...EXAMS].map(([k, l]) => [l, s => yn(s[k])]).concat([["Course evaluation", s => yn(s.evaluation)]])],
   ["Follow-up emails", FOLLOWUPS.map(([k, l]) => [l + " sent", s => s[k] ? String(s[k]).slice(0, 10) : ""])],
   ["Notes", [["Notes", s => s.notes], ["Notes by", s => s.notes_by]]]
@@ -8509,7 +8516,7 @@ function openDrawer(id, focus) {
       ${isNew ? "" : `<section id="sec-283b"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
       <section><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
-        <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}</div></section>
+        <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (Sacramento)", s.covid_vaccine) : ""}</div></section>
 
       <section><h3>Attendance and exams</h3>
         <div class="checks">${[...ATT, ...EXAMS].map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-evaluation", "Course evaluation", s.evaluation)}</div></section>
@@ -9058,6 +9065,7 @@ function readForm() {
     ...($("f-gname") ? { guardian_name: nul(v("f-gname")), guardian_relationship: nul(v("f-grel")), guardian_phone: nul(v("f-gphone")), guardian_email: nul(v("f-gemail").toLowerCase()) } : {})
   };
   [...REQS, ...ATT, ...EXAMS].forEach(([k]) => o[k] = c("r-" + k));
+  if ($("r-covid_vaccine")) o.covid_vaccine = c("r-covid_vaccine");
   const co = S.cohorts.find(x => x.id === o.cohort_id);
   // Hybrid clinicals: students from before (no clinical class saved) keep "same class" as empty, so nothing changes for them.
   const prev = draftId ? S.students.find(x => x.id === draftId) : null, cv = o.program === "hybrid" && $("c-clin") ? $("c-clin").value : "";
@@ -9254,9 +9262,9 @@ function exportCsv() {
     name = `calace-logs-${ISO_TODAY}.csv`;
   } else {
     cols = ["Student ID", "Last Name", "First Name", "Email", "Phone", "Program", "Pay Plan", "Start Date", "End Date", "Schedule", "Clinical Site", "Waitlist", "Withdrawn", "Dropped",
-      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
+      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (Sacramento)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
     rows = filtered().map(s => { const a = assess(s); return [s.student_code, s.last_name, s.first_name, s.email, s.phone, lab(PROGRAMS, s.program), PLAN_NAMES[s.pay_plan], startOf(s), endOf(s), s.schedule, (siteOf(s) || {}).name, yn(s.waitlist), yn(s.withdrawn), yn(s.dropped),
-      ...STAGES.map(([k]) => paidFor(s, k)), a.m.balance, ...REQS.map(([k]) => yn(s[k])), yn(s.waiver_minor), yn(s.orientation), ...ATT.map(([k]) => yn(s[k])), ...EXAMS.map(([k]) => yn(s[k])), s.oasys_status, s.english_score, a.text + (a.why ? " (" + a.why + ")" : ""), s.notes]; });
+      ...STAGES.map(([k]) => paidFor(s, k)), a.m.balance, ...REQS.map(([k]) => yn(s[k])), yn(s.waiver_minor), isSac(s) ? yn(s.covid_vaccine) : "", yn(s.orientation), ...ATT.map(([k]) => yn(s[k])), ...EXAMS.map(([k]) => yn(s[k])), s.oasys_status, s.english_score, a.text + (a.why ? " (" + a.why + ")" : ""), s.notes]; });
     name = `${lab(PROGRAMS, S.program).replace(/\s+/g, "-")}-${ISO_TODAY}.csv`;
   }
   const csv = [cols].concat(rows).map(r => r.map(q).join(",")).join("\r\n");
