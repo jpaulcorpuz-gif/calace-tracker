@@ -404,7 +404,8 @@ async function loadAll() {
     allRows("schedule_events", "day"),
     sb.from("classrooms").select("*"),
     sb.from("program_classes").select("*").order("day"),
-    sb.from("calendar_changes").select("*").eq("status", "pending").order("id")
+    sb.from("calendar_changes").select("*").eq("status", "pending").order("id"),
+    sb.from("activity_log").select("*").eq("action", "Field changed").in("field", NT_FIELDS).gte("at", new Date(Date.now() - 30 * 864e5).toISOString()).order("at", { ascending: false }).limit(500)
   ]);
   const bad = res.find(r => r.error); if (bad) throw bad.error;
   [S.students, S.payAll, S.cohorts, S.sites, S.cohortSites] = res.slice(0, 5).map(r => r.data); syncPays();
@@ -416,6 +417,7 @@ async function loadAll() {
   S.classrooms = res[10].data;
   S.progClasses = res[11].data;
   S.calChanges = res[12].data;
+  S.ntLog = res[13].data;   // RNA / HHA / CEU payments for the $ notifications
   let seen = null; try { seen = localStorage.getItem("calace.seenLog"); } catch (e) {}
   S.seenLogId = seen ? +seen : maxLogId();   // first visit: nothing counts as new
   S.loaded = true;
@@ -474,6 +476,7 @@ function subscribe() {
     })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "activity_log" }, p => {
       if (!S.log.some(x => x.id === p.new.id)) { S.log.unshift(p.new); S.log.sort(byNewest); }
+      if (ntLogRow(p.new) && !(S.ntLog || []).some(x => x.id === p.new.id)) { (S.ntLog = S.ntLog || []).unshift(p.new); ntToast("pay", p.new, "log"); refreshNotif(); }
       renderRail(); if (S.page === "log") renderLog(); renderHistory(); renderRecHistory();
     })
     .subscribe(status => {
@@ -8790,6 +8793,15 @@ async function removeDoc(id) {
 // Payments: online/Stripe payments, payments other staff record, payments waiting to be verified, and receipts students upload.
 // Documents: requirement files students upload from their Student Portal. "Seen" is remembered per staff member on this browser.
 const NT = { open: null };
+// RNA / HHA / CEU payments live on the sign-up (no payments rows): the activity log's field changes say when they happened.
+const NT_FIELDS = ["RNA: Registration $50", "HHA: Registration $50", "RNA: Paid in Full", "HHA: Paid in Full", "RNA: Payment Proof File", "HHA: Payment Proof File", "CEU: Cash Received"];
+function ntLogRow(r) { return r && r.action === "Field changed" && NT_FIELDS.includes(r.field) && r.new_value && !/^(false|no)$/i.test(String(r.new_value).trim()); }
+function ntProgItem(r) {
+  const [prog, key] = String(r.field).split(": "), who = String(r.user_email || ""), staff = who.includes("@") ? " · recorded by " + who.split("@")[0] : "";
+  const title = key === "Registration $50" ? prog + " registration $50 paid" : key === "Paid in Full" ? prog + " paid in full" : key === "Payment Proof File" ? prog + " payment receipt uploaded" : "CEU cash received" + (/^\$/.test(r.new_value) ? " " + r.new_value : "");
+  const sub = key === "Payment Proof File" ? "Uploaded by the student" : key === "Cash Received" ? (staff ? staff.slice(3) : "Marked at CEU check-in") : (staff ? staff.slice(3) : "Paid online");
+  return { id: "l" + r.id, at: r.at, name: r.student_name || "Sign-up", oprog: prog.toLowerCase(), title, sub: sub.charAt(0).toUpperCase() + sub.slice(1), warn: key === "Payment Proof File" };
+}
 function ntSeenKey() { return "strmera.notifSeen." + ((S.me && S.me.email) || ""); }
 function ntSeen() {
   let v = null; try { v = JSON.parse(localStorage.getItem(ntSeenKey()) || "null"); } catch (e) {}
@@ -8808,7 +8820,8 @@ function ntItems(kind) {
       .map(p => ({ id: "p" + p.id, at: p.created_at, s: stu(p.student_id), title: money2(p.amount) + " · " + (lab(STAGES, p.stage) || "Payment"),
         sub: (p.status === "pending" ? "Waiting to be verified · " : "") + (lab(METHODS, p.method) || p.method || "Payment") + (p.created_by ? " · recorded by " + String(p.created_by).split("@")[0] : " · paid online"), warn: p.status === "pending" }))
       .concat(S.files.filter(f => f.kind === "receipt" && fromStudent(f))
-        .map(f => ({ id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: f.file_name || "Receipt", warn: true })));
+        .map(f => ({ id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: f.file_name || "Receipt", warn: true })))
+      .concat(can("programs") ? (S.ntLog || []).filter(r => ntLogRow(r) && String(r.at) >= since && String(r.user_email || "").toLowerCase() !== me).map(ntProgItem) : []);
   } else {
     out = S.files.filter(f => f.kind !== "receipt" && fromStudent(f))
       .map(f => ({ id: "d" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: docLabel(f.kind) || f.kind, sub: f.file_name || "" }));
@@ -8841,12 +8854,14 @@ function ntPanel() {
   const kind = NT.open, items = ntItems(kind), title = kind === "pay" ? "Payments" : "Student uploads";
   pop.setAttribute("aria-label", title);
   pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "pay" ? "dollar" : "file")}${title}</b><span>Last 30 days</span></div>
-    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" data-ntstu="${x.s.id}">
-      <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s.first_name + " " + x.s.last_name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
+    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.s ? `data-ntstu="${x.s.id}"` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
+      <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s ? x.s.first_name + " " + x.s.last_name : x.name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
       : `<p class="nt-empty">${kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
   const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
   pop.style.width = w + "px"; pop.style.top = (r.bottom + 8) + "px"; pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
   pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = +b.dataset.ntstu; ntClose(); openDrawer(id, null); });
+  // RNA / HHA / CEU: open that program's list, searched for the person's name.
+  pop.querySelectorAll("[data-ntprog]").forEach(b => b.onclick = () => { const o = b.dataset.ntprog, n = b.dataset.ntname; ntClose(); closeDrawer(); S.page = "other"; S.other = o; S.q = n; $("q").value = n; try { localStorage.setItem("calace.program", "o:" + o); } catch (err) {} render(); });
 }
 document.addEventListener("click", e => { if (NT.open && !e.target.closest("#nt-pop") && !e.target.closest("[data-nt]")) ntClose(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && NT.open) { const k = NT.open; ntClose(); const b = document.querySelector(`[data-nt="${k}"]`); if (b) b.focus(); } });
@@ -8854,9 +8869,10 @@ window.addEventListener("resize", () => { if (NT.open) ntPanel(); });
 // A new payment or student upload arriving live: a short toast for the people who'd see it in the bell.
 function ntToast(kind, row, file) {
   if (!S.loaded || !S.me || !ntAllowed(kind)) return;
-  const s = S.students.find(x => x.id === row.student_id); if (!s) return;
+  const s = file === "log" ? {} : S.students.find(x => x.id === row.student_id); if (!s) return;
   if (!file) { if (/^project1/i.test(row.created_by || "") || String(row.created_by || "").toLowerCase() === String(S.me.email || "").toLowerCase() || !(row.status === "confirmed" || row.status === "pending")) return;
     toast(`New payment: ${s.first_name} ${s.last_name}, ${money2(row.amount)}`); }
+  else if (file === "log") { if (!can("programs") || !ntLogRow(row) || String(row.user_email || "").toLowerCase() === String(S.me.email || "").toLowerCase()) return; const x = ntProgItem(row); toast(`${x.name}: ${x.title}`); }
   else { if (!/^Student:/i.test(row.uploaded_by || "")) return; toast(row.kind === "receipt" ? `${s.first_name} ${s.last_name} uploaded a payment receipt` : `${s.first_name} ${s.last_name} uploaded ${docLabel(row.kind) || "a document"}`); }
 }
 
