@@ -209,7 +209,7 @@ async function dashboard(req: Request) {
   return json(req, {
     student: { first_name: s.first_name, last_name: s.last_name, email: s.email, phone: s.phone, address: s.address, date_of_birth: s.date_of_birth, gender: s.gender,
       emergency_name: s.emergency_name, emergency_phone: s.emergency_phone, program: s.program, schedule: s.schedule, waitlist: s.waitlist, withdrawn: s.withdrawn || s.dropped,
-      student_code: s.student_code, oasys_status: s.oasys_status, orientation: s.orientation },
+      student_code: s.student_code, oasys_status: s.oasys_status, oasys_number: s.oasys_number, orientation: s.orientation },
     cohort: cohort ? { start: cohort.start_date, end, title: cohort.calendar_title, note: cohort.calendar_note } : null,
     site: site ? { name: String(site.name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address, city: site.city, kind: site.kind } : null,
     classroom: room && (room.link || room.code) ? room : null,
@@ -661,6 +661,20 @@ async function profile(req: Request) {
   return json(req, { ok: true, changed: changed.length });
 }
 
+// The student's OASYS application number (Requirements). Saving one marks OASYS as Submitted (database trigger).
+async function oasys(req: Request) {
+  const s = await me(req);
+  const d = await req.json().catch(() => ({}));
+  const num = clean(d.number, 40);
+  if (!/^[A-Za-z0-9][A-Za-z0-9 -]{2,39}$/.test(num)) throw new HttpError(400, "Enter your OASYS application number (letters and numbers only).");
+  if (s.oasys_status === "Approved") throw new HttpError(400, "Your OASYS application is already approved. Text us at (408) 256-1347 if the number needs to change.");
+  if (String(s.oasys_number ?? "") === num) return json(req, { ok: true, changed: 0 });
+  const { error } = await db.from("students").update({ oasys_number: num }).eq("id", s.id);
+  if (error) throw new HttpError(500, "We couldn't save your number. Please try again.");
+  await db.from("activity_log").insert({ user_email: String(s.email), action: "Student updated their details", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: "From the student dashboard: OASYS application number" });
+  return json(req, { ok: true, changed: 1 });
+}
+
 // ---------------------------------------------------------------- LMS v2: the student's classroom (Part 7)
 // Hidden until settings.lms_v2.students is true; before that only the emails in settings.lms_v2.preview see it.
 // The classroom: the one the student has a clinical group in, else one staff added them to, else the active classroom for
@@ -876,6 +890,7 @@ Deno.serve(async (req) => {
     if (route === "master" && req.method === "POST") return await master(req);
     if (route === "me" && req.method === "GET") return await dashboard(req);
     if (route === "profile" && req.method === "POST") return await profile(req);
+    if (route === "oasys" && req.method === "POST") return await oasys(req);
     if (route === "upload" && req.method === "POST") return await upload(req);
     if (route === "receipt" && req.method === "POST") return await receipt(req);
     if (route === "checkin" && req.method === "POST") return await checkin(req);

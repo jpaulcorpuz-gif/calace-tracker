@@ -554,6 +554,16 @@
   }
 
   // ---------------------------------------------------------------- Requirements
+  // OASYS: the student types their application number; saving it marks OASYS as Submitted for the office.
+  function oasysRow(s, done) {
+    const approved = s.oasys_status === "Approved", num = s.oasys_number || "";
+    const note = approved ? "Approved" + (num ? " · Application number " + num : "") : num ? "Application number " + num + " · received" : done ? s.oasys_status : "Apply on OASYS, then enter your application number here.";
+    return `<div class="req${done ? " done" : ""}"><span class="st-ic">${done ? svg("check") : ""}</span><span class="req-b"><b>OASYS Application number</b><small>${esc(note)}</small>
+      ${!done ? `<a href="https://calacenursingacademy.com/oasys" target="_blank" rel="noopener">How to apply on OASYS ›</a>` : ""}
+      ${approved ? "" : `<form class="oa-form" id="oa-form" novalidate><label class="sr" for="oa-num">OASYS application number</label>
+        <input id="oa-num" type="text" inputmode="text" autocomplete="off" maxlength="40" placeholder="Application number" value="${esc(num)}">
+        <button type="submit" class="btn ${num ? "ghost" : "primary"} sm">${num ? "Update" : "Save"}</button></form><small class="oa-err" id="oa-err" hidden></small>`}</span></div>`;
+  }
   function requirements() {
     const { requirements: reqs, documents, student: s } = DATA;
     // The OASYS row is listed with the others, so it counts toward "x of y done" too.
@@ -574,7 +584,7 @@
           <small>${esc(r.done ? (r.file ? "Received: " + r.file : "Received") : r.help)}</small>
           ${!r.done && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
           ${r.upload ? `<label class="btn ${r.done ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${r.done ? "Replace" : "Upload"}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("")}
-          <div class="req${s.oasys_status && s.oasys_status !== "Not started" ? " done" : ""}"><span class="st-ic">${s.oasys_status && s.oasys_status !== "Not started" ? svg("check") : ""}</span><span><b>OASYS Application number</b><small>${esc(s.oasys_status && s.oasys_status !== "Not started" ? s.oasys_status : "Apply on OASYS, then send us your application number.")}</small>${!s.oasys_status || s.oasys_status === "Not started" ? `<a href="https://calacenursingacademy.com/oasys" target="_blank" rel="noopener">How to apply on OASYS ›</a>` : ""}</span></div></div></div>
+          ${oasysRow(s, oasysDone)}</div></div>
       <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg("check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
         <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`
       + (cb && !cb.released ? certCard : ""));
@@ -590,6 +600,17 @@
         a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
       } catch (e) { toast(e.message); }
       dl.disabled = false; dl.querySelector("span").textContent = "Download your 283B";
+    };
+    const oa = document.getElementById("oa-form");
+    if (oa) oa.onsubmit = async e => {
+      e.preventDefault();
+      const inp = document.getElementById("oa-num"), err = document.getElementById("oa-err"), btn = oa.querySelector("button"), num = inp.value.trim();
+      err.hidden = true;
+      if (!/^[A-Za-z0-9][A-Za-z0-9 -]{2,39}$/.test(num)) { err.hidden = false; err.textContent = "Enter your OASYS application number (letters and numbers only)."; inp.focus(); return; }
+      btn.disabled = true; btn.textContent = "Saving…";
+      try { const r = await api("oasys", { method: "POST", body: JSON.stringify({ number: num }) });
+        DATA = await api("me"); requirements(); toast(r.changed ? "OASYS application number saved. Thank you!" : "Nothing changed."); }
+      catch (x) { err.hidden = false; err.textContent = x.message; btn.disabled = false; btn.textContent = "Save"; }
     };
     document.querySelectorAll("[data-up] input").forEach(inp => inp.onchange = async () => {
       const f = inp.files[0], lab = inp.closest("[data-up]"), key = lab.dataset.up; inp.value = ""; if (!f) return;
