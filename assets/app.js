@@ -893,7 +893,7 @@ const RNA_HHA = (prog, balance, docs, training, reqs = []) => ({
     ["Contact", [["Full Name", "Full name", "text", "w"], ["Email", "Email", "email"], ["Phone", "Phone", "tel"], ["Address", "Home address with city", "text", "w"], ["CNA Certification", "Active CNA certification?", "text"], ["CNA License Number", "CNA license number", "text"]]],
     ["Enrollment", [["Program", "Program", ["RNA", "HHA"]], ["Start Date", "Start date (M/D/YYYY)", "text"], ["RNA Date", "Date chosen on the form", "ro"], ["Registered", "Signed up", "ro"], ["Added By", "Added by", "ro"]]],
     ["Payments", [["Registration $50", "Registration $50 paid", "tick"], ["Registration $50 Comment", "Registration note (e.g. Z 10/20)", "text"], ["Paid in Full", "Balance " + balance + " paid", "tick"], ["Paid in Full Comment", "Balance note", "text"], ["Payment Proof File", "Proof of payment (uploaded)", "file"]]],
-    ["Documents", [...docs.map(k => [DOC_FILE[k], k + " file", "file"]), ...docs.map(k => [k, k, "tick"]), ...reqs.map(([k, l]) => [k, l, "tick"])]],
+    ["Documents", [...docs.map(k => [DOC_FILE[k], k + " file", "file"]), ...docs.map(k => [k, k, "tick"]), ...reqs.map(([k, l]) => [k, l, "tick"]), ...(reqs.some(([k]) => k === "OASYS") ? [["OASYS Number", "OASYS application number", "text"]] : [])]],
     ["Training", training.map(([k, l]) => [k, l, "tick"])],
     ["Notes", [["Comment", "Notes", "long"]]]
   ],
@@ -1208,6 +1208,8 @@ function readRecForm(base) {
     const v = el.value.trim();
     if (v) data[k] = v; else delete data[k];
   });
+  // A new OASYS application number ticks OASYS (HHA), like the CNA box.
+  if (data["OASYS Number"] && data["OASYS Number"] !== base["OASYS Number"] && !isOn(data.OASYS)) data.OASYS = "TRUE";
   return data;
 }
 async function saveRecordForm() {
