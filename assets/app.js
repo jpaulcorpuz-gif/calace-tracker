@@ -20,7 +20,7 @@ const STAGES = [["registration", "Registration", "Reg"], ["reg_balance", "Reg ba
 const METHODS = [["stripe", "Stripe", "S"], ["zelle", "Zelle", "Z"], ["cash", "Cash", "C"], ["terminal", "Terminal", "T"], ["check", "Check", "CH"]];
 const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Live Scan"], ["tb_test", "TB test", "TB test"], ["physical_exam", "Physical exam", "Physical"], ["onboarding", "Onboarding letter", "Onboarding"], ["valid_id", "Valid ID", "Valid ID"], ["skills_checklist", "Skills checklist", "Skills"]];
 const CLINICAL_REQS = ["form_283b", "live_scan", "tb_test", "physical_exam", "onboarding", "valid_id"];
-// Covid vaccination: required only for students at a Sacramento clinical site (needed before clinicals there).
+// Covid vaccination: required only for students at American River Center (Sacramento), needed before clinicals there.
 const COVID = ["covid_vaccine", "Covid vaccination", "Covid"];
 const GRID_REQS = [...REQS.slice(0, 6), COVID, ...REQS.slice(6)];
 const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_attendance", "Clinical attendance", "Clinical"]];
@@ -232,9 +232,9 @@ function methodCode(m) { return (METHODS.find(x => x[0] === m) || [0, 0, ""])[2]
 function fullName(s) { return (s.last_name || "") + ", " + (s.first_name || ""); }
 function cohortOf(s) { return S.cohorts.find(c => c.id === s.cohort_id) || null; }
 function siteOf(s) { return S.sites.find(x => x.id === s.site_id) || null; }
-function isSac(s) { const x = siteOf(s); return !!x && /sacramento/i.test(x.name + " " + x.short_name); }
+function isSac(s) { const x = siteOf(s); return !!x && /american river/i.test(x.name + " " + x.short_name); }   // Covid vaccination applies to American River Center only (not Cedarwood)
 function reqsFor(s) { return isSac(s) ? GRID_REQS : REQS; }
-function reqCell(s, k, l, cls) { return k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: Sacramento clinical sites only" title="Covid vaccination: Sacramento clinical sites only">–</button>` : toggleCell(k, l, s[k], cls); }
+function reqCell(s, k, l, cls) { return k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: American River Center only" title="Covid vaccination: American River Center only">–</button>` : toggleCell(k, l, s[k], cls); }
 function startOf(s) { const c = cohortOf(s); return c ? c.start_date : ""; }
 function endOf(s) { if (s.end_date) return s.end_date; const c = cohortOf(s); return c ? (s.schedule === "weekend" && c.weekend_end ? c.weekend_end : c.weekday_end) || "" : ""; }
 function ageAt(dob, on) { if (!dob) return null; const b = new Date(dob + "T00:00:00"), d = new Date((on || ISO_TODAY) + "T00:00:00"); let a = d.getFullYear() - b.getFullYear(); if (d < new Date(d.getFullYear(), b.getMonth(), b.getDate())) a--; return a; }
@@ -2113,7 +2113,7 @@ const STUDENT_COLS = [
   ["Enrollment", [["Program", s => lab(PROGRAMS, s.program)], ["Pay plan", s => planName(s.pay_plan)], ["Start date", s => startOf(s)], ["End date", s => endOf(s)], ["Schedule", s => s.schedule],
     ["Clinical site", s => (siteOf(s) || {}).short_name], ["Waitlist", s => yn(s.waitlist)], ["Withdrawn", s => yn(s.withdrawn)], ["Dropped", s => yn(s.dropped)], ["Orientation", s => yn(s.orientation)], ["OASYS", s => s.oasys_status]]],
   ["Payments", STAGES.map(([k, l]) => [l + " paid", s => paidFor(s, k)]).concat([["Total paid", s => moneyOf(s).paid], ["Balance", s => moneyOf(s).balance], ["Standing", s => { const a = assess(s); return a.text + (a.why ? " (" + a.why + ")" : ""); }]])],
-  ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)], ["Covid vaccination (Sacramento)", s => isSac(s) ? yn(s.covid_vaccine) : ""]])],
+  ["Requirements", REQS.map(([k, l]) => [l, s => yn(s[k])]).concat([["Minor waiver", s => yn(s.waiver_minor)], ["Covid vaccination (American River)", s => isSac(s) ? yn(s.covid_vaccine) : ""]])],
   ["Attendance and exams", [...ATT, ...EXAMS].map(([k, l]) => [l, s => yn(s[k])]).concat([["Course evaluation", s => yn(s.evaluation)]])],
   ["Follow-up emails", FOLLOWUPS.map(([k, l]) => [l + " sent", s => s[k] ? String(s[k]).slice(0, 10) : ""])],
   ["Notes", [["Notes", s => s.notes], ["Notes by", s => s.notes_by]]]
@@ -8516,7 +8516,7 @@ function openDrawer(id, focus) {
       ${isNew ? "" : `<section id="sec-283b"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
       <section><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
-        <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (Sacramento)", s.covid_vaccine) : ""}</div></section>
+        <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (American River)", s.covid_vaccine) : ""}</div></section>
 
       <section><h3>Attendance and exams</h3>
         <div class="checks">${[...ATT, ...EXAMS].map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-evaluation", "Course evaluation", s.evaluation)}</div></section>
@@ -9262,7 +9262,7 @@ function exportCsv() {
     name = `calace-logs-${ISO_TODAY}.csv`;
   } else {
     cols = ["Student ID", "Last Name", "First Name", "Email", "Phone", "Program", "Pay Plan", "Start Date", "End Date", "Schedule", "Clinical Site", "Waitlist", "Withdrawn", "Dropped",
-      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (Sacramento)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
+      ...STAGES.map(([, l]) => l + " Paid"), "Balance", ...REQS.map(([, l]) => l), "Minor Waiver", "Covid Vaccination (American River)", "Orientation", ...ATT.map(([, l]) => l), ...EXAMS.map(([, l]) => l), "OASYS", "English", "Standing", "Notes"];
     rows = filtered().map(s => { const a = assess(s); return [s.student_code, s.last_name, s.first_name, s.email, s.phone, lab(PROGRAMS, s.program), PLAN_NAMES[s.pay_plan], startOf(s), endOf(s), s.schedule, (siteOf(s) || {}).name, yn(s.waitlist), yn(s.withdrawn), yn(s.dropped),
       ...STAGES.map(([k]) => paidFor(s, k)), a.m.balance, ...REQS.map(([k]) => yn(s[k])), yn(s.waiver_minor), isSac(s) ? yn(s.covid_vaccine) : "", yn(s.orientation), ...ATT.map(([k]) => yn(s[k])), ...EXAMS.map(([k]) => yn(s[k])), s.oasys_status, s.english_score, a.text + (a.why ? " (" + a.why + ")" : ""), s.notes]; });
     name = `${lab(PROGRAMS, S.program).replace(/\s+/g, "-")}-${ISO_TODAY}.csv`;
