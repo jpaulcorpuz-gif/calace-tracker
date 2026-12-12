@@ -8579,8 +8579,8 @@ function openDrawer(id, focus) {
   if (drawerTab === "comms") { CM.sid = null; renderStuComms(); return; }
   if (drawerTab === "billing") { refreshBillTab(); return; }
   if (drawerTab === "history") { setTimeout(() => $("hist-tab").focus(), 50); return; }
-  const target = focus === "pay" ? $("sec-pay") : focus === "notes" ? $("sec-notes") : null;
-  if (target) { target.scrollIntoView({ block: "start" }); setTimeout(() => (focus === "notes" ? $("f-notes") : target.querySelector("select,input") || target).focus(), 50); }
+  const target = focus === "pay" ? $("sec-pay") : focus === "docs" ? $("sec-docs") : focus === "notes" ? $("sec-notes") : null;
+  if (target) { target.scrollIntoView({ block: "start" }); setTimeout(() => (focus === "notes" ? $("f-notes") : focus === "docs" ? target : target.querySelector("select,input") || target).focus({ preventScroll: focus === "docs" }), 50); }
   else setTimeout(() => $("f-first").focus(), 50);
 }
 function setDrawerTab(t) {
@@ -8862,7 +8862,7 @@ function ntPanel() {
       : `<p class="nt-empty">${kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
   const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
   pop.style.width = w + "px"; pop.style.top = (r.bottom + 8) + "px"; pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
-  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = +b.dataset.ntstu; ntClose(); openDrawer(id, null); });
+  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = b.dataset.ntstu, k = NT.open; ntClose(); openDrawer(id, k === "doc" ? "docs" : "pay"); });   // ids are uuids: keep them as text
   // RNA / HHA / CEU: open that program's list, searched for the person's name.
   pop.querySelectorAll("[data-ntprog]").forEach(b => b.onclick = () => { const o = b.dataset.ntprog, n = b.dataset.ntname; ntClose(); closeDrawer(); S.page = "other"; S.other = o; S.q = n; $("q").value = n; try { localStorage.setItem("calace.program", "o:" + o); } catch (err) {} render(); });
 }
