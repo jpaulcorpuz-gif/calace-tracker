@@ -82,7 +82,12 @@
   const SITE_COLORS = [["#0F766E", "#D1FAE5", "#0B4F4A"], ["#2E7DD7", "#E6F0FC", "#174A86"], ["#8E5BD8", "#F1EAFC", "#55309A"],
     ["#E08A1E", "#FDF1DE", "#8A4F06"], ["#D6589B", "#FCE9F2", "#8E2D60"], ["#159AAE", "#E1F5F8", "#0B5C69"]];
   // "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute"
-  function siteName(g) { const n = String(g.site || g.short || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim(); return n || g.short; }
+  // "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute – San Jose" (city from the facility's City box).
+  function siteName(g) {
+    const n = String(g.site || g.short || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim() || g.short || "";
+    const city = String(g.city || "").trim();
+    return city && !/pending/i.test(city) && !n.toLowerCase().includes(city.toLowerCase()) ? `${n} – ${city}` : n;
+  }
   function seatsLeft(g) { return Math.max(0, g.cap - g.taken); }
   // Start dates as a carousel: one card per date, scrolled with the arrows, a swipe or the keyboard.
   function carousel() {
@@ -430,7 +435,7 @@
     <aside class="card side"><p class="side-h">Your class</p><dl class="sum">
       <div><dt>Program</dt><dd>${esc(prog)}</dd></div><div><dt>${j.clinical ? "Theory starts" : "Start date"}</dt><dd>${esc(longDate(j.start))}</dd></div>
       ${j.clinical ? `<div><dt>Clinicals start</dt><dd>${j.clinical === "later" ? `You'll choose later<br><small>Finish by ${esc(shortDate(nextYear(j.start)))}</small>` : esc(longDate(j.clinical.start))}</dd></div>` : ""}
-      <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div>${j.site ? `<div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>` : ""}
+      <div><dt>Schedule</dt><dd>${esc(sched)}</dd></div>${j.site ? `<div><dt>${body.program === "in_person" ? "Location" : "Clinical facility"}</dt><dd>${esc(siteName({ site: j.site, city: j.city }))}${j.address ? `<br><small>${esc(j.address)}</small>` : ""}</dd></div>` : ""}
       ${j.end ? `<div><dt>Ends</dt><dd>${esc(shortDate(j.end))}</dd></div>` : ""}${body.promo_code ? `<div><dt>Promo code</dt><dd>${esc(body.promo_code)}</dd></div>` : ""}<div><dt>Status</dt><dd>${j.waitlist ? "Waitlist" : "Registered, fee due"}</dd></div></dl>
       <p class="side-h small">Next steps</p><ul class="next"><li>Pay your registration fee</li><li>Live Scan background clearance</li><li>TB test and physical exam</li><li>CDPH 283B form</li><li>OASYS Application number</li><li>Student orientation</li></ul></aside>`;
   }
