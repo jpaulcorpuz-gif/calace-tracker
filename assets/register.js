@@ -247,7 +247,7 @@
     const f = feeFor(); if (!f) { $("s-fee").innerHTML = ""; if ($("f-fee")) $("f-fee").textContent = "Loading the registration fee…"; return; }
     const was = f.promo && f.regular > f.amount ? `<s>${money(f.regular)}</s> ` : "", tag = f.promo ? ` <small>with ${esc(f.promo)}</small>` : "";
     // Wording reviewed for CDPH (2026-12-13).
-    const line = `Your ${was}<b>${money(f.amount)}</b>${tag} registration is due by Day 1 and is fully refundable through the end of Day 1.`;
+    const line = `Your ${was}<b>${money(f.amount)}</b>${tag} registration fee is due on or before Day 1 and is refundable on or before Day 1.`;
     $("s-fee").innerHTML = line;
     if ($("f-fee")) $("f-fee").innerHTML = line + (f.promo ? "" : " Have a promo code? Enter it below.");
   }
