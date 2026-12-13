@@ -13,7 +13,8 @@
 
   // ---------- Hybrid: theory now, clinicals with this class or a later one (classes from data.flex_from on) ----------
   // st.clin is the class whose clinicals the student joins, or "later" (they'll choose with the office).
-  const flex = () => st.program === "hybrid" && !!st.cohort && !!st.data && !!st.data.flex_from && st.cohort.start >= st.data.flex_from;
+  // Switched off 2026-12-13: split clinicals are not CDPH-approved. Clinicals are always with the same class as theory.
+  const flex = () => false;
   const nextYear = iso => String(+iso.slice(0, 4) + 1) + iso.slice(4);
   function clinFits(c, k, sched) {
     if (k.id === c.id) return true;
@@ -122,7 +123,7 @@
     track.onkeydown = e => { if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return; const cards = [...track.children], i = cards.indexOf(document.activeElement); if (i < 0) return;
       e.preventDefault(); const n = cards[Math.max(0, Math.min(cards.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)))]; n.focus(); n.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" }); };
     requestAnimationFrame(carArrows);
-    if ($("start-lbl")) { $("start-lbl").textContent = st.program === "hybrid" && st.data && st.data.flex_from ? "Theory start date" : "Start date"; if ($("s-start-lbl")) $("s-start-lbl").textContent = $("start-lbl").textContent; }
+    if ($("start-lbl")) { $("start-lbl").textContent = "Start date"; if ($("s-start-lbl")) $("s-start-lbl").textContent = $("start-lbl").textContent; }
     document.querySelectorAll("[data-sched]").forEach(b => {
       // Flexible classes: any schedule works, since clinicals can be in a later class or chosen later.
       const has = !st.cohort || flex() || st.cohort.groups.some(g => g.schedule === b.dataset.sched);
@@ -245,8 +246,10 @@
   function drawFee() {
     const f = feeFor(); if (!f) { $("s-fee").innerHTML = ""; if ($("f-fee")) $("f-fee").textContent = "Loading the registration fee…"; return; }
     const was = f.promo && f.regular > f.amount ? `<s>${money(f.regular)}</s> ` : "", tag = f.promo ? ` <small>with ${esc(f.promo)}</small>` : "";
-    $("s-fee").innerHTML = `${was}<b>${money(f.amount)} registration fee</b>${tag} secures your seat once you register. You can pay by card, Zelle or check.`;
-    if ($("f-fee")) $("f-fee").innerHTML = `Registration fee: ${was}<b>${money(f.amount)}</b>${tag}. It secures your seat once you register and counts toward your tuition. You can pay by card, Zelle or check.${f.promo ? "" : " Have a promo code? Enter it below."}`;
+    // Wording reviewed for CDPH (2026-12-13).
+    const line = `Your ${was}<b>${money(f.amount)}</b>${tag} registration is due by Day 1 and is fully refundable through the end of Day 1.`;
+    $("s-fee").innerHTML = line;
+    if ($("f-fee")) $("f-fee").innerHTML = line + (f.promo ? "" : " Have a promo code? Enter it below.");
   }
 
   // ---------- promo code (Billing & Payments → Promotions in strmera) ----------
