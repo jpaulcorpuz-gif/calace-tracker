@@ -7,6 +7,7 @@
 //   POST intent  { option: "next" | "full" | "custom", amount?, payment_method?, expect_total? }   a Stripe PaymentIntent for the student's own balance
 //   GET  doc?id=                     one of the student's own invoices / receipts / statements (snapshot to draw the PDF)
 //   POST refund-request { hours, after_day1, supplies, note }   ask CAL ACE to review a refund (changes nothing else)
+//   POST seat-choose { kind, cohort_id?, site_id? }   group full before the first payment: waitlist / another San Jose facility / later class
 // Anyone with the link
 //   GET  link?t=                     what a payment link is for (first name, amount, description)
 //   POST link-intent { t }           a PaymentIntent for that link
@@ -77,6 +78,30 @@ async function staffMe(req: Request) {
   if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
   if (st.role !== "admin" && Number((st.permissions ?? {}).payments ?? 0) < 2) throw new HttpError(403, "You can't request payments. Ask an admin for payment access.");
   return { email, name: st.full_name || email, admin: st.role === "admin", perms: (st.permissions ?? {}) as Record<string, unknown> };
+}
+
+// ---------------------------------------------------------------- seats (first come, first served by payment)
+// A CNA seat is held by paying. If an unpaid student's clinical group is already full, they choose first (the group's
+// waitlist, another San Jose facility, or a later class) and pay after. The rules live in the database (cna_seat_info).
+async function seatInfo(id: string) {
+  const { data, error } = await db.rpc("cna_seat_info", { p_student: id });
+  if (error) { console.error("seat info", error.message); return null; }
+  return data as Record<string, any> | null;
+}
+const SEAT_FULL = "Your clinical group is full. Choose the waitlist, another group or a later class on your Payments page first, then pay.";
+async function seatGuard(id: string, msg = SEAT_FULL) {
+  const seat = await seatInfo(id);
+  if (seat?.full) throw new HttpError(409, msg);
+}
+// POST seat-choose { kind: "waitlist" | "site" | "class", cohort_id?, site_id? }: the student's choice, applied now, confirmed by staff later.
+async function seatChoose(req: Request) {
+  const s = await studentMe(req), d = await req.json().catch(() => ({}));
+  const kind = ["waitlist", "site", "class"].includes(d.kind) ? d.kind : "";
+  if (!kind) throw new HttpError(400, "Choose an option.");
+  const { data, error } = await db.rpc("cna_seat_choose", { p_student: s.id, p_kind: kind, p_cohort: d.cohort_id ? Number(d.cohort_id) : null,
+    p_site: d.site_id ? Number(d.site_id) : null, p_source: "portal", p_by: s.email ?? null });
+  if (error) throw new HttpError(409, error.message);
+  return json(req, data);
 }
 
 // ---------------------------------------------------------------- the account (same rules as the tracker)
@@ -230,6 +255,7 @@ async function payMethod(id: unknown) {
 // POST quote { option, amount?, payment_method? }: payment amount, fee and total for the review step.
 async function quote(req: Request) {
   const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
+  await seatGuard(s.id);
   const { amount, desc } = pickAmount(a, d), f = feeCfg(a.billing), pm = await payMethod(d.payment_method);
   const fee = feeCents(cents(amount), pm?.funding ?? null, f) / 100;
   return json(req, { amount, fee, total: Math.round((amount + fee) * 100) / 100, label: desc, method: pm?.label ?? null,
@@ -237,6 +263,7 @@ async function quote(req: Request) {
 }
 async function intent(req: Request) {
   const s = await studentMe(req), d = await req.json().catch(() => ({})), a = await account(s);
+  await seatGuard(s.id);
   const { amount, desc } = pickAmount(a, d), f = feeCfg(a.billing), pm = await payMethod(d.payment_method);
   const fee = feeCents(cents(amount), pm?.funding ?? null, f);
   // The student saw this total on the review step: if anything changed since, ask them to look again.
@@ -264,6 +291,7 @@ async function linkIntent(req: Request) {
   if (r.status !== "open" || new Date(r.expires_at) < new Date()) throw new HttpError(409, "This payment link has expired. Ask CAL ACE for a new one.");
   const { data: s } = await db.from("students").select("*").eq("id", r.student_id).maybeSingle();
   if (!s) throw new HttpError(404, "This payment link isn't valid.");
+  await seatGuard(s.id, "Your clinical group is full. Sign in to the Student Portal to choose the waitlist, another group or a later class, then pay there.");
   const a = await account(s), amount = Number(r.amount); checkAmount(a, amount);
   // Same card fee rule as the Student Portal: only on a verified credit card, worked out here from the card Stripe checked.
   const f = feeCfg(a.billing), pm = await payMethod(d.payment_method), fee = feeCents(cents(amount), pm?.funding ?? null, f), total = (cents(amount) + fee) / 100;
@@ -419,6 +447,7 @@ async function accountRoute(req: Request) {
       office: b.office || "CAL ACE Nursing Academy, 1535 Landess Avenue, Unit 103, Milpitas, CA 95035", payee: b.check_payee || "" },
     student: { name: `${s.first_name} ${s.last_name}`, code: s.student_code ?? "" },
     refund: await refundInfo(s, a),
+    seat: await seatInfo(s.id),
   });
 }
 
@@ -671,6 +700,7 @@ Deno.serve(async (req) => {
       case "intent": return await intent(req);
       case "quote": return await quote(req);
       case "link-intent": return await linkIntent(req);
+      case "seat-choose": return await seatChoose(req);
       case "request": return await request(req);
       case "cancel-request": return await cancelRequest(req);
       case "refund-request": return await refundRequest(req);

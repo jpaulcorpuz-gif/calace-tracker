@@ -418,6 +418,7 @@ async function loadAll() {
   S.progClasses = res[11].data;
   S.calChanges = res[12].data;
   S.ntLog = res[13].data;   // RNA / HHA / CEU payments for the $ notifications
+  S.seatReqs = []; await loadSeatReqs();
   let seen = null; try { seen = localStorage.getItem("calace.seenLog"); } catch (e) {}
   S.seenLogId = seen ? +seen : maxLogId();   // first visit: nothing counts as new
   S.loaded = true;
@@ -430,6 +431,7 @@ function subscribe() {
   sb.channel("tracker")
     .on("postgres_changes", { event: "*", schema: "public", table: "students" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.students, p.old.id); else upsertLocal(S.students, p.new);
+      clearTimeout(seatReqTimer); seatReqTimer = setTimeout(() => loadSeatReqs().then(render), 1500);   // a portal seat choice moves the student
       render(); if (draftId === (p.new && p.new.id)) { renderHistory(); refresh283b(); }
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "payments" }, p => {
@@ -715,7 +717,7 @@ function card(s, i) {
   return `<article class="mc${a.out ? " inactive" : ""}" data-id="${esc(s.id)}">
     <div class="mc-head">${pick(s.id)}<span class="rn">${i + 1}</span>
       <div class="mc-who"><button class="name" type="button" data-open="1">${esc(s.last_name)}, ${esc(s.first_name)}</button>${rowFlags(s)}
-        <div class="sub">${start ? fmtDate(start, false) + " – " + fmtDate(endOf(s)) : "No start date"}${s.schedule === "weekend" ? " · Weekend" : s.schedule === "weekday" ? " · Weekday" : ""}${site ? " · " + esc(site.short_name) : ""}</div>${s.student_code ? `<div class="sub"><span class="sid" title="Student ID">${esc(s.student_code)}</span></div>` : ""}</div>
+        <div class="sub">${start ? fmtDate(start, false) + " – " + fmtDate(endOf(s)) : "No start date"}${s.schedule === "weekend" ? " · Weekend" : s.schedule === "weekday" ? " · Weekday" : ""}${site ? " · " + esc(site.short_name) : ""}</div>${s.student_code || (S.seatOver && S.seatOver.has(s.id)) ? `<div class="sub">${s.student_code ? `<span class="sid" title="Student ID">${esc(s.student_code)}</span>` : ""}${S.seatOver && S.seatOver.has(s.id) ? `<span class="over-tag" title="Paid after this group was full">Over seat limit</span>` : ""}</div>` : ""}</div>
       <div class="mc-bal ${a.m.balance > 0 ? "owe" : "zero"}">${a.m.balance > 0 ? money(a.m.balance) : "Paid"}<small>of ${money(a.m.due)}</small></div></div>
     <div class="mc-state"><span class="pill ${a.tone}">${a.text}</span>${a.why ? `<span class="why">${esc(a.why)}</span>` : ""}</div>
     ${grp("Payments", STAGES.map(([k, , sh]) => it(`<span class="pw-wrap">${payCell(s, k, k === "registration" || started)}</span>`, sh)).join(""))}
@@ -738,7 +740,7 @@ function row(s, i) {
   return `<tr data-id="${esc(s.id)}" class="${a.out ? "inactive" : ""}">
     <td class="sticky who">${pick(s.id)}<span class="rn" aria-hidden="true">${i + 1}</span><button class="name" type="button" data-open="1">${esc(s.last_name)}, ${esc(s.first_name)}</button>${flags}
       <div class="sub"><span class="d">${start ? fmtDate(start, false) + " – " + fmtDate(endOf(s)) : "No start date"}</span><span>${s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : ""}</span></div>
-      <div class="sub">${s.student_code ? `<span class="sid" title="Student ID">${esc(s.student_code)}</span>` : `<span class="sid none" title="No Student ID yet">No ID</span>`}${site ? `<span>${esc(site.short_name)}</span>` : ""}</div></td>
+      <div class="sub">${s.student_code ? `<span class="sid" title="Student ID">${esc(s.student_code)}</span>` : `<span class="sid none" title="No Student ID yet">No ID</span>`}${site ? `<span>${esc(site.short_name)}</span>` : ""}${S.seatOver && S.seatOver.has(s.id) ? `<span class="over-tag" title="Paid after this group was full">Over seat limit</span>` : ""}</div></td>
     <td class="state" data-ck="state"><span class="pill ${a.tone}">${a.text}</span>${a.why ? `<div class="why">${esc(a.why)}</div>` : ""}</td>
     <td class="bal num ${a.m.balance > 0 ? "owe" : "zero"}" data-ck="bal">${a.m.balance > 0 ? money(a.m.balance) : "Paid"}<small>of ${money(a.m.due)}</small></td>
     ${cells}
@@ -779,6 +781,128 @@ function markChanges(w, prev, sigs) {
   });
 }
 // "Clear filters" bar under the list, shown whenever a search or filter is narrowing it (every program).
+/* ---------------- Seats: first come, first served by payment (CAL ACE policy, 2026-12-13) ----------------
+   A CNA seat is held by any payment, per clinical group (class + facility + schedule; In-Person has one group per class).
+   Same rules as the database (cna_seat_info) and the registration page. */
+const SEAT_PROGS = ["hybrid", "in_person"];
+function firstPaidAt() {   // when each student's first payment came in (who paid first gets the seat)
+  const m = new Map();
+  S.payments.forEach(p => { if (num(p.amount) <= 0) return; const t = String(p.created_at || p.paid_on || ""); const c = m.get(p.student_id); if (!c || t < c) m.set(p.student_id, t); });
+  return m;
+}
+function grpCap(c, siteId) {
+  if (!c) return seatCap();
+  if (c.program === "in_person") return num(c.seats) > 0 ? num(c.seats) : seatCap();
+  const cs = S.cohortSites.find(x => x.cohort_id === c.id && x.site_id === siteId);
+  return cs && num(cs.seats) > 0 ? num(cs.seats) : seatCap();
+}
+function grpOf(s) {
+  if (!SEAT_PROGS.includes(s.program) || s.withdrawn || s.dropped || s.clinical_later || !s.site_id) return null;
+  const c = S.cohorts.find(x => x.id === (s.clinical_cohort_id || s.cohort_id)); if (!c) return null;
+  return { c, site: s.site_id, sched: s.program === "in_person" ? "weekday" : (s.schedule || "weekday") };
+}
+// Paid students in one group, first payer first: { cap, seated: [...], waiting: [...] }.
+function grpStats(c, siteId, sched, paid = paidIds(), first = firstPaidAt()) {
+  const here = S.students.filter(x => !x.withdrawn && !x.dropped && !x.clinical_later && (x.clinical_cohort_id || x.cohort_id) === c.id && x.site_id === siteId
+    && (c.program === "in_person" || x.schedule === sched) && paid.has(x.id))
+    .sort((a, b) => String(first.get(a.id) || "").localeCompare(String(first.get(b.id) || "")));
+  return { cap: grpCap(c, siteId), seated: here.filter(x => !x.waitlist), waiting: here.filter(x => x.waitlist) };
+}
+function grpOpen(c, sched) {   // groups in a class with open seats
+  const list = c.program === "in_person" ? S.sites.filter(x => x.kind === "in_person")
+    : S.sites.filter(x => x.kind === "clinical" && x.active !== false && S.cohortSites.some(cs => cs.cohort_id === c.id && cs.site_id === x.id && (cs.availability === "both" || cs.availability === sched)));
+  return list.map(x => { const g = grpStats(c, x.id, sched); return { site: x, left: g.cap - g.seated.length - g.waiting.length }; }).filter(o => o.left > 0);
+}
+// The choices for an unpaid student whose group is full, or null when their group still has a seat.
+function seatChoices(s) {
+  if (paidIds().has(s.id) || s.waitlist) return null;
+  const g = grpOf(s); if (!g) return null;
+  const st = grpStats(g.c, g.site, g.sched); if (st.seated.length + st.waiting.length < st.cap) return null;   // paid students already waiting come first
+  const site = S.sites.find(x => x.id === g.site), today = iso(new Date());
+  const sites = s.program === "hybrid" && /^san jose/i.test((site && site.city) || "") ? grpOpen(g.c, g.sched).filter(o => o.site.id !== g.site && /^san jose/i.test(o.site.city || "")) : [];
+  const classes = S.cohorts.filter(k => k.program === s.program && k.open !== false && !k.archived && k.start_date > g.c.start_date && k.start_date >= today && (!k.closes_on || k.closes_on >= today))
+    .map(k => ({ k, groups: grpOpen(k, g.sched).sort((a, b) => (b.site.id === g.site) - (a.site.id === g.site) || b.left - a.left) })).filter(x => x.groups.length).slice(0, 3);
+  return { g, st, site, waitlistOpen: g.c.waitlist_seats == null || st.waiting.length < g.c.waitlist_seats, sites, classes };
+}
+const seatSiteName = x => x ? x.short_name + (x.city && !String(x.short_name).includes(x.city) ? ", " + x.city : "") : "";
+// Staff record a first payment for a student whose group is full: choose first (same options as the portal).
+function seatAsk(s, ch) {
+  return new Promise(resolve => {
+    const wrap = document.createElement("div"); wrap.className = "ask-layer";
+    const when = fmtDate(ch.g.c.start_date) + (s.program === "in_person" ? "" : ch.g.sched === "weekend" ? ", weekends" : ", weekdays");
+    const opts = [];
+    if (ch.waitlistOpen) opts.push(["waitlist||", "Put on the waitlist for this group", "Keeps the class and facility"]);
+    ch.sites.forEach(o => opts.push([`site||${o.site.id}`, `Move to ${seatSiteName(o.site)}`, `Same class · ${o.left} seat${o.left === 1 ? "" : "s"} left`]));
+    ch.classes.forEach(x => x.groups.forEach(o => opts.push([`class|${x.k.id}|${o.site.id}`, `Move to the ${fmtDate(x.k.start_date)} class${s.program === "in_person" ? "" : " at " + seatSiteName(o.site)}`, `${o.left} seat${o.left === 1 ? "" : "s"} left`])));
+    wrap.innerHTML = `<div class="ask-scrim"></div><div class="ask-box seat-ask" role="alertdialog" aria-modal="true" aria-labelledby="seat-t">
+      <h3 id="seat-t">This group is full</h3>
+      <div class="ask-text"><p>${esc(s.first_name)}'s group, <b>${esc(seatSiteName(ch.site))}</b> (${esc(when)}), has ${ch.st.seated.length} of ${ch.st.cap} seats paid. Seats are first come, first served, so this first payment doesn't secure a seat.</p><p>Choose where ${esc(s.first_name)} goes, then the payment is saved.</p></div>
+      <div class="seat-opts">${opts.map(([v, t, sub], i) => `<label class="seat-opt"><input type="radio" name="seat-ask" value="${esc(v)}"${i === 0 ? " checked" : ""}><span><b>${esc(t)}</b><small>${esc(sub)}</small></span></label>`).join("")}
+        <label class="seat-opt"><input type="radio" name="seat-ask" value="keep||"${opts.length ? "" : " checked"}><span><b>Keep in this group anyway</b><small>They'll show as over the seat limit</small></span></label></div>
+      <div class="ask-actions"><button type="button" class="ghost" data-a="no">Cancel</button><button type="button" class="primary" data-a="ok">Save payment</button></div></div>`;
+    document.body.appendChild(wrap);
+    const done = v => { wrap.remove(); resolve(v); };
+    wrap.querySelector('[data-a="no"]').onclick = () => done(null);
+    wrap.querySelector(".ask-scrim").onclick = () => done(null);
+    wrap.querySelector('[data-a="ok"]').onclick = () => { const p = wrap.querySelector('input[name="seat-ask"]:checked'); const [kind, k, site] = p.value.split("|"); done({ kind, cohort: k ? +k : null, site: site ? +site : null, label: p.closest(".seat-opt").querySelector("b").textContent }); };
+    wrap.querySelector('[data-a="ok"]').focus();
+  });
+}
+async function seatApply(s, ch, pick) {   // a staff choice: move the student and keep a confirmed record of it
+  const patch = pick.kind === "waitlist" ? { waitlist: true } : pick.kind === "site" ? { site_id: pick.site }
+    : (() => { const k = S.cohorts.find(x => x.id === pick.cohort); return { cohort_id: k.id, clinical_cohort_id: s.clinical_cohort_id ? k.id : null, site_id: pick.site, end_date: ch.g.sched === "weekend" ? (k.weekend_end || k.weekday_end) : (k.weekday_end || k.weekend_end) }; })();
+  await updateStudent(s.id, patch);
+  const row = { student_id: s.id, kind: pick.kind, from_cohort_id: ch.g.c.id, from_site_id: ch.g.site, schedule: ch.g.sched, to_cohort_id: pick.kind === "class" ? pick.cohort : ch.g.c.id,
+    to_site_id: pick.kind === "waitlist" ? ch.g.site : pick.site, status: "confirmed", source: "staff", decided_by: S.me.email, decided_at: new Date().toISOString() };
+  const { data } = await sb.from("seat_requests").insert(row).select().single(); if (data) S.seatReqs.push(data);
+  await sb.from("activity_log").insert({ user_email: S.me.email, action: "Group full: seat choice", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${pick.label} (by staff, with the first payment)` }).then(() => {}, () => {});
+}
+// Before a first payment is saved: if the group is full, staff choose. Resolves false when they cancel.
+async function seatCheckBeforePay(rows) {
+  const ids = [...new Set(rows.filter(r => num(r.amount) > 0).map(r => r.student_id))];
+  for (const id of ids) {
+    const s = S.students.find(x => x.id === id), ch = s && seatChoices(s); if (!ch) continue;
+    const pick = await seatAsk(s, ch); if (!pick) return false;
+    if (pick.kind !== "keep") await seatApply(s, ch, pick);
+  }
+  return true;
+}
+// Alerts for staff, per CNA program: seat choices to confirm, students over a group's limit, and open seats with a waitlist.
+function seatAlerts(prog = S.program) {
+  if (!SEAT_PROGS.includes(prog)) return { reqs: [], over: [], open: [], overIds: new Set() };
+  const paid = paidIds(), first = firstPaidAt(), seen = new Set(), over = [], open = [];
+  S.students.forEach(s => {
+    if (s.program !== prog) return; const g = grpOf(s); if (!g) return;
+    const key = `${g.c.id}|${g.site}|${g.sched}`; if (seen.has(key)) return; seen.add(key);
+    if (g.c.archived || (endOf(s) && endOf(s) < iso(new Date()))) return;
+    const st = grpStats(g.c, g.site, g.sched, paid, first);
+    st.seated.slice(st.cap).forEach(x => over.push({ s: x, g, st }));
+    if (st.seated.length < st.cap && st.waiting.length) open.push({ s: st.waiting[0], g, st });
+  });
+  const reqs = (S.seatReqs || []).filter(r => r.status === "pending").map(r => ({ r, s: S.students.find(x => x.id === r.student_id) })).filter(x => x.s && x.s.program === prog);
+  return { reqs, over, open, overIds: new Set(over.map(x => x.s.id)) };
+}
+function seatReqText(r) {
+  const site = id => seatSiteName(S.sites.find(x => x.id === id)), cl = id => { const c = S.cohorts.find(x => x.id === id); return c ? fmtDate(c.start_date) : "?"; };
+  return r.kind === "waitlist" ? `Waitlist at ${site(r.from_site_id)} (${cl(r.from_cohort_id)})` : r.kind === "site" ? `${site(r.from_site_id)} → ${site(r.to_site_id)} (${cl(r.from_cohort_id)} class)` : `${cl(r.from_cohort_id)} → ${cl(r.to_cohort_id)} class at ${site(r.to_site_id)}`;
+}
+function seatBar() {
+  if (!S.loaded || !SEAT_PROGS.includes(S.program) || !can("cna")) return "";
+  const a = seatAlerts(), n = a.reqs.length + a.over.length + a.open.length; if (!n) return "";
+  const nm = s => esc([s.first_name, s.last_name].filter(Boolean).join(" "));
+  const grp = x => `${esc(seatSiteName(S.sites.find(y => y.id === x.g.site)))}, ${esc(fmtDate(x.g.c.start_date))}${x.g.c.program === "in_person" ? "" : x.g.sched === "weekend" ? " weekend" : " weekday"}`;
+  const rows = [
+    ...a.reqs.map(x => `<li><span class="sb-k req">Confirm</span><span><button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button> picked: ${esc(seatReqText(x.r))}<small>${esc(x.r.source === "portal" ? "From the Student Portal" : "By staff")} · ${esc(fmtDate(String(x.r.created_at).slice(0, 10)))}</small></span><button type="button" class="ghost sm" data-seatok="${x.r.id}">Confirm</button></li>`),
+    ...a.open.map(x => `<li><span class="sb-k open">Seat open</span><span>${grp(x)} has ${x.st.cap - x.st.seated.length} open seat${x.st.cap - x.st.seated.length === 1 ? "" : "s"}. First on the waitlist: <button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button></span><button type="button" class="ghost sm" data-seatin="${esc(x.s.id)}">Move in</button></li>`),
+    ...a.over.map(x => `<li><span class="sb-k over">Over limit</span><span><button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button> paid after ${grp(x)} was full (${x.st.seated.length} of ${x.st.cap} seats)</span></li>`)];
+  return `<details class="seatbar"${S.seatOpen ? " open" : ""}><summary><b>Seats</b>${a.reqs.length ? `<span class="sb-n req">${a.reqs.length} to confirm</span>` : ""}${a.open.length ? `<span class="sb-n open">${a.open.length} seat${a.open.length === 1 ? "" : "s"} open</span>` : ""}${a.over.length ? `<span class="sb-n over">${a.over.length} over the limit</span>` : ""}</summary><ul>${rows.join("")}</ul></details>`;
+}
+let seatReqTimer = null;
+document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("seatbar")) S.seatOpen = e.target.open; }, true);
+async function loadSeatReqs() {
+  const { data, error } = await sb.from("seat_requests").select("*").eq("status", "pending").order("created_at");
+  if (!error) { const done = (S.seatReqs || []).filter(r => r.status !== "pending"); S.seatReqs = done.concat(data || []); }
+}
 // While searching, students in the other CNA program tab who match the search (any status), so nobody seems missing.
 function elsewhereBar() {
   const q = S.q.trim().toLowerCase(); if (q.length < 2) return "";
@@ -799,22 +923,23 @@ function renderGrid() {
   const w = $("wrap");
   if (!S.loaded) { w.innerHTML = `<div class="skel" aria-label="Loading students"><i></i><i></i><i></i><i></i></div>`; return; }
   const list = filtered();
+  S.seatOver = seatAlerts().overIds;   // red "Over seat limit" tag on those rows
   if (!list.length) {
     w.innerHTML = inProgram().length
-      ? `<div class="empty"><h3>No students match these filters</h3><p>Try a different start date or view, or clear the search.</p><button class="ghost" type="button" id="clear-filters">Clear filters</button></div>${elsewhereBar()}`
+      ? `${seatBar()}<div class="empty"><h3>No students match these filters</h3><p>Try a different start date or view, or clear the search.</p><button class="ghost" type="button" id="clear-filters">Clear filters</button></div>${elsewhereBar()}`
       : elsewhereBar() || `<div class="empty"><h3>No ${esc(lab(PROGRAMS, S.program))} students yet</h3><p>Add a student to start tracking their payments, requirements, attendance and exams.</p><button class="primary" type="button" data-add="1">Add student</button></div>`;
     return;
   }
   if (PHONE.matches) {
     prevSigs = null;
-    w.innerHTML = `${elsewhereBar()}<p class="mc-count">${list.length} ${list.length === 1 ? "student" : "students"}</p><div class="mlist">${list.map((s, i) => card(s, i)).join("")}</div>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
+    w.innerHTML = `${seatBar()}${elsewhereBar()}<p class="mc-count">${list.length} ${list.length === 1 ? "student" : "students"}</p><div class="mlist">${list.map((s, i) => card(s, i)).join("")}</div>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
       <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk hold"></i>Needed before clinicals</span><span>Tap a box to change it. Every change is logged.</span></div>`;
     return;
   }
   const firstShow = !S.shownGrid; S.shownGrid = true;
   const sigs = cellSigs(list), prev = prevSigs; prevSigs = sigs;
   const keepX = w.scrollLeft, keepY = w.scrollTop;
-  w.innerHTML = `${elsewhereBar()}<table class="grid${firstShow ? " enter" : ""}">${head(list.length)}<tbody>${list.map((s, i) => row(s, i)).join("")}</tbody></table>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
+  w.innerHTML = `${seatBar()}${elsewhereBar()}<table class="grid${firstShow ? " enter" : ""}">${head(list.length)}<tbody>${list.map((s, i) => row(s, i)).join("")}</tbody></table>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
    <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk amt done">$800</i>Paid in full</span><span><i class="tk amt part">$400</i>Partly paid</span><span><i class="tk due"></i>Payment due now</span><span><i class="tk hold"></i>Needed before clinicals</span><span><i class="tk"></i>Not yet</span><span>Under payments: S Stripe, Z Zelle, C Cash, T Terminal, CH Check, then the date paid.</span><span>Click any box to change it. Every change is logged.</span></div>`;
   w.scrollLeft = keepX; w.scrollTop = keepY;
   if (firstShow) { w.querySelectorAll("tbody tr").forEach((tr, i) => tr.style.setProperty("--i", Math.min(i, 24))); setTimeout(() => { const g = w.querySelector(".grid"); if (g) g.classList.remove("enter"); }, 1200); }
@@ -8392,6 +8517,7 @@ async function updateStudent(id, patch) {
   upsertLocal(S.students, data); return data;
 }
 async function addPayments(rows) {
+  if (!(await seatCheckBeforePay(rows))) throw new Error("Payment not saved.");   // first payment into a full group: staff choose first
   rows.forEach(r => S.localTouch[r.student_id] = Date.now());
   const { data, error } = await sb.from("payments").insert(rows).select();
   if (error) throw error;
@@ -9264,6 +9390,15 @@ document.addEventListener("click", async e => {
     closePop(); if (same) return;
   }
   const t = e.target.closest("button,[data-close]"); if (!t || !S.me) return;
+  if (t.dataset.seatopen) { openDrawer(t.dataset.seatopen); return; }
+  if (t.dataset.seatok) { const r = (S.seatReqs || []).find(x => x.id === +t.dataset.seatok); if (!r) return; t.disabled = true;
+    const { error } = await sb.from("seat_requests").update({ status: "confirmed", decided_by: S.me.email, decided_at: new Date().toISOString() }).eq("id", r.id);
+    if (error) { t.disabled = false; toast(errText(error)); return; }
+    r.status = "confirmed"; const s = S.students.find(x => x.id === r.student_id);
+    if (s) sb.from("activity_log").insert({ user_email: S.me.email, action: "Seat choice confirmed", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: seatReqText(r) }).then(() => {}, () => {});
+    render(); toast("Seat choice confirmed."); return; }
+  if (t.dataset.seatin) { const s = S.students.find(x => x.id === t.dataset.seatin); if (!s) return; t.disabled = true;
+    try { await updateStudent(s.id, { waitlist: false }); toast(`${s.first_name} moved off the waitlist into the open seat.`); } catch (e) { t.disabled = false; toast(errText(e)); } return; }
   if (t.dataset.elsew) { const s = S.students.find(x => x.id === t.dataset.elsew); if (!s) return; S.page = "students"; S.program = s.program; S.cohort = ""; S.loc = ""; S.sched = ""; S.view = "all"; S.status = assess(s).out ? "out" : "any"; try { localStorage.setItem("calace.program", S.program); } catch (err) {} render(); openDrawer(s.id); return; }
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }

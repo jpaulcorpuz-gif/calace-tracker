@@ -359,7 +359,7 @@
       const sched = `<div class="card"><h2>Installments</h2><table class="tbl"><thead><tr><th>Installment</th><th>Due</th><th class="r">Amount</th><th>Status</th></tr></thead><tbody>
         ${b.schedule.map(x => `<tr><td>${esc(x.label)}</td><td>${esc(x.due ? shortDate(x.due) : "—")}</td><td class="r">${money2(x.amount)}${x.paid && x.open ? `<small class="muted"> · ${money2(x.open)} left</small>` : ""}</td><td><span class="${ST[x.status][0]}">${ST[x.status][1]}</span></td></tr>`).join("") || `<tr><td colspan="4" class="muted">No installments yet.</td></tr>`}</tbody></table></div>`;
       const links = b.links.length ? `<div class="card"><h2>Payment requests from CAL ACE</h2>${b.links.map(l => `<div class="docrow"><span><b>${esc(l.description)}</b><small>${money2(l.amount)}${l.due_date ? " · due " + esc(shortDate(l.due_date)) : ""}</small></span><a class="btn primary sm" href="${esc(l.url)}">Pay ${money2(l.amount)}</a></div>`).join("")}</div>` : "";
-      const can = b.balance > 0, h = b.how;
+      const can = b.balance > 0 && !(b.seat && b.seat.full), h = b.how;
       const amt = PAYOPT === "full" ? b.balance : PAYOPT === "custom" ? null : (b.next ? b.next.amount : b.balance);
       const pay = can ? `<div class="card" id="paycard"><h2>Make a payment</h2>
         <p class="lbl">How much</p><div class="seg2 payamt" role="radiogroup">
@@ -371,7 +371,7 @@
           ${h.card ? `<button type="button" data-pm="card" aria-checked="${PAYM === "card"}" role="radio">Card</button>` : ""}
           ${h.zelle ? `<button type="button" data-pm="zelle" aria-checked="${PAYM === "zelle"}" role="radio">Zelle</button>` : ""}
           ${h.cash_check ? `<button type="button" data-pm="office" aria-checked="${PAYM === "office"}" role="radio">Cash or check</button>` : ""}</div>
-        <div id="paybox">${payBox(amt)}</div></div>` : `<div class="card"><h2>All paid</h2><p class="muted">Your tuition is paid in full. Thank you!</p></div>`;
+        <div id="paybox">${payBox(amt)}</div></div>` : b.seat && b.seat.full ? seatCard(b.seat) : `<div class="card"><h2>All paid</h2><p class="muted">Your tuition is paid in full. Thank you!</p></div>`;
       const hist = `<div class="card"><h2>Payment history</h2>${b.history.length ? `<table class="tbl"><thead><tr><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${b.history.slice().reverse().map(x => `<tr><td>${esc(shortDate(x.date))}</td><td>${esc(x.label)}${x.status === "pending" ? ` <small class="warnc">Verifying</small>` : x.status !== "confirmed" ? ` <small class="badc">${esc(x.status)}</small>` : ""}</td><td>${esc(x.method)}</td><td class="r">${money2(x.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No payments recorded yet.</p>`}</div>`;
       const IST = { pending: "Coming soon", provided: "Received", claimed: "Claimed", not_applicable: "Not applicable", not_selected: "Not selected", selected: "Added", declined: "Declined" }, RST = { pending: "Waiting until you both complete the program", qualified: "Qualified: credit coming", redeemed: "Credit applied" };
       const ben = (b.promotions || []).length || (b.adjustments || []).length || (b.referrals || []).length ? `<div class="card"><h2>Promotions &amp; credits</h2>
@@ -379,7 +379,7 @@
         ${(b.adjustments || []).length ? `<table class="tbl"><tbody>${b.adjustments.map(x => `<tr><td>${esc(x.label)}</td><td class="r">${x.kind === "charge" ? "" : "−"}${money2(x.amount)}</td></tr>`).join("")}</tbody></table>` : ""}
         ${(b.referrals || []).map(r => `<p class="muted">Bring a Friend ${r.role === "referrer" ? "with " + esc(r.friend) : "(referred by " + esc(r.friend) + ")"}: ${money2(r.amount)} credit · ${esc(RST[r.status] || r.status)}</p>`).join("")}
         ${b.credit > 0 ? `<p class="muted">You have a ${money2(b.credit)} credit on your account. CAL ACE will contact you about it.</p>` : ""}</div>` : "";
-      body = links + pay + sched + ben + hist;
+      body = (SEATMSG ? `<div class="card seat-ok"><h2>Your choice is saved</h2><p>${esc(SEATMSG)}. CAL ACE will confirm it with you. You can pay now to hold your place.</p></div>` : "") + (b.seat && b.seat.full ? "" : links) + pay + sched + ben + hist;
     } else {
       if (BTAB === "refund") { body = refundEstimator(b); } else {
       const kinds = BTAB === "invoices" ? ["invoice"] : ["receipt", "statement", "refund", "credit_memo"];
@@ -394,7 +394,37 @@
     document.querySelectorAll("[data-pm]").forEach(x => x.onclick = () => { PAYM = x.dataset.pm; payments(); });
     document.querySelectorAll("[data-doc]").forEach(x => x.onclick = () => viewDoc(+x.dataset.doc, x));
     if (BTAB === "refund") wireRefundEst();
+    wireSeat();
     wirePayBox(amt => amt);
+  }
+  // Seats are first come, first served: a seat is held by paying. If the student's group filled before their first
+  // payment, they choose here first (waitlist, another San Jose facility, or a later class), then pay. Staff confirm.
+  let SEATMSG = "";
+  const seatSite = (name, city) => { const n = String(name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim(); return city && !/pending/i.test(city) && !n.toLowerCase().includes(String(city).toLowerCase()) ? `${n} – ${city}` : n; };
+  function seatCard(x) {
+    const g = x.group, inp = x.program === "in_person", when = `${shortDate(g.start)}${inp ? "" : x.schedule === "weekend" ? ", weekends" : ", weekdays"}`;
+    const left = n => `${n} seat${n === 1 ? "" : "s"} left`;
+    const opts = [];
+    if (x.waitlist_open) opts.push(["waitlist||", "Join the waitlist for this group", "Keep your class and facility. The Registrar contacts you if a seat opens."]);
+    (x.sites || []).forEach(o => opts.push([`site||${o.site_id}`, `Move to ${seatSite(o.site, o.city)}`, `Same class (${when}) · ${left(o.seats_left)}`]));
+    (x.classes || []).forEach(k => (k.groups || []).forEach(o => opts.push([`class|${k.cohort_id}|${o.site_id}`, `Move to the ${shortDate(k.start)} class${inp ? "" : " at " + seatSite(o.site, o.city)}`, `${k.end ? "Ends " + shortDate(k.end) + " · " : ""}${left(o.seats_left)}`])));
+    return `<div class="card seat-full" id="seatcard"><h2>Your spot is full</h2>
+      <p>Seats are first come, first served: they go to the students who pay first. Your group, <b>${esc(seatSite(g.site, g.city))}</b> (${esc(when)}), filled up before your payment, so your spot isn't secured yet.</p>
+      ${opts.length ? `<p class="lbl">Choose what you'd like to do, then you can pay</p><div class="seat-opts" role="radiogroup">${opts.map(([v, t, s], i) => `<label class="seat-opt"><input type="radio" name="seat" value="${esc(v)}"${i === 0 ? " checked" : ""}><span><b>${esc(t)}</b><small>${esc(s)}</small></span></label>`).join("")}</div>
+      <p class="err" id="seat-err" hidden></p><button type="button" class="btn primary" id="seat-go">Confirm my choice</button>`
+      : `<p class="muted">There are no open options right now. Please text the Registrar at (408) 256-1347.</p>`}
+      <p class="small muted">CAL ACE staff will confirm your choice. Questions? Text (408) 256-1347.</p></div>`;
+  }
+  function wireSeat() {
+    const go = document.getElementById("seat-go"); if (!go) return;
+    go.onclick = async () => {
+      const pick = document.querySelector('input[name="seat"]:checked'), err = document.getElementById("seat-err"); if (!pick) return;
+      const [kind, cohort, site] = pick.value.split("|"), label = pick.closest(".seat-opt").querySelector("b").textContent;
+      go.disabled = true; go.textContent = "Saving…"; err.hidden = true;
+      try { await bapi("seat-choose", { method: "POST", body: JSON.stringify({ kind, cohort_id: cohort || null, site_id: site || null }) }); }
+      catch (e) { err.textContent = e.message; err.hidden = false; go.disabled = false; go.textContent = "Confirm my choice"; return; }
+      SEATMSG = label; payments(true);
+    };
   }
   // Refund estimator: same calculation as the staff tracker (CalaceDocs.refundCalc). Simulation only: nothing here changes
   // official records. "Request Refund Review" only asks CAL ACE to look at it.

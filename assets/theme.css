@@ -1167,3 +1167,22 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .elsew b{color:var(--ink)}
 .elsew button{padding:4px 10px;font-size:13px}
 .elsew small{color:var(--muted);font-weight:500}
+/* Seats: first come, first served (alerts above the CNA student list, the full-group dialog, the row tag) */
+.seatbar{margin:0 0 10px;border:1px solid var(--line);border-radius:12px;background:var(--sheet);font-size:13px}
+.seatbar summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;cursor:pointer;color:var(--ink)}
+.seatbar ul{list-style:none;margin:0;padding:0 14px 10px;display:grid;gap:6px}
+.seatbar li{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.seatbar li > span:nth-child(2){flex:1;display:block;line-height:1.45}
+.seatbar small{display:block;color:var(--muted)}
+.sb-n,.sb-k{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.sb-n.req,.sb-k.req{background:var(--due-soft);color:var(--due)}
+.sb-n.open,.sb-k.open{background:var(--ok-soft);color:var(--ok)}
+.sb-n.over,.sb-k.over{background:var(--hold-soft);color:var(--hold)}
+.linkish{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--navy);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.over-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--hold-soft);color:var(--hold);font-size:11px;font-weight:700}
+.seat-ask{width:min(520px,100%)}
+.seat-ask .seat-opts{display:grid;gap:6px;max-height:46vh;overflow:auto}
+.seat-ask .seat-opt{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.seat-ask .seat-opt:has(input:checked){border-color:var(--navy);box-shadow:0 0 0 1px var(--navy)}
+.seat-ask .seat-opt span{display:grid;gap:2px;font-size:14px}
+.seat-ask .seat-opt small{color:var(--muted);font-size:12px}

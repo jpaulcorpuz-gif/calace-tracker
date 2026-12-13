@@ -75,7 +75,8 @@ async function loadOptions(program: string): Promise<Cohort[]> {
     const add = (siteId: number, schedule: string, seats: number | null) => {
       const s = siteById.get(siteId); if (!s || (s.active === false && s.kind !== "in_person")) return;   // the In-Person campus is kept "off" so it stays out of clinical lists
       const here = (studs ?? []).filter(x => !x.clinical_later && (x.clinical_cohort_id ?? x.cohort_id) === c.id && x.site_id === siteId && (program === "in_person" || x.schedule === schedule) && paid.has(x.id));
-      const taken = here.filter(x => !x.waitlist).length, waiting = here.filter(x => x.waitlist).length, capN = seats || defCap;
+      // Paid students already on the waitlist come before new payers (first come, first served), so they count as taken too.
+      const waiting = here.filter(x => x.waitlist).length, taken = here.filter(x => !x.waitlist).length + waiting, capN = seats || defCap;
       const wlOpen = c.waitlist_seats == null ? true : waiting < c.waitlist_seats;
       groups.push({ site_id: siteId, site: s.name, short: s.short_name || s.name, city: s.city || "", address: s.address || "", schedule, cap: capN, taken, waiting, full: taken >= capN, waitlist_open: wlOpen, idylwood: /idylwood/i.test(s.name) });
     };
