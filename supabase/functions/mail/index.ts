@@ -205,6 +205,12 @@ const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:0
 const longDate = (iso: string) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const money = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
+// "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute, San Jose" (same rule as the tracker's siteLabel).
+const siteLabel = (site?: { name?: string; short_name?: string; city?: string | null }) => {
+  if (!site || /^waitlist/i.test(site.name || site.short_name || "")) return "To be assigned";
+  const base = String(site.name || site.short_name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim();
+  return base + (site.city && !base.includes(site.city) ? ", " + site.city : "");
+};
 
 async function auto(req: Request) {
   const key = req.headers.get("x-cron-key") ?? "";
@@ -219,10 +225,15 @@ async function auto(req: Request) {
     db.from("students").select("*").eq("withdrawn", false).eq("dropped", false),
     db.from("payments").select("student_id, amount, created_at"),
     db.from("cohorts").select("id, start_date, weekday_end, weekend_end"),
-    db.from("sites").select("id, short_name"),
+    db.from("sites").select("id, short_name, name, city"),
     db.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
     db.from("email_sends").select("student_id, kind").eq("auto", true).eq("status", "sent"),
   ]);
+  const [{ data: rooms }, { data: onb }] = await Promise.all([
+    db.from("classrooms").select("cohort_id, site_id, schedule, link, code"),
+    db.from("settings").select("value").eq("key", "onboarding_link").maybeSingle(),
+  ]);
+  const onboarding = String((onb?.value as { url?: string } | null)?.url ?? "");
   const plans = (settings?.value ?? {}) as Record<string, Record<string, number>>;
   const paid = new Map<string, number>(), firstPay = new Map<string, string>();
   for (const p of pays ?? []) {
@@ -234,15 +245,43 @@ async function auto(req: Request) {
   const endOf = (s: Student): string | null => { if (s.end_date) return String(s.end_date); const c = (cohorts ?? []).find(x => x.id === s.cohort_id);
     return c ? ((s.schedule === "weekend" && c.weekend_end) || c.weekday_end || c.weekend_end || null) : null; };
   const today = isoInTZ(new Date());
+  // The same fields the tracker offers under "Insert field" (app.js emailValues / fillEmail), so automatic emails never show a raw {field}.
   const values = (s: Student): Record<string, string> => {
     const start = startOf(s), plan = plans[s.pay_plan] ?? {}, due = Object.values(plan).reduce((t, v) => t + Number(v || 0), 0);
     const missing = REQS.filter(([k]) => !s[k]).map(([, l]) => l);
+    const site = (sites ?? []).find(x => x.id === s.site_id) as { short_name?: string; name?: string; city?: string } | undefined;
+    const room = (rooms ?? []).find(r => r.cohort_id === s.cohort_id && r.site_id === s.site_id && r.schedule === s.schedule) as { link?: string; code?: string } | undefined;
+    const end = endOf(s);
     return { first_name: s.first_name ?? "", last_name: s.last_name ?? "", program: PROGRAM(s.program), start_date: start ? longDate(start) : "soon",
-      schedule: s.schedule === "weekend" ? "weekend" : s.schedule === "weekday" ? "weekday" : "", site: (sites ?? []).find(x => x.id === s.site_id)?.short_name ?? "your clinical site",
+      schedule: s.schedule === "weekend" ? "weekend" : s.schedule === "weekday" ? "weekday" : "", site: site?.short_name ?? "your clinical site",
       registration: Number(plan.registration) > 0 ? money(Number(plan.registration)) : "", balance: money(Math.max(0, due - (paid.get(s.id) ?? 0))),
-      missing_requirements: missing.length ? missing.join(", ") : "nothing", email: s.email ?? "", phone: String(s.phone ?? ""), staff_name: "The CAL ACE team" };
+      missing_requirements: missing.length ? missing.join(", ") : "nothing", email: s.email ?? "", phone: String(s.phone ?? ""), staff_name: "The CAL ACE team",
+      full_name: [s.first_name, s.last_name].filter(Boolean).join(" "),
+      clinical_preference: s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : "To be confirmed",
+      clinical_location: siteLabel(site),
+      docs_due: start ? new Date(new Date(start + "T12:00:00Z").getTime() + 6 * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "6 days after your start date",
+      end_date: end ? longDate(end) : "to be confirmed",
+      classroom_link: room?.link || "will be shared by your instructor", class_code: room?.code || "will be shared by your instructor",
+      onboarding_link: onboarding };
   };
-  const fill = (t: string, v: Record<string, string>, html: boolean) => String(t ?? "").replace(/\{(\w+)\}/g, (m, k) => k in v ? (html ? esc(v[k]) : v[k]) : m);
+  const MINOR_WAIVER_URL = "https://pdf.ac/wDbZB9Ak7";
+  const minor = (s: Student) => { const dob = s.date_of_birth ? String(s.date_of_birth) : "", on = startOf(s) || today; if (!dob) return false;
+    const [by, bm, bd] = dob.split("-").map(Number), [y, m, d] = on.split("-").map(Number); let a = y - by; if (m < bm || (m === bm && d < bd)) a--; return a < 18; };
+  const section = (k: string, s: Student, html: boolean): string | null => {
+    if (k === "minor_waiver_section") return !minor(s) ? "" : html ? `<div style="background:#FFF6DB;border-left:4px solid #E9A23B;border-radius:8px;padding:12px 16px;margin:20px 0"><p style="margin:0 0 8px;font-weight:700;color:#8A5A00">4. Minor Waiver (students under 18)</p><p style="margin:0"><b>Sign the Minor Waiver form:</b> <a href="${MINOR_WAIVER_URL}"><b>${MINOR_WAIVER_URL}</b></a></p></div>` : "Sign the Minor Waiver form: " + MINOR_WAIVER_URL;
+    if (k === "classroom_section") { const r = (rooms ?? []).find(x => x.cohort_id === s.cohort_id && x.site_id === s.site_id && x.schedule === s.schedule) as { link?: string; code?: string } | undefined;
+      const link = /^https?:\/\//i.test(r?.link || "") ? String(r!.link).trim() : "", code = String(r?.code || "").trim();
+      if (!html) return link || code ? `Google Classroom: ${link || "link to follow"}  Class code: ${code || "to follow"}` : "Your Google Classroom link and class code will be shared by your instructor.";
+      const rows = link || code ? `<p style="margin:0">Classroom link: ${link ? `<a href="${esc(link)}"><b>${esc(link)}</b></a>` : "<b>to follow</b>"}<br>Class code: <b style="font-size:16px;letter-spacing:1px">${esc(code || "to follow")}</b></p>` : `<p style="margin:0">Your class's Google Classroom link and class code will be shared by your instructor before your first day.</p>`;
+      return `<div style="background:#E8F0FE;border-left:4px solid #1A73E8;border-radius:8px;padding:12px 16px;margin:16px 0"><p style="margin:0 0 8px;font-weight:700;color:#174EA6">YOUR GOOGLE CLASSROOM</p>${rows}</div>`; }
+    return null;
+  };
+  // Unknown fields become empty instead of reaching the student as "{something}".
+  const fill = (t: string, v: Record<string, string>, html: boolean, s?: Student) => String(t ?? "").replace(/\{(\w+)\}/g, (m, k) => {
+    const sec = s ? section(k, s, html) : null; if (sec != null) return sec;
+    if (k in v) return html ? esc(v[k]) : v[k];
+    console.warn("unknown email field", k); return "";
+  }).replace(/ {2,}/g, " ");
 
   let total = 0; const report: Record<string, number> = {};
   for (const t of tpls) {
@@ -286,7 +325,7 @@ async function auto(req: Request) {
     const atts = list.length ? await loadAttachments(t.attachments ?? []) : [];
     for (const s of list) {
       if (total >= MAX_AUTO_PER_RUN) break;
-      const v = values(s), subject = fill(t.subject, v, false), html = fill(t.body_html, v, true);
+      const v = values(s), subject = fill(t.subject, v, false, s), html = fill(t.body_html, v, true, s);
       // Claim the send first so a slow run can't send the same email twice.
       const { error: claimErr } = await db.from("email_sends").insert({ student_id: s.id, kind, subject, sent_by: "Automatic", to_email: s.email, template_id: t.id, status: "sent", auto: true });
       if (claimErr) continue;
