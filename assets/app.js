@@ -1383,6 +1383,12 @@ function htmlToText(html) {
   d.innerHTML = String(html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h\d)>/gi, "\n").replace(/<li[^>]*>/gi, "• ");
   return d.textContent.replace(/\n{3,}/g, "\n\n").trim();
 }
+// "Group Canyon Springs Post Acute - San Jose" -> "Canyon Springs Post Acute, San Jose". Same rule in the mail function.
+function emailSite(site) {
+  if (!site || /^waitlist/i.test(site.name || site.short_name || "")) return "To be assigned";
+  const base = String(site.name || site.short_name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim();
+  return base + (site.city && !base.includes(site.city) ? ", " + site.city : "");
+}
 function emailValues(s) {
   const onboarding = (S.settings.onboarding_link && S.settings.onboarding_link.url) || "";
   if (!s) return { staff_name: (S.me && S.me.full_name) || "The CAL ACE team", onboarding_link: onboarding };
@@ -1394,7 +1400,7 @@ function emailValues(s) {
     email: s.email || "", phone: s.phone || "", staff_name: (S.me && S.me.full_name) || "The CAL ACE team",
     full_name: [s.first_name, s.last_name].filter(Boolean).join(" "),
     clinical_preference: s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : "To be confirmed",
-    clinical_location: site ? (site.name || site.short_name) + (site.city && !(site.name || "").includes(site.city) ? ", " + site.city : "") : "To be assigned",
+    clinical_location: emailSite(site),
     docs_due: c ? new Date(new Date(c.start_date + "T00:00:00").getTime() + 6 * 864e5).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "6 days after your start date",
     end_date: c ? fmtDate(endOf(s)) : "to be confirmed",
     classroom_link: (classroomFor(s) || {}).link || "will be shared by your instructor", class_code: (classroomFor(s) || {}).code || "will be shared by your instructor",
