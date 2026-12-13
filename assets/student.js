@@ -288,7 +288,7 @@
       !s.oasys_status || s.oasys_status === "Not started" ? ["OASYS Application number", "Apply on OASYS and send us your application number", "requirements", "req"] : null,
     ].filter(Boolean);
     const pct = total ? Math.round(n / total * 100) : 0;
-    pane(`<div class="hello"><div><p class="eyebrow">${esc(prog)}</p><h1>Hi, ${esc(s.first_name)}!</h1>${status}</div>
+    pane(`<div class="hello"><div><p class="eyebrow">${esc(prog)}${s.student_code ? ` · Student ID <span class="sid">${esc(s.student_code)}</span>` : ""}</p><h1>Hi, ${esc(s.first_name)}!</h1>${status}</div>
         ${c ? `<div class="ring" style="--p:${today < c.start ? 0 : today > (c.end || today) ? 100 : pct}"><b>${today < c.start ? dayDiff(c.start, today) : today > (c.end || today) ? "✓" : pct + "%"}</b><small>${today < c.start ? "days to go" : today > (c.end || today) ? "done" : "complete"}</small></div>` : ""}</div>
       ${ann.filter(a => a.pinned).slice(0, 1).map(a => `<button type="button" class="card banner-ann" data-go="announcements">${svg("ann")}<span><b>${esc(a.title)}</b><small>${esc((a.body || "").slice(0, 140))}${(a.body || "").length > 140 ? "…" : ""}</small></span></button>`).join("")}
       <div class="grid2">
