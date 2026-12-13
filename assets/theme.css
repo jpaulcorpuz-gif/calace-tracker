@@ -1157,3 +1157,8 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .nt-item.warn .nt-txt small{color:var(--due)}
 .nt-item time{font-size:12px;color:var(--muted);white-space:nowrap;margin-top:2px}
 .nt-empty{margin:0;padding:22px 16px;color:var(--muted);font-size:14px;text-align:center}
+/* Student ID tag under each name in the student list */
+.sub .sid{display:inline-flex;align-items:center;gap:4px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:.01em;white-space:nowrap}
+.sub .sid::before{content:"ID";font-size:9.5px;font-weight:800;letter-spacing:.06em;padding:1px 4px;border-radius:4px;background:var(--mint,#d9f2ea);color:var(--teal,#0f766e)}
+.sub .sid.none{font-weight:500;color:var(--muted)}
+.sub .sid.none::before{background:transparent;border:1px solid var(--line)}
