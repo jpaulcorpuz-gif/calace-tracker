@@ -1162,3 +1162,8 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .sub .sid::before{content:"ID";font-size:9.5px;font-weight:800;letter-spacing:.06em;padding:1px 4px;border-radius:4px;background:var(--mint,#d9f2ea);color:var(--teal,#0f766e)}
 .sub .sid.none{font-weight:500;color:var(--muted)}
 .sub .sid.none::before{background:transparent;border:1px solid var(--line)}
+/* Students search: matches in the other CNA program tab */
+.elsew{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel, #fff);color:var(--muted);font-size:13px}
+.elsew b{color:var(--ink)}
+.elsew button{padding:4px 10px;font-size:13px}
+.elsew small{color:var(--muted);font-weight:500}

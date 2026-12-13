@@ -779,6 +779,16 @@ function markChanges(w, prev, sigs) {
   });
 }
 // "Clear filters" bar under the list, shown whenever a search or filter is narrowing it (every program).
+// While searching, students in the other CNA program tab who match the search (any status), so nobody seems missing.
+function elsewhereBar() {
+  const q = S.q.trim().toLowerCase(); if (q.length < 2) return "";
+  const hits = S.students.filter(s => s.program !== S.program && PROGRAMS.some(([k]) => k === s.program)
+    && [s.first_name, s.last_name, s.email, s.phone, s.notes, s.student_code].join(" ").toLowerCase().includes(q))
+    .sort((a, b) => (a.last_name || "").localeCompare(b.last_name || ""));
+  if (!hits.length) return "";
+  const by = PROGRAMS.filter(([k]) => k !== S.program).map(([k, l]) => [l, hits.filter(s => s.program === k)]).filter(([, l]) => l.length);
+  return `<div class="elsew" role="note">${by.map(([l, list]) => `<span>Also found in <b>${esc(l)}</b>:</span>${list.slice(0, 8).map(s => `<button type="button" class="ghost" data-elsew="${esc(s.id)}">${esc([s.first_name, s.last_name].filter(Boolean).join(" ") || "No name")}${s.student_code ? ` <small>${esc(s.student_code)}</small>` : ""}${s.withdrawn || s.dropped ? ` <small>(${s.withdrawn ? "withdrawn" : "dropped"})</small>` : ""}</button>`).join("")}${list.length > 8 ? `<span>and ${list.length - 8} more</span>` : ""}`).join("")}</div>`;
+}
 function listFoot(shown, total, noun, on) {
   if (!on) return "";
   return `<div class="list-foot"><span>Showing <b>${shown.toLocaleString("en-US")}</b> of ${total.toLocaleString("en-US")} ${noun}</span><button class="ghost" type="button" id="clear-filters">Clear filters</button></div>`;
@@ -791,20 +801,20 @@ function renderGrid() {
   const list = filtered();
   if (!list.length) {
     w.innerHTML = inProgram().length
-      ? `<div class="empty"><h3>No students match these filters</h3><p>Try a different start date or view, or clear the search.</p><button class="ghost" type="button" id="clear-filters">Clear filters</button></div>`
-      : `<div class="empty"><h3>No ${esc(lab(PROGRAMS, S.program))} students yet</h3><p>Add a student to start tracking their payments, requirements, attendance and exams.</p><button class="primary" type="button" data-add="1">Add student</button></div>`;
+      ? `<div class="empty"><h3>No students match these filters</h3><p>Try a different start date or view, or clear the search.</p><button class="ghost" type="button" id="clear-filters">Clear filters</button></div>${elsewhereBar()}`
+      : elsewhereBar() || `<div class="empty"><h3>No ${esc(lab(PROGRAMS, S.program))} students yet</h3><p>Add a student to start tracking their payments, requirements, attendance and exams.</p><button class="primary" type="button" data-add="1">Add student</button></div>`;
     return;
   }
   if (PHONE.matches) {
     prevSigs = null;
-    w.innerHTML = `<p class="mc-count">${list.length} ${list.length === 1 ? "student" : "students"}</p><div class="mlist">${list.map((s, i) => card(s, i)).join("")}</div>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
+    w.innerHTML = `${elsewhereBar()}<p class="mc-count">${list.length} ${list.length === 1 ? "student" : "students"}</p><div class="mlist">${list.map((s, i) => card(s, i)).join("")}</div>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
       <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk hold"></i>Needed before clinicals</span><span>Tap a box to change it. Every change is logged.</span></div>`;
     return;
   }
   const firstShow = !S.shownGrid; S.shownGrid = true;
   const sigs = cellSigs(list), prev = prevSigs; prevSigs = sigs;
   const keepX = w.scrollLeft, keepY = w.scrollTop;
-  w.innerHTML = `<table class="grid${firstShow ? " enter" : ""}">${head(list.length)}<tbody>${list.map((s, i) => row(s, i)).join("")}</tbody></table>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
+  w.innerHTML = `${elsewhereBar()}<table class="grid${firstShow ? " enter" : ""}">${head(list.length)}<tbody>${list.map((s, i) => row(s, i)).join("")}</tbody></table>${listFoot(list.length, inProgram().length, "students", cnaFiltersOn())}
    <div class="legend"><span><i class="tk done">${CHECK}</i>Done</span><span><i class="tk amt done">$800</i>Paid in full</span><span><i class="tk amt part">$400</i>Partly paid</span><span><i class="tk due"></i>Payment due now</span><span><i class="tk hold"></i>Needed before clinicals</span><span><i class="tk"></i>Not yet</span><span>Under payments: S Stripe, Z Zelle, C Cash, T Terminal, CH Check, then the date paid.</span><span>Click any box to change it. Every change is logged.</span></div>`;
   w.scrollLeft = keepX; w.scrollTop = keepY;
   if (firstShow) { w.querySelectorAll("tbody tr").forEach((tr, i) => tr.style.setProperty("--i", Math.min(i, 24))); setTimeout(() => { const g = w.querySelector(".grid"); if (g) g.classList.remove("enter"); }, 1200); }
@@ -9254,6 +9264,7 @@ document.addEventListener("click", async e => {
     closePop(); if (same) return;
   }
   const t = e.target.closest("button,[data-close]"); if (!t || !S.me) return;
+  if (t.dataset.elsew) { const s = S.students.find(x => x.id === t.dataset.elsew); if (!s) return; S.page = "students"; S.program = s.program; S.cohort = ""; S.loc = ""; S.sched = ""; S.view = "all"; S.status = assess(s).out ? "out" : "any"; try { localStorage.setItem("calace.program", S.program); } catch (err) {} render(); openDrawer(s.id); return; }
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
