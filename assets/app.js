@@ -8478,8 +8478,10 @@ function clinOptions(theoryId, sched, current) {
   const c = S.cohorts.find(x => String(x.id) === String(theoryId));
   if (!c) return [["", "Choose a theory start date first"]];
   const limit = String(+c.start_date.slice(0, 4) + 1) + c.start_date.slice(4);
-  const list = S.cohorts.filter(k => k.program === "hybrid" && k.id !== c.id && (String(k.id) === String(current) || (!k.archived && k.start_date > c.start_date && cohortEnd(k, sched) <= limit)));
-  return [[c.id, `Same class (${fmtDate(c.start_date)})`]].concat(list.map(k => [k.id, `With the ${fmtDate(k.start_date)} class (ends ${fmtDate(cohortEnd(k, sched))})`]), [["later", "Not chosen yet"]]);
+  // Split clinicals are not CDPH-approved (off since 2026-12-13): only the same class is offered. A student already set
+  // to another class keeps that choice in the list so saving the form doesn't change it silently.
+  const list = S.cohorts.filter(k => k.program === "hybrid" && k.id !== c.id && String(k.id) === String(current));
+  return [[c.id, `Same class (${fmtDate(c.start_date)})`]].concat(list.map(k => [k.id, `With the ${fmtDate(k.start_date)} class (not approved, change to Same class)`]), current === "later" ? [["later", "Not chosen yet"]] : []);
 }
 function blankStudent() {
   return { program: S.program, pay_plan: S.program === "in_person" ? "in_person" : "promo_50", first_name: "", last_name: "", schedule: "weekday" };
@@ -8519,7 +8521,7 @@ function openDrawer(id, focus) {
         ${sel("f-plan", "Pay plan", s.pay_plan, planOptions())}
         ${sel("c-cohort", s.program === "hybrid" ? "Theory start date" : "Start date", s.cohort_id || "", [["", "Choose a start date"]].concat(cohortOptions(s.program, s.cohort_id)))}
         ${sel("c-sched", "Schedule", s.schedule || "weekday", [["weekday", "Weekday"], ["weekend", "Weekend"]])}
-        ${sel("c-clin", "Clinicals", clinVal(s), clinOptions(s.cohort_id, s.schedule || "weekday", s.clinical_cohort_id), "w")}
+        ${sel("c-clin", "Clinicals", clinVal(s), clinOptions(s.cohort_id, s.schedule || "weekday", clinVal(s)), "w")}
         ${sel("f-site", "Clinical site", s.site_id || "", s.clinical_later ? [["", "Not chosen yet"]] : siteOptions(s.program, (clinOf(s) || {}).id || s.cohort_id, s.schedule, s.site_id), "w")}
       </div>
       <div class="checks" style="margin-top:10px">${chk("f-orientation", "Attended orientation", s.orientation)}${chk("f-waitlist", "On the waitlist", s.waitlist)}${chk("f-withdrawn", "Withdrawn (locks portal)", s.withdrawn)}${chk("f-dropped", "Dropped (locks portal)", s.dropped)}</div></section>
@@ -8550,13 +8552,13 @@ function openDrawer(id, focus) {
       <span class="err" id="save-err" hidden></span>
     </div>
   </div>`;
-  // Hybrid: the Clinicals choice (same class, a later class within 1 year, or not chosen yet) decides which sites are offered.
+  // Hybrid: clinicals are with the same class (later classes are off: not CDPH-approved). Old choices stay visible until changed.
   const refreshClin = () => {
     const box = $("c-clin"), hy = $("f-program").value === "hybrid", cur = box.value;
     box.closest(".f").hidden = !hy;
-    $("c-cohort").previousElementSibling.textContent = hy ? "Theory start date" : "Start date";
+    $("c-cohort").previousElementSibling.textContent = "Start date";
     if (!hy) return;
-    const opts = clinOptions($("c-cohort").value, $("c-sched").value, cur === "later" ? null : cur);
+    const opts = clinOptions($("c-cohort").value, $("c-sched").value, cur);
     const keep = opts.some(([v]) => String(v) === cur) ? cur : String(opts[0][0]);
     box.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === keep ? " selected" : ""}>${esc(l)}</option>`).join("");
   };

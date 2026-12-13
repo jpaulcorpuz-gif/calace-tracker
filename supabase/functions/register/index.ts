@@ -43,7 +43,9 @@ type Group = { site_id: number; site: string; short: string; city: string; addre
 type Span = { start: string; end: string | null };
 type Cohort = { id: number; start: string; weekday_end: string | null; weekend_end: string | null; waitlist_seats: number | null; groups: Group[]; days?: Record<string, [string, string][]>;
   theory_end?: string; clin?: Record<string, Span> };
-const FLEX_FROM = "2027-01-01";   // Hybrid classes starting on or after this date: clinicals may be in a later class (within 1 year)
+// Split clinicals switched off 2026-12-13: not CDPH-approved. Clinicals are always with the theory class.
+// (Was "2027-01-01". A far-future date turns every "later class" path off.)
+const FLEX_FROM = "9999-12-31";
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const addYear = (iso: string) => String(Number(iso.slice(0, 4)) + 1) + iso.slice(4);
 
