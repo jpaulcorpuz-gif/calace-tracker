@@ -130,3 +130,28 @@
   .chx-bw{max-width:82%}.chx-acts{position:absolute;top:-30px;right:0;background:var(--bg);border:1px solid var(--bd);border-radius:10px;opacity:0;pointer-events:none}
   .chx-m:not(.mine) .chx-acts{right:auto;left:40px}.chx-m.sel .chx-acts{opacity:1;pointer-events:auto}.chx-m:hover .chx-acts{opacity:0}.chx-m.sel:hover .chx-acts{opacity:1}
 }
+/* the corner chat box in the tracker (staff) */
+.chat-dock{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:19;font-family:var(--f-ui)}
+.chat-dock[hidden],.cd-box[hidden],.cd-n[hidden]{display:none}
+body:has(#selbar:not([hidden])) .chat-dock{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+.chat-dock svg{width:20px;height:20px;display:block}
+.cd-fab{position:relative;display:grid;place-items:center;width:56px;height:56px;margin-left:auto;border:0;border-radius:50%;background:var(--teal-deep);color:var(--on-accent);box-shadow:0 10px 26px rgba(16,29,48,.28);cursor:pointer}
+.cd-fab svg{width:27px;height:27px}.cd-fab:hover{filter:brightness(1.08)}
+.chat-dock button:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+.cd-n{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;box-sizing:border-box;padding:0 6px;border-radius:999px;border:2px solid var(--sheet);background:var(--hold);color:var(--on-solid);font-size:11.5px;font-weight:800;line-height:18px;text-align:center}
+.cd-box{display:flex;flex-direction:column;width:min(390px,calc(100vw - 40px));height:min(600px,calc(100vh - 120px));height:min(600px,calc(100dvh - 120px));margin-bottom:12px;background:var(--sheet);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+.cd-top{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 16px;background:var(--teal-deep);color:var(--on-accent);flex:none}
+.cd-top b{flex:1;font-size:15.5px}
+.cd-top button{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:10px;background:transparent;color:inherit;cursor:pointer}
+.cd-top button:hover{background:rgba(255,255,255,.16)}.cd-top button:focus-visible{outline-color:currentColor;outline-offset:-2px}
+.cd-host{flex:1;min-height:0}
+.cd-host .chx,.cd-host .chx.has-info{grid-template-columns:minmax(0,1fr);height:100%;min-height:0;border:0;border-radius:0}
+.cd-host .chx-side{border-right:0}.cd-host .chx.has-open .chx-side,.cd-host .chx:not(.has-open) .chx-main{display:none}.cd-host .chx-back{display:inline-grid}
+.cd-host .chx-sh{position:absolute;top:10px;right:8px;padding:0}.cd-host .chx-sh h2{display:none}
+.cd-host .chx-search{margin:10px 50px 8px 12px}
+.cd-host .chx.has-info .chx-info{position:absolute;inset:0;width:auto;z-index:20;border-left:0}
+.cd-host .chx-bw{max-width:84%}.cd-host .chx-acts{position:absolute;top:-26px;right:0;z-index:2;background:var(--bg);border:1px solid var(--bd);border-radius:10px;pointer-events:none}
+.cd-host .chx-m:not(.mine) .chx-acts{right:auto;left:40px}.cd-host .chx-m:hover .chx-acts,.cd-host .chx-m:focus-within .chx-acts,.cd-host .chx-m.sel .chx-acts{pointer-events:auto}
+.cd-host .chx-off{min-height:0}
+@media (max-width:560px){.chat-dock{right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px))}.cd-box{width:calc(100vw - 28px);height:calc(100vh - 110px);height:calc(100dvh - 110px)}.cd-fab{width:52px;height:52px}}
+@media print{.chat-dock{display:none}}

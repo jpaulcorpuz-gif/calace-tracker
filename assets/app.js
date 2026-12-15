@@ -8442,7 +8442,40 @@ function wireRequests(root) {
 const BASE_TITLE = document.title;
 function startChat() {
   if (!window.CalaceChat) return;
-  CalaceChat.init({ sb, onUnread: n => { S.chatUnread = n; lmsBadge(); } });
+  CalaceChat.init({ sb, onUnread: n => { S.chatUnread = n; lmsBadge(); dockBadge(); } });
+  startDock();
+}
+/* The chat box in the bottom right corner: the same Chat as Student Management > Chat, on every other page. */
+let dockOpen = false;
+function startDock() {
+  const d = $("chat-dock"); if (!d || d.dataset.on) return; d.dataset.on = "1";
+  d.innerHTML = `<section class="cd-box" id="cd-box" role="dialog" aria-label="Chat" hidden>
+      <header class="cd-top"><b>Chat</b><button type="button" id="cd-sound"></button><button type="button" id="cd-full" title="Open the full Chat page" aria-label="Open the full Chat page">${dockSvg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>')}</button><button type="button" id="cd-x" title="Close" aria-label="Close chat">${dockSvg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></header>
+      <div class="cd-host" id="cd-host"></div></section>
+    <button type="button" class="cd-fab" id="cd-fab" aria-expanded="false" aria-controls="cd-box">${dockSvg('<path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 20l1.6-4.4A7.5 7.5 0 1 1 20 11.5z"/><path d="M9 11.5h.01M12.5 11.5h.01M16 11.5h.01"/>')}<span class="cd-n" id="cd-n" hidden></span></button>`;
+  $("cd-fab").onclick = () => setDock(!dockOpen);
+  $("cd-x").onclick = () => { setDock(false); $("cd-fab").focus(); };
+  $("cd-full").onclick = () => { setDock(false); S.page = "chat"; render(); };
+  $("cd-sound").onclick = () => { const on = !CalaceChat.sound(); CalaceChat.sound(on); dockSound(); if (on) CalaceChat.testSound(); toast(on ? "Chat sound is on." : "Chat sound is off in this browser."); };
+  $("cd-box").onkeydown = e => { if (e.key !== "Escape" || e.defaultPrevented) return; e.preventDefault(); e.stopPropagation(); setDock(false); $("cd-fab").focus(); };
+  dockSound(); dockBadge(); d.hidden = S.page === "chat";
+}
+function dockSvg(p) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`; }
+function dockSound() {
+  const b = $("cd-sound"), on = CalaceChat.sound(), l = on ? "Turn the chat sound off" : "Turn the chat sound on";
+  b.title = l; b.setAttribute("aria-label", l);
+  b.innerHTML = dockSvg('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/>' + (on ? '<path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'));
+}
+function dockBadge() {
+  const b = $("cd-n"), n = +S.chatUnread || 0; if (!b) return;
+  b.hidden = !n || dockOpen; b.textContent = n > 99 ? "99+" : n;
+  $("cd-fab").setAttribute("aria-label", dockOpen ? "Close chat" : n ? `Open chat, ${n} unread` : "Open chat"); $("cd-fab").title = dockOpen ? "Close chat" : "Chat";
+}
+function setDock(on) {
+  if (on === dockOpen || !$("cd-box")) return;
+  dockOpen = on; $("cd-box").hidden = !on; $("cd-fab").setAttribute("aria-expanded", String(on)); $("chat-dock").classList.toggle("open", on);
+  if (on) { $("cd-host").classList.add("chat-page"); CalaceChat.mount($("cd-host"), true); } else { CalaceChat.unmount(); $("cd-host").innerHTML = ""; }
+  dockBadge();
 }
 // The LMS menu item and the tab title count unread chat messages plus unread school email.
 function lmsBadge() {
@@ -8482,6 +8515,7 @@ function renderChat() {
   CalaceChat.mount($("chat-host")); S.chatOn = true;
 }
 function renderMain() {
+  if ($("chat-dock") && $("chat-dock").dataset.on) { if (S.page === "chat") setDock(false); $("chat-dock").hidden = S.page === "chat"; }   // the full page replaces the corner box
   if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
   if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {

@@ -4,6 +4,8 @@
    is decided by the database (migration 50); this file only shows it.
      CalaceChat.init({ sb, onUnread(n), readOnly })   once, after sign-in (readOnly: a reason Chat is off here)
      CalaceChat.mount(el) / CalaceChat.unmount()       show it in a page, and when the page goes away
+     CalaceChat.mount(el, true)                         the small corner box in the tracker: one column
+     CalaceChat.sound(on)                               staff: read or set the new-message sound for this browser
      CalaceChat.openSupport(studentId)                  staff: open a student's School Support thread */
 (function () {
   "use strict";
@@ -30,7 +32,7 @@
   const ic = (n, c) => `<svg class="${c || "chx-ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ""}</svg>`;
   const C = { sb: null, me: null, staff: false, err: "", readOnly: "", started: false, ready: false, inbox: [], el: null, view: "all", q: "",
     open: null, msgs: [], more: false, people: new Map(), roster: [], reply: null, edit: null, drafts: new Map(), roomCh: null, online: new Set(),
-    typing: new Map(), info: false, find: "", found: null, reports: [], repNames: new Map(), onUnread: null, live: null, timers: {}, sel: null, lastTyping: 0 };
+    typing: new Map(), info: false, find: "", found: null, reports: [], repNames: new Map(), onUnread: null, live: null, timers: {}, sel: null, lastTyping: 0, compact: false };
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const soon = (k, fn, ms) => { clearTimeout(C.timers[k]); C.timers[k] = setTimeout(fn, ms); };
@@ -65,10 +67,17 @@
     catch (e) { C.err = /does not exist|schema cache|could not find/i.test(e.message) ? "Chat isn't turned on yet. An admin needs to run the Chat SQL in Supabase." : e.message; render(); return; }
     try { await loadInbox(); } catch (e) { C.err = e.message; render(); return; }
     live(); C.ready = true; render();
+    if (C.staff) {
+      ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, unlockSound, true));
+      // Browsers slow down hidden tabs and can drop the live connection, so check the inbox now and then while hidden.
+      setInterval(() => { if (document.visibilityState === "hidden") loadInbox().catch(() => {}); }, 60e3);
+    }
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (C.open) markRead(); soon("inbox", loadInbox, 300); } });
   }
   async function loadInbox() {
-    const list = await rpc("chat_inbox"); C.inbox = Array.isArray(list) ? list : [];
+    const list = await rpc("chat_inbox"), before = C.inbox; C.inbox = Array.isArray(list) ? list : [];
+    // A student message that didn't arrive live: a first message to School Support, or one sent while disconnected.
+    if (C.staff && C.ready && C.inbox.some(c => !c.muted && fromStudent(c) && !watching(c.id) && (+c.unread || 0) > (+(before.find(x => x.id === c.id) || {}).unread || 0))) chime();
     if (C.open) { const c = C.inbox.find(x => x.id === C.open.id); if (c) C.open = { ...C.open, title: c.title, locked: c.locked, muted: c.muted }; }
     if (C.staff) await loadReports();
     badge(); renderList(); if (C.view === "reports") renderMain(); else { renderHead(); renderCompose(true); }
@@ -94,6 +103,23 @@
     C.live = ch;
   }
   const shown = () => !!(C.el && C.el.isConnected && document.visibilityState === "visible");
+  // Is this chat on screen right now, in the window being used?
+  const watching = id => !!(C.open && C.open.id === id && shown() && document.hasFocus());
+  // Did a student write last? Only for support and direct chats (a support chat is titled "Support · <student>").
+  const fromStudent = c => c.kind === "dm" ? !!(c.other && c.other.kind === "student" && c.last_sender === c.title) : c.kind === "support" && !!c.last_sender && String(c.title || "").endsWith("· " + c.last_sender);
+  async function senderOf(id) {
+    const p = C.repNames.get(id) || C.people.get(id); if (p) return p;
+    const { data } = await C.sb.from("chat_people").select("id, name, kind").eq("id", id).maybeSingle();
+    if (data) C.repNames.set(id, data);
+    return data || {};
+  }
+  // Staff: a clear chime for a student's message, the short beep for a colleague's.
+  async function staffAlert(m, conv, seen) {
+    let p = {}; try { p = await senderOf(m.sender_id); } catch (e) {}
+    if (p.name && conv.last_at === m.created_at) { conv.last_sender = p.name; renderList(); }
+    if (conv.muted || !(conv.joined || conv.kind === "support")) return;
+    if (p.kind === "student") { if (!watching(conv.id)) chime(); } else if (!seen) ding();
+  }
   function onMessage(m, isNew) {
     if (!m || !m.id) return;
     const conv = C.inbox.find(c => c.id === m.conversation_id), here = C.open && C.open.id === m.conversation_id;
@@ -109,7 +135,8 @@
     if (!conv) { if (isNew) soon("inbox", () => loadInbox().catch(() => {}), 500); return; }
     if (isNew) {
       conv.last_at = m.created_at; conv.last_text = m.sticker ? "Sticker" : m.body.slice(0, 140); conv.last_sender = m.sender_id === C.me.id ? C.me.name : nameOf(m.sender_id); conv.has_messages = true;
-      if (m.sender_id !== C.me.id && !(here && shown()) && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; if (!conv.muted) ding(); }
+      if (m.sender_id !== C.me.id && !(here && shown()) && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; if (!conv.muted && !C.staff) ding(); }
+      if (C.staff && m.sender_id !== C.me.id) staffAlert(m, conv, here && shown());
       C.inbox.sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
     }
     badge(); renderList();
@@ -120,10 +147,39 @@
     if (r.person_id === C.me.id) { const c = C.inbox.find(x => x.id === r.conversation_id); if (c) { c.muted = r.muted; c.joined = true; badge(); renderList(); } }
   }
   let actx = null;
-  function ding() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.value = 0.04; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.12); } catch (e) {} }
+  // Browsers only allow sound after the first click or key press on the page.
+  function unlockSound() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state !== "running") actx.resume().catch(() => {}); } catch (e) {} }
+  function sound(on) {
+    try { if (on !== undefined) localStorage.setItem("calace.chatSound", on ? "on" : "off"); return localStorage.getItem("calace.chatSound") !== "off"; } catch (e) { return true; }
+  }
+  // Two rising notes. Once per burst, and once even when the tracker is open in several tabs.
+  function chime(force) {
+    if (!actx || actx.state !== "running" || (!force && !sound())) return false;
+    try {
+      const now = Date.now(); if (!force && Math.abs(now - (+localStorage.getItem("calace.chatChime") || 0)) < 2500) return false;
+      localStorage.setItem("calace.chatChime", String(now));
+    } catch (e) {}
+    [[659.25, 0], [987.77, 0.16]].forEach(([hz, at]) => {
+      const t = actx.currentTime + at, o = actx.createOscillator(), g = actx.createGain();
+      o.type = "sine"; o.frequency.value = hz;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.6);
+    });
+    return true;
+  }
+  function ding() { if (C.staff && !sound()) return; try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.value = 0.04; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.12); } catch (e) {} }
 
   // ---------------------------------------------------------------- show it
-  function mount(el) { C.el = el; render(); if (C.open && C.ready) joinRoom(); }
+  function mount(el, compact) {
+    C.el = el; C.compact = !!compact;
+    if (C.compact && C.ready) {
+      C.info = false; if (C.view === "reports") C.view = "all";
+      const c = C.open && C.inbox.find(x => x.id === C.open.id);
+      if (c && +c.unread) { openConv(c.id); return; }                                  // new messages here: load them
+      if (C.inbox.some(x => !x.muted && +x.unread)) C.open = null;                     // new messages elsewhere: show the list
+    }
+    render(); if (C.open && C.ready) { joinRoom(); markRead(); }
+  }
   function unmount() { leaveRoom(); closePop(); C.el = null; }
   function render() {
     const el = C.el; if (!el || !el.isConnected) return;
@@ -246,7 +302,7 @@
         <button type="button" class="chx-send" data-x="send" aria-label="${C.edit ? "Save" : "Send"}">${ic("send")}</button></div>`;
     const ta = $("chx-in"); ta.value = C.edit && !keep ? C.edit.body : draft; grow(ta);
     ta.oninput = () => { grow(ta); if (!C.edit) C.drafts.set(C.open.id, ta.value); typingPing(); };
-    ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape" && (C.reply || C.edit)) { C.reply = C.edit = null; renderCompose(); } };
+    ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape" && (C.reply || C.edit)) { e.preventDefault(); C.reply = C.edit = null; renderCompose(); } };
   }
   const grow = ta => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
   function renderInfo() {
@@ -318,7 +374,7 @@
     for (let i = 0; i < 20 && !C.msgs.some(m => m.id === id) && C.more; i++) await older();
     const el = $("chx-m-" + id); if (!el) { note("That message isn't available any more."); return; }
     el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("hl"); setTimeout(() => el.classList.remove("hl"), 1600);
-    if (innerWidth < 900 && C.info) { C.info = false; render(); setTimeout(() => { const x = $("chx-m-" + id); if (x) x.scrollIntoView({ block: "center" }); }, 30); }
+    if ((innerWidth < 900 || C.compact) && C.info) { C.info = false; render(); setTimeout(() => { const x = $("chx-m-" + id); if (x) x.scrollIntoView({ block: "center" }); }, 30); }
   }
   let markBusy = false;
   function markRead() {
@@ -472,5 +528,5 @@
     };
   }
 
-  window.CalaceChat = { init, mount, unmount, openSupport, unread: () => C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) };
+  window.CalaceChat = { init, mount, unmount, openSupport, sound, testSound: () => { unlockSound(); return chime(true); }, unread: () => C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) };
 })();
