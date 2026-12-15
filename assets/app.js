@@ -2303,7 +2303,7 @@ function renderClasses() {
   let body = "";
   if (t === "hybrid" || t === "in_person") {
     const list = S.cohorts.filter(c => c.program === t && (S.cc.past || cohortEnd(c, "weekend") >= ISO_TODAY || c.weekday_end >= ISO_TODAY)).sort((a, b) => a.start_date.localeCompare(b.start_date));
-    const regUrl = "https://register.calacenursingacademy.com/cna/" + (t === "in_person" ? "?program=in_person" : "");
+    const regUrl = "https://register.calacenursingacademy.com/cna/" + (t === "in_person" ? "?program=in_person" : "?program=hybrid");
     const pend = (S.calChanges || []).filter(ch => ch.program === t);
     const calBox = `<div class="cc-cal${pend.length ? " warn" : ""}"><div class="cc-cal-h"><span>${icon("calendar")}<span><b>Dates come from the official calendar</b><small>${esc(calSyncLine())}${S.settings.official_calendar ? "" : " Choose the calendar Sheet on the Google Cloud page."}</small></span></span>
         ${edit && S.settings.official_calendar ? `<button class="ghost" type="button" id="cc-calsync">Sync now</button>` : ""}</div>

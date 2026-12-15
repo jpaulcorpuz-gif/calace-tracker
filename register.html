@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/brand/emblem.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/register.css?v=20261210a">
+<link rel="stylesheet" href="assets/register.css?v=20261214a">
 </head>
 <body>
 <header class="top">
@@ -21,9 +21,11 @@
 
 <section class="hero">
   <div class="hero-in">
-    <p class="eyebrow">Certified Nursing Assistant program</p>
-    <h1>Register for your <em>CNA class</em></h1>
-    <p class="lede">Pick Hybrid or In-Person, then your start date, schedule and clinical facility. It takes about 10 minutes, plus a short reading and math check at the end.</p>
+    <p class="eyebrow" id="h-eyebrow">Certified Nursing Assistant program</p>
+    <h1 id="h-title">Register for your <em>CNA class</em></h1>
+    <p class="lede" id="h-lede">Pick Hybrid or In-Person, then your start date, schedule and clinical facility. It takes about 10 minutes, plus a short reading and math check at the end.</p>
+    <p class="switch" id="h-switch" hidden></p>
+    <p class="resume">Already registered? <a href="https://portal.calacenursingacademy.com/student/">Sign in to your Student Portal</a> to pay or pick up where you left off.</p>
   </div>
 </section>
 
@@ -32,7 +34,7 @@
     <div class="banner" id="banner" role="alert" hidden></div>
     <input type="text" name="company" id="company" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
 
-    <fieldset class="step prog-step">
+    <fieldset class="step prog-step" id="prog-step" hidden>
       <legend>Choose your program</legend>
       <div class="ptiles" role="radiogroup" aria-label="Program">
         <button type="button" class="ptile" role="radio" data-prog="in_person" aria-checked="false">
@@ -41,7 +43,7 @@
             <span class="ptile-pts"><i>Monday to Friday</i><i>3 weeks</i></span></span>
           <span class="ptile-check" aria-hidden="true"></span>
         </button>
-        <button type="button" class="ptile" role="radio" data-prog="hybrid" aria-checked="true">
+        <button type="button" class="ptile" role="radio" data-prog="hybrid" aria-checked="false">
           <span class="ptile-ic" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
           <span class="ptile-b"><b>Hybrid</b><small>Online theory on Zoom, then in-person clinicals</small>
             <span class="ptile-pts"><i>Weekday or weekend clinicals</i><i>About 6–8 weeks</i></span></span>
@@ -50,49 +52,9 @@
       </div>
     </fieldset>
 
-    <fieldset class="step">
-      <legend><span class="num">1</span>About you</legend>
-      <div class="row">
-        <div class="f"><label for="first_name">First name</label><input id="first_name" autocomplete="given-name" required><p class="err">Enter your first name.</p></div>
-        <div class="f"><label for="last_name">Last name</label><input id="last_name" autocomplete="family-name" required><p class="err">Enter your last name.</p></div>
-      </div>
-      <p class="hint">Use the name on your government ID. It has to match for Live Scan and your CDPH 283B.</p>
-      <div class="row">
-        <div class="f"><label for="dob">Date of birth</label><input id="dob" type="date" autocomplete="bday" required><p class="hint" id="age-hint"></p><p class="err" id="dob-err">Enter your date of birth.</p></div>
-        <div class="f"><label for="gender">Gender</label><select id="gender"><option value="">Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></div>
-      </div>
-      <div class="guardian" id="guardian" hidden>
-        <p class="box-h">Parent or guardian</p>
-        <p class="hint">Students under 18 need a parent or legal guardian. They sign the consent and waiver forms before clinicals, and we'll contact them using these details.</p>
-        <div class="row">
-          <div class="f"><label for="guardian_name">Full name</label><input id="guardian_name" autocomplete="off"><p class="err">Enter their full name.</p></div>
-          <div class="f"><label for="guardian_relationship">Relationship to you</label><input id="guardian_relationship" placeholder="Mother, father, legal guardian" autocomplete="off"><p class="err">Enter how they're related to you.</p></div>
-        </div>
-        <div class="row">
-          <div class="f"><label for="guardian_phone">Their phone</label><input id="guardian_phone" type="tel" autocomplete="off"><p class="err">Enter their phone number.</p></div>
-          <div class="f"><label for="guardian_email">Their email</label><input id="guardian_email" type="email" autocomplete="off"><p class="err">Enter a valid email.</p></div>
-        </div>
-        <label class="check"><input type="checkbox" id="guardian_ok"><span>My parent or guardian knows I'm registering and agrees to sign the consent and waiver forms.</span></label>
-        <p class="err" id="guardian_ok-err">Please confirm your parent or guardian agrees.</p>
-      </div>
-      <label class="check"><input type="checkbox" id="has_ssn"><span>I have a Tax ID (ITIN) or Social Security Number (SSN).</span></label>
-      <p class="hint">Required for your CNA certification application and clinical placement. Don't type the number here. The school will ask for it securely later.</p>
-      <p class="err" id="has_ssn-err">A Tax ID or SSN is required to enroll. Please confirm you have one.</p>
-    </fieldset>
-
-    <fieldset class="step">
-      <legend><span class="num">2</span>How we reach you</legend>
-      <div class="row">
-        <div class="f"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required><p class="hint" id="email-fix" hidden></p><p class="err">Enter a valid email address.</p></div>
-        <div class="f"><label for="phone">Mobile phone</label><input id="phone" type="tel" autocomplete="tel" placeholder="(408) 555-0123" required><p class="err">Enter a valid phone number.</p></div>
-      </div>
-      <div class="f"><label for="address">Home address</label><input id="address" autocomplete="street-address" placeholder="Street, city, state, ZIP" required><p class="err">Enter your street, city, state and ZIP.</p></div>
-      <div class="f"><label for="referral">How did you hear about CAL ACE?</label>
-        <select id="referral"><option value="">Choose one</option><option>Friend</option><option>Family member</option><option>Google search</option><option>Yelp</option><option>Facebook / Instagram</option><option>TikTok</option><option>Flyer / poster</option><option>Current or former student</option><option>Walk-in / drove by</option><option>Other</option></select></div>
-    </fieldset>
-
-    <fieldset class="step">
-      <legend><span class="num">3</span>Your class</legend>
+    <fieldset class="step" id="class-step">
+      <legend><span class="num">1</span>Your class</legend>
+      <div id="class-first" class="empty" hidden>Choose In-Person or Hybrid above to see the open classes.</div>
       <div id="class-loading" class="loading">Loading open classes…</div>
       <div id="class-none" class="empty" hidden></div>
       <div id="class-pick" hidden>
@@ -131,8 +93,63 @@
       </div>
     </fieldset>
 
+    <fieldset class="step" id="confirm-step">
+      <legend><span class="num">2</span>Confirm your class</legend>
+      <p class="hint" id="conf-first">Choose your class above first. Then check it here.</p>
+      <div class="conf" id="conf" hidden>
+        <dl class="sum" id="conf-sum"></dl>
+        <p class="conf-fee" id="conf-fee"></p>
+        <p class="hint exam"><b>Credentia written and skills exams are scheduled separately.</b> Enrolling in a class does not reserve an exam appointment.</p>
+        <div class="conf-acts"><button type="button" class="btn primary" id="conf-yes">Yes, this is my class</button><button type="button" class="btn ghost" id="conf-change">Change my class</button></div>
+        <p class="conf-ok" id="conf-ok" role="status" hidden>Class confirmed. Fill in your details below.</p>
+      </div>
+      <p class="err" id="conf-err">Check your class, then press "Yes, this is my class".</p>
+    </fieldset>
+
+    <div id="details" hidden>
     <fieldset class="step">
-      <legend><span class="num">4</span>Emergency contact</legend>
+      <legend><span class="num">3</span>About you</legend>
+      <div class="row">
+        <div class="f"><label for="first_name">First name</label><input id="first_name" autocomplete="given-name" required><p class="err">Enter your first name.</p></div>
+        <div class="f"><label for="last_name">Last name</label><input id="last_name" autocomplete="family-name" required><p class="err">Enter your last name.</p></div>
+      </div>
+      <p class="hint">Use the name on your government ID. It has to match for Live Scan and your CDPH 283B.</p>
+      <div class="row">
+        <div class="f"><label for="dob">Date of birth</label><input id="dob" type="date" autocomplete="bday" required><p class="hint" id="age-hint"></p><p class="err" id="dob-err">Enter your date of birth.</p></div>
+        <div class="f"><label for="gender">Gender</label><select id="gender"><option value="">Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></div>
+      </div>
+      <div class="guardian" id="guardian" hidden>
+        <p class="box-h">Parent or guardian</p>
+        <p class="hint">Students under 18 need a parent or legal guardian. They sign the consent and waiver forms before clinicals, and we'll contact them using these details.</p>
+        <div class="row">
+          <div class="f"><label for="guardian_name">Full name</label><input id="guardian_name" autocomplete="off"><p class="err">Enter their full name.</p></div>
+          <div class="f"><label for="guardian_relationship">Relationship to you</label><input id="guardian_relationship" placeholder="Mother, father, legal guardian" autocomplete="off"><p class="err">Enter how they're related to you.</p></div>
+        </div>
+        <div class="row">
+          <div class="f"><label for="guardian_phone">Their phone</label><input id="guardian_phone" type="tel" autocomplete="off"><p class="err">Enter their phone number.</p></div>
+          <div class="f"><label for="guardian_email">Their email</label><input id="guardian_email" type="email" autocomplete="off"><p class="err">Enter a valid email.</p></div>
+        </div>
+        <label class="check"><input type="checkbox" id="guardian_ok"><span>My parent or guardian knows I'm registering and agrees to sign the consent and waiver forms.</span></label>
+        <p class="err" id="guardian_ok-err">Please confirm your parent or guardian agrees.</p>
+      </div>
+      <label class="check"><input type="checkbox" id="has_ssn"><span>I have a Tax ID (ITIN) or Social Security Number (SSN).</span></label>
+      <p class="hint">Required for your CNA certification application and clinical placement. Don't type the number here. The school will ask for it securely later.</p>
+      <p class="err" id="has_ssn-err">A Tax ID or SSN is required to enroll. Please confirm you have one.</p>
+    </fieldset>
+
+    <fieldset class="step">
+      <legend><span class="num">4</span>How we reach you</legend>
+      <div class="row">
+        <div class="f"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required><p class="hint" id="email-fix" hidden></p><p class="err">Enter a valid email address.</p></div>
+        <div class="f"><label for="phone">Mobile phone</label><input id="phone" type="tel" autocomplete="tel" placeholder="(408) 555-0123" required><p class="err">Enter a valid phone number.</p></div>
+      </div>
+      <div class="f"><label for="address">Home address</label><input id="address" autocomplete="street-address" placeholder="Street, city, state, ZIP" required><p class="err">Enter your street, city, state and ZIP.</p></div>
+      <div class="f"><label for="referral">How did you hear about CAL ACE?</label>
+        <select id="referral"><option value="">Choose one</option><option>Friend</option><option>Family member</option><option>Google search</option><option>Yelp</option><option>Facebook / Instagram</option><option>TikTok</option><option>Flyer / poster</option><option>Current or former student</option><option>Walk-in / drove by</option><option>Other</option></select></div>
+    </fieldset>
+
+    <fieldset class="step">
+      <legend><span class="num">5</span>Emergency contact</legend>
       <div class="row">
         <div class="f"><label for="emergency_name">Contact name</label><input id="emergency_name" autocomplete="off" required><p class="err">Enter an emergency contact name.</p></div>
         <div class="f"><label for="emergency_phone">Contact phone</label><input id="emergency_phone" type="tel" autocomplete="off" required><p class="err">Enter their phone number.</p></div>
@@ -141,7 +158,7 @@
     </fieldset>
 
     <fieldset class="step">
-      <legend><span class="num">5</span>Your student account</legend>
+      <legend><span class="num">6</span>Your student account</legend>
       <div class="row">
         <div class="f"><label for="password">Create a password</label><div class="pw"><input id="password" type="password" autocomplete="new-password" minlength="8" required><button type="button" class="pw-eye" data-eye="password" aria-label="Show password">Show</button></div><p class="err">Use at least 8 characters.</p></div>
         <div class="f"><label for="password2">Confirm password</label><input id="password2" type="password" autocomplete="new-password" required><p class="err">The passwords don't match.</p></div>
@@ -150,7 +167,7 @@
     </fieldset>
 
     <fieldset class="step">
-      <legend><span class="num">6</span>Registration fee</legend>
+      <legend><span class="num">7</span>Registration fee</legend>
       <p class="regfee" id="f-fee">Choose your class to see your registration fee.</p>
       <div class="f promo-f"><label for="promo_code">Promo code <small>optional</small></label>
         <div class="promo-row"><input id="promo_code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30" placeholder="Enter your code"><button type="button" class="btn ghost" id="promo-apply">Apply</button></div>
@@ -162,12 +179,13 @@
       <button type="submit" class="btn primary big" id="submit">Continue to the reading &amp; math check</button>
       <p class="hint">Next is a short reading and basic math check (16 questions, about 3 minutes). It isn't pass or fail; it helps us support you. Registering holds a place on the roster. It isn't payment or final admission: the Registrar confirms your seat by email.</p>
     </div>
+    </div>
   </form>
 
   <aside class="card side" id="side" aria-live="polite">
     <p class="side-h">Your class</p>
     <dl class="sum">
-      <div><dt>Program</dt><dd id="s-prog">CNA Hybrid</dd></div>
+      <div><dt>Program</dt><dd id="s-prog">Not chosen</dd></div>
       <div><dt id="s-start-lbl">Start date</dt><dd id="s-start">Not chosen</dd></div>
       <div id="s-clin-row" hidden><dt>Clinicals start</dt><dd id="s-clin">Not chosen</dd></div>
       <div><dt>Schedule</dt><dd id="s-sched">Not chosen</dd></div>
@@ -193,6 +211,6 @@
 
 <footer class="foot">CAL ACE Nursing Academy · 1535 Landess Avenue, Unit 103, Milpitas, CA 95035 · <a href="mailto:calace@cna.school">calace@cna.school</a> · (408) 256-1347</footer>
 <script src="assets/config.js"></script>
-<script src="assets/register.js?v=20261213c"></script>
+<script src="assets/register-cna.js?v=20261214a"></script>
 </body>
 </html>

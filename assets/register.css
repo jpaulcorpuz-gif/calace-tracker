@@ -44,7 +44,7 @@ h1 em{font-style:normal;color:var(--accent-deep)}
 .form{padding:8px 26px 26px;min-width:0}
 .step{border:0;margin:0;padding:22px 0;border-bottom:1px solid var(--soft);min-width:0}
 .step legend{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:800;color:var(--ink-green);padding:0;margin-bottom:14px;float:left;width:100%}
-.step legend+*{clear:both}
+.step legend~*{clear:both}
 .num{width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:800;flex:none}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .f{display:flex;flex-direction:column;gap:5px;margin-bottom:14px;min-width:0}
@@ -247,3 +247,17 @@ input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 
 .promo-ok{margin-top:10px;padding:12px 14px;border:1.5px solid var(--mint-line);border-radius:12px;background:var(--sheet);font-size:14px}
 .promo-ok p{margin:0}.promo-ok p+p,.promo-ok ul+p{margin-top:6px}.promo-ok b{color:var(--ink-green)}
 .promo-ok ul{margin:8px 0 0;padding-left:20px}.promo-ok li+li{margin-top:3px}
+
+/* Separate Hybrid and In-Person registration: switch link, resume line, and the Confirm your class step */
+.switch,.resume{margin:0;font-size:14px;color:var(--muted)}
+.resume{margin-top:6px}.resume a{font-weight:700}
+.switch button{border:0;background:none;padding:4px 2px;font-weight:800;color:var(--accent-deep);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.switch button:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:2px;border-radius:6px}
+.conf{border:1.5px solid var(--line);border-radius:16px;padding:16px 18px}
+.conf.is-ok{border-color:var(--accent)}
+.conf-fee{margin:14px 0 10px;padding:12px 14px;border-radius:12px;background:var(--mint);color:var(--ink-green);font-size:14.5px}
+.hint.exam b{color:var(--ink)}
+.conf-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
+.conf-ok{margin:12px 0 0;font-weight:700;color:var(--ink-green)}
+.banner a{color:inherit}
+@media (max-width:560px){.conf{padding:14px}.conf-acts .btn{width:100%}}
