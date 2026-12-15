@@ -1505,10 +1505,11 @@ const AUTO_EMAILS = {
   welcome: { when: "When a student's first payment is recorded" },
   start_reminder: { when: "Days before the student's start date", days: true },
   missing_reqs: { when: "To paid students still missing requirements, days before their start date", days: true },
-  cert_283b: { when: "When an admin releases the student's Final 283B in strmera" }
+  cert_283b: { when: "When an admin releases the student's Final 283B in strmera" },
+  new_copy: { when: "Right away, each time staff ask for a new copy of a Live Scan, TB test or Physical exam", fields: [["document", "Document name"], ["reason", "Reason staff typed"]], sample: { document: "TB test", reason: "The page is blurry and the results can't be read." } }
 };
 const PROFILE_EMAILS = [["packet", "Packet"], ["welcome_letter", "Welcome Letter"]];   // buttons in the student profile
-const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b"];
+const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b", "new_copy"];
 const EMAIL_FIELDS = [["first_name", "First name"], ["last_name", "Last name"], ["program", "Program"], ["start_date", "Start date"], ["schedule", "Weekday/weekend"],
   ["site", "Clinical site"], ["registration", "Registration fee"], ["balance", "Balance owed"], ["missing_requirements", "Missing requirements"], ["email", "Student email"], ["phone", "Student phone"], ["staff_name", "Your name"],
   ["full_name", "Full name"], ["clinical_preference", "Clinical schedule (Weekday/Weekend)"], ["clinical_location", "Clinical location"], ["docs_due", "Documents due (6 days after start)"], ["onboarding_link", "Onboarding link"], ["minor_waiver_section", "Minor Waiver item (only for students under 18)"], ["end_date", "End date"], ["classroom_link", "Google Classroom link (per class)"], ["class_code", "Google Classroom class code (per class)"], ["classroom_section", "Google Classroom box (link + code, per class)"]];
@@ -1562,8 +1563,8 @@ function classroomHtml(s, html) {
   return `<div style="background:#E8F0FE;border-left:4px solid #1A73E8;border-radius:8px;padding:12px 16px;margin:16px 0">
 <p style="margin:0 0 8px;font-weight:700;color:#174EA6">YOUR GOOGLE CLASSROOM</p>${rows}</div>`;
 }
-function fillEmail(text, s, html) {
-  const v = emailValues(s);
+function fillEmail(text, s, html, extra) {   // extra: values only this email has, such as {reason}
+  const v = { ...emailValues(s), ...extra };
   return String(text || "").replace(/\{(\w+)\}/g, (m, k) => {
     if (k === "minor_waiver_section") return !s ? m : isMinor(s) ? (html ? MINOR_WAIVER_HTML : "Sign the Minor Waiver form: " + MINOR_WAIVER_URL) : "";
     if (k === "classroom_section") return !s ? m : classroomHtml(s, html);
@@ -1890,7 +1891,7 @@ function wireLetterPanel(s, onSaved) {
 }
 
 /* Rich text editor: fonts, sizes, bold/italic/underline, colour, lists, links, pasted or picked images, attachments. */
-function editorHtml(id, html, atts) {
+function editorHtml(id, html, atts, fields) {
   return `<div class="rte" id="${id}">
     <div class="rte-bar" role="toolbar" aria-label="Formatting">
       <select data-cmd="fontName" aria-label="Font"><option value="">Font</option>${FONTS.map(f => `<option value="${f}" style="font-family:${f}">${f}</option>`).join("")}</select>
@@ -1900,7 +1901,7 @@ function editorHtml(id, html, atts) {
       <button type="button" data-cmd="insertUnorderedList" aria-label="Bulleted list">• List</button><button type="button" data-cmd="insertOrderedList" aria-label="Numbered list">1. List</button>
       <button type="button" data-cmd="link" aria-label="Add link">Link</button>
       <button type="button" data-cmd="image" aria-label="Insert image">Image</button><button type="button" data-cmd="attach" aria-label="Attach file">Attach</button>
-      <select data-cmd="field" aria-label="Insert a field"><option value="">Insert field</option>${EMAIL_FIELDS.map(([k, l]) => `<option value="{${k}}">${l}</option>`).join("")}</select>
+      <select data-cmd="field" aria-label="Insert a field"><option value="">Insert field</option>${(fields || []).concat(EMAIL_FIELDS).map(([k, l]) => `<option value="{${k}}">${l}</option>`).join("")}</select>
       <button type="button" data-cmd="removeFormat" aria-label="Clear formatting">Clear</button>
       <input type="file" class="rte-img" accept="image/*" hidden><input type="file" class="rte-file" multiple hidden>
     </div>
@@ -2227,7 +2228,7 @@ function openTemplate(id, opts) {
       <p class="small-note">Checked every 15 minutes; each student gets this email at most once. Start-date and end-date emails go out on that exact day. Sign-up and payment emails only go to students who sign up or pay after you switch this email on. Withdrawn and dropped students are skipped. New automatic emails start <b>off</b>: switch them on in the list when ready.</p></section>` : ""}
       <section><div class="fg">
       ${field("t-name", "Template name", t.name, "text", "w")}${field("t-subject", "Subject", t.subject, "text", "w")}</div>
-      <div class="f w" style="margin-top:10px"><label>Message</label>${editorHtml("t-ed", t.body_html, t.attachments)}</div>
+      <div class="f w" style="margin-top:10px"><label>Message</label>${editorHtml("t-ed", t.body_html, t.attachments, auto && auto.fields)}</div>
       <p class="small-note">Use <b>Insert field</b> to add details that are filled in for each student, such as {first_name} or {start_date}. Paste images straight into the message, or use Image. Attachments are stored with the template.</p></section>
       <section><h3>Preview <small>with a sample student</small></h3><div class="tpl-preview" id="t-prev"></div></section>
     </form>
@@ -2239,7 +2240,7 @@ function openTemplate(id, opts) {
   if (rule) { const sum = () => { $("r-sum").innerHTML = "<b>Sends:</b> " + esc(ruleText(readRule())); }; sum(); ["r-days", "r-event", "r-aud", "r-prog", "r-missing"].forEach(i => { $(i).addEventListener("input", sum); $(i).addEventListener("change", sum); }); }
   if (!edit) $("tf").querySelectorAll("input,textarea,select,button,[contenteditable]").forEach(x => { x.disabled = true; if (x.isContentEditable) x.contentEditable = "false"; });
   const sample = S.students.find(s => s.email && s.cohort_id) || S.students[0] || null;
-  const preview = () => { $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample))}</b></p>${clean(fillEmail(ed.html(), sample, true))}`; };
+  const preview = () => { $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample, false, auto && auto.sample))}</b></p>${clean(fillEmail(ed.html(), sample, true, auto && auto.sample))}`; };
   preview(); $("tf").addEventListener("input", preview); $("t-ed").addEventListener("keyup", preview);
   $("tf").addEventListener("submit", e => e.preventDefault());
   if ($("t-save")) $("t-save").onclick = async () => {
@@ -8850,11 +8851,22 @@ function reviewHtml(f) {
   return f.drive_file_id ? `<span class="doc__meta doc__okd">✓ ${f.reviewed_by ? "Approved" + by : "Ticked on upload, before reviews started"}${edit ? ` <button type="button" class="linkish-ink" data-docno="${f.id}">Ask for a new copy</button>` : ""}</span>` : "";
 }
 // Approving ticks the requirement and asking for a new copy unticks it: the database does both, this mirrors it on screen.
+// "Ask for a new copy" also emails the student, with the reason. Returns why it can't be emailed, or "" if it can.
+function newCopyBlock(s) {
+  const t = tplByKey("new_copy");
+  return s.withdrawn || s.dropped ? `the student is ${s.withdrawn ? "withdrawn" : "dropped"}` : !String(s.email || "").trim() ? "there's no email address on file"
+    : !t || !t.auto_on ? "the New copy needed email is switched off in Email Templates" : S.drive && S.drive.can_send === false ? "Gmail sending isn't connected" : "";
+}
+async function emailNewCopy(s, label, reason) {
+  const t = tplByKey("new_copy"), x = { document: label, reason };
+  const r = await mailCall("send", { messages: [{ to: s.email, subject: fillEmail(t.subject, s, false, x).replace(/\s+/g, " "), html: fillEmail(t.body_html, s, true, x), student_id: s.id, kind: "new_copy", template_id: t.id }], attachments: t.attachments || [] });
+  if (!r.sent) throw new Error((r.failed && r.failed[0] && r.failed[0].error) || "the email wasn't sent");
+}
 async function reviewFile(id, status) {
   const f = S.files.find(x => x.id === id), s = f && S.students.find(x => x.id === f.student_id); if (!s) return;
-  const label = docLabel(f.kind); let note = null;
+  const label = docLabel(f.kind), block = newCopyBlock(s); let note = null, err = "";
   if (status === "rejected") {
-    note = await askText({ title: `Ask ${s.first_name} for a new ${label}?`, text: `${label} will show as not done, and ${s.first_name} sees your reason in the Student Portal.`, label: "What's wrong with this copy?", placeholder: "For example: the page is blurry and the results can't be read", need: "Add a reason so the student knows what to fix.", ok: "Ask for a new copy" });
+    note = await askText({ title: `Ask ${s.first_name} for a new ${label}?`, text: `${label} will show as not done, and ${s.first_name} sees your reason in the Student Portal. ${block ? `No email will be sent: ${block}.` : `We'll also email it to ${s.email}.`}`, label: "What's wrong with this copy?", placeholder: "For example: the page is blurry and the results can't be read", need: "Add a reason so the student knows what to fix.", ok: "Ask for a new copy" });
     if (note == null) return;
   }
   docBusy[s.id + "|" + f.kind] = status === "approved" ? "Approving…" : "Saving…"; refreshDocs();
@@ -8864,10 +8876,17 @@ async function reviewFile(id, status) {
     if (error) throw error;
     if (!data) throw new Error("the student has replaced or removed this file. Reload to see the latest one.");
     upsertLocal(S.files, data); s[f.kind] = status === "approved"; const cb = $("r-" + f.kind); if (cb) cb.checked = s[f.kind];
-    toast(status === "approved" ? `${label} approved for ${s.first_name} ${s.last_name}. The requirement is now ticked.` : `${s.first_name} ${s.last_name} will see that a new ${label} is needed.`);
     render(); refreshNotif();
-  } catch (e) { docError(`Couldn't save the review: ${errText(e)}`); }
-  finally { delete docBusy[s.id + "|" + f.kind]; refreshDocs(); }
+    if (status === "approved") toast(`${label} approved for ${s.first_name} ${s.last_name}. The requirement is now ticked.`);
+    else if (block) toast(`${s.first_name} ${s.last_name} will see in the portal that a new ${label} is needed. Not emailed: ${block}.`);
+    else {
+      docBusy[s.id + "|" + f.kind] = "Emailing the student…"; refreshDocs();
+      try { await emailNewCopy(s, label, note); toast(`New ${label} requested. ${s.first_name} ${s.last_name} was emailed at ${s.email}.`); }
+      catch (e) { err = `The request is saved and shows in the portal, but the email to ${s.first_name} wasn't sent: ${(e && e.message) || "unknown error"}`; }   // the review itself is already saved
+    }
+  } catch (e) { err = `Couldn't save the review: ${errText(e)}`; }
+  delete docBusy[s.id + "|" + f.kind]; refreshDocs();
+  if (err) docError(err);   // last, because redrawing the documents clears the message
 }
 function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS.concat([COVID_DOC]), kind); }
 function refresh283b() {
