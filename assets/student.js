@@ -145,6 +145,7 @@
     // Withdrawn or dropped students don't get the Attendance, LMS or Chat tabs.
     const tabs = TABS.filter(([k]) => ((k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn)) && (k !== "room" || ROOM));
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
+    if (CHAT.dock) CHAT.dock.show(TAB !== "chat");   // the full page replaces the corner box
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
     app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "chat" && CHAT.n ? `<i class="dot">${CHAT.n}</i>` : k === "inbox" && MAIL.n ? `<i class="dot">${MAIL.n}</i>` : ""}</button>`).join("")}</nav>
@@ -168,6 +169,8 @@
       let d = b.querySelector(".dot"); if (!n) { if (d) d.remove(); return; }
       if (!d) { d = document.createElement("i"); d.className = "dot"; b.appendChild(d); } d.textContent = n;
     } });
+    // The corner chat box, on every tab except Chat itself. Not in staff view, where Chat is off.
+    if (!sv && CalaceChat.dock) { const el = document.createElement("div"); document.body.appendChild(el); CHAT.dock = CalaceChat.dock(el, { toast, openFull: () => go("chat") }); CHAT.dock.show(TAB !== "chat"); }
   }
   function chat() {
     pane(`<div class="chat-host" id="chat-host"></div>`);

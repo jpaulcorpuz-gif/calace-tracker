@@ -439,3 +439,9 @@ button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px
 .req.redo{border-color:color-mix(in srgb,var(--bad) 40%,transparent);background:color-mix(in srgb,var(--bad-soft) 55%,var(--sheet))}
 .req.redo .st-ic{border-color:var(--bad);color:var(--bad);font-weight:800}
 .req .req-b .pill{display:inline-block;font-size:11.5px;padding:2px 9px;margin:0 0 0 6px;vertical-align:1px}
+/* the corner chat box (assets/chat.css) in this page's colours */
+.chat-dock{z-index:30;--teal-deep:var(--accent);--on-accent:#fff;--on-solid:#fff;--hold:var(--bad);--navy:var(--ink)}
+.chat-dock .cd-box{box-shadow:0 24px 60px -18px rgba(8,50,45,.4)}
+body:has(.qz-take) .chat-dock{display:none}   /* no chat while taking a quiz */
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .chat-dock{--on-accent:#06211D;--on-solid:#06211D}}
+@media (max-width:860px){.foot{padding-bottom:92px}}

@@ -130,7 +130,7 @@
   .chx-bw{max-width:82%}.chx-acts{position:absolute;top:-30px;right:0;background:var(--bg);border:1px solid var(--bd);border-radius:10px;opacity:0;pointer-events:none}
   .chx-m:not(.mine) .chx-acts{right:auto;left:40px}.chx-m.sel .chx-acts{opacity:1;pointer-events:auto}.chx-m:hover .chx-acts{opacity:0}.chx-m.sel:hover .chx-acts{opacity:1}
 }
-/* the corner chat box in the tracker (staff) */
+/* the corner chat box (tracker and Student Portal) */
 .chat-dock{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:19;font-family:var(--f-ui)}
 .chat-dock[hidden],.cd-box[hidden],.cd-n[hidden]{display:none}
 body:has(#selbar:not([hidden])) .chat-dock{bottom:calc(84px + env(safe-area-inset-bottom,0px))}

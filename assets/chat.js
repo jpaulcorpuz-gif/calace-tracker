@@ -4,8 +4,8 @@
    is decided by the database (migration 50); this file only shows it.
      CalaceChat.init({ sb, onUnread(n), readOnly })   once, after sign-in (readOnly: a reason Chat is off here)
      CalaceChat.mount(el) / CalaceChat.unmount()       show it in a page, and when the page goes away
-     CalaceChat.mount(el, true)                         the small corner box in the tracker: one column
-     CalaceChat.sound(on)                               staff: read or set the new-message sound for this browser
+     CalaceChat.dock(el, { toast, openFull })           the corner button and chat box; returns { show(on) } for pages without it
+     CalaceChat.sound(on)                               read or set the new-message sound for this browser
      CalaceChat.openSupport(studentId)                  staff: open a student's School Support thread */
 (function () {
   "use strict";
@@ -32,7 +32,7 @@
   const ic = (n, c) => `<svg class="${c || "chx-ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ""}</svg>`;
   const C = { sb: null, me: null, staff: false, err: "", readOnly: "", started: false, ready: false, inbox: [], el: null, view: "all", q: "",
     open: null, msgs: [], more: false, people: new Map(), roster: [], reply: null, edit: null, drafts: new Map(), roomCh: null, online: new Set(),
-    typing: new Map(), info: false, find: "", found: null, reports: [], repNames: new Map(), onUnread: null, live: null, timers: {}, sel: null, lastTyping: 0, compact: false };
+    typing: new Map(), info: false, find: "", found: null, reports: [], repNames: new Map(), onUnread: null, live: null, timers: {}, sel: null, lastTyping: 0, compact: false, unreadN: 0 };
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const soon = (k, fn, ms) => { clearTimeout(C.timers[k]); C.timers[k] = setTimeout(fn, ms); };
@@ -67,17 +67,15 @@
     catch (e) { C.err = /does not exist|schema cache|could not find/i.test(e.message) ? "Chat isn't turned on yet. An admin needs to run the Chat SQL in Supabase." : e.message; render(); return; }
     try { await loadInbox(); } catch (e) { C.err = e.message; render(); return; }
     live(); C.ready = true; render();
-    if (C.staff) {
-      ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, unlockSound, true));
-      // Browsers slow down hidden tabs and can drop the live connection, so check the inbox now and then while hidden.
-      setInterval(() => { if (document.visibilityState === "hidden") loadInbox().catch(() => {}); }, 60e3);
-    }
+    ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, unlockSound, true));
+    // Browsers slow down hidden tabs and can drop the live connection, so check the inbox now and then while hidden.
+    setInterval(() => { if (document.visibilityState === "hidden") loadInbox().catch(() => {}); }, C.staff ? 60e3 : 180e3);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (C.open) markRead(); soon("inbox", loadInbox, 300); } });
   }
   async function loadInbox() {
     const list = await rpc("chat_inbox"), before = C.inbox; C.inbox = Array.isArray(list) ? list : [];
-    // A student message that didn't arrive live: a first message to School Support, or one sent while disconnected.
-    if (C.staff && C.ready && C.inbox.some(c => !c.muted && fromStudent(c) && !watching(c.id) && (+c.unread || 0) > (+(before.find(x => x.id === c.id) || {}).unread || 0))) chime();
+    // A message from the other side (student or staff) that didn't arrive live: a first message to School Support, or one sent while disconnected.
+    if (C.ready && C.inbox.some(c => !c.muted && fromOther(c) && !watching(c.id) && (+c.unread || 0) > (+(before.find(x => x.id === c.id) || {}).unread || 0))) chime();
     if (C.open) { const c = C.inbox.find(x => x.id === C.open.id); if (c) C.open = { ...C.open, title: c.title, locked: c.locked, muted: c.muted }; }
     if (C.staff) await loadReports();
     badge(); renderList(); if (C.view === "reports") renderMain(); else { renderHead(); renderCompose(true); }
@@ -90,7 +88,7 @@
   }
   function badge() {
     const n = C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) + (C.staff ? C.reports.length : 0);
-    if (C.onUnread) try { C.onUnread(n); } catch (e) {}
+    C.unreadN = n; dockBadge(); if (C.onUnread) try { C.onUnread(n); } catch (e) {}
   }
   function live() {
     const ch = C.sb.channel("chat-live-" + C.me.id)
@@ -102,23 +100,26 @@
     ch.subscribe(st => { if (st === "SUBSCRIBED" && C.ready) soon("inbox", () => loadInbox().catch(() => {}), 300); });
     C.live = ch;
   }
-  const shown = () => !!(C.el && C.el.isConnected && document.visibilityState === "visible");
+  const shown = () => !!(C.el && C.el.getClientRects().length && document.visibilityState === "visible");
   // Is this chat on screen right now, in the window being used?
   const watching = id => !!(C.open && C.open.id === id && shown() && document.hasFocus());
-  // Did a student write last? Only for support and direct chats (a support chat is titled "Support · <student>").
-  const fromStudent = c => c.kind === "dm" ? !!(c.other && c.other.kind === "student" && c.last_sender === c.title) : c.kind === "support" && !!c.last_sender && String(c.title || "").endsWith("· " + c.last_sender);
-  async function senderOf(id) {
+  // Did the other side write last (a student for staff, staff for a student)? Only for support and direct chats
+  // (staff see a support chat as "Support · <student>").
+  const fromOther = c => c.kind === "dm" ? !!(c.other && c.other.kind !== C.me.kind && c.last_sender === c.title)
+    : c.kind === "support" && !!c.last_sender && (C.staff ? String(c.title || "").endsWith("· " + c.last_sender) : c.last_sender !== C.me.name);
+  async function senderOf(id, conv) {
     const p = C.repNames.get(id) || C.people.get(id); if (p) return p;
+    if (!C.staff) return conv.kind === "support" ? { kind: "staff" } : conv.kind === "dm" ? { kind: (conv.other || {}).kind, name: conv.title } : {};   // students can't look people up
     const { data } = await C.sb.from("chat_people").select("id, name, kind").eq("id", id).maybeSingle();
     if (data) C.repNames.set(id, data);
     return data || {};
   }
-  // Staff: a clear chime for a student's message, the short beep for a colleague's.
-  async function staffAlert(m, conv, seen) {
-    let p = {}; try { p = await senderOf(m.sender_id); } catch (e) {}
+  // A clear chime between students and staff; the short beep for a colleague or a classmate.
+  async function alertFor(m, conv, seen) {
+    let p = {}; try { p = await senderOf(m.sender_id, conv); } catch (e) {}
     if (p.name && conv.last_at === m.created_at) { conv.last_sender = p.name; renderList(); }
     if (conv.muted || !(conv.joined || conv.kind === "support")) return;
-    if (p.kind === "student") { if (!watching(conv.id)) chime(); } else if (!seen) ding();
+    if (p.kind && p.kind !== C.me.kind) { if (!watching(conv.id)) chime(); } else if (!seen) ding();
   }
   function onMessage(m, isNew) {
     if (!m || !m.id) return;
@@ -135,8 +136,8 @@
     if (!conv) { if (isNew) soon("inbox", () => loadInbox().catch(() => {}), 500); return; }
     if (isNew) {
       conv.last_at = m.created_at; conv.last_text = m.sticker ? "Sticker" : m.body.slice(0, 140); conv.last_sender = m.sender_id === C.me.id ? C.me.name : nameOf(m.sender_id); conv.has_messages = true;
-      if (m.sender_id !== C.me.id && !(here && shown()) && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; if (!conv.muted && !C.staff) ding(); }
-      if (C.staff && m.sender_id !== C.me.id) staffAlert(m, conv, here && shown());
+      if (m.sender_id !== C.me.id && !(here && shown()) && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; }
+      if (m.sender_id !== C.me.id) alertFor(m, conv, here && shown());
       C.inbox.sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
     }
     badge(); renderList();
@@ -167,7 +168,7 @@
     });
     return true;
   }
-  function ding() { if (C.staff && !sound()) return; try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.value = 0.04; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.12); } catch (e) {} }
+  function ding() { if (!sound()) return; try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.value = 0.04; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.12); } catch (e) {} }
 
   // ---------------------------------------------------------------- show it
   function mount(el, compact) {
@@ -415,6 +416,46 @@
     try { const id = await rpc("chat_support_for", { p_student: studentId }); await loadInbox(); C.view = "all"; await openConv(id); } catch (e) { note(e.message); }
   }
 
+  // ---------------------------------------------------------------- the corner box
+  // A round button with the unread count that opens Chat in a small panel. Only one Chat can be on screen at a time,
+  // so the app hides it (show(false)) on its full Chat page.
+  let dk = null;
+  const dsvg = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  function dock(el, o) {
+    if (dk) return dk.api;
+    dk = { el, open: false, o: o || {} };
+    el.classList.add("chat-dock");
+    el.innerHTML = `<section class="cd-box" id="cd-box" role="dialog" aria-label="Chat" hidden>
+        <header class="cd-top"><b>Chat</b><button type="button" id="cd-sound"></button><button type="button" id="cd-full" title="Open the full Chat page" aria-label="Open the full Chat page">${dsvg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>')}</button><button type="button" id="cd-x" title="Close" aria-label="Close chat">${dsvg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></header>
+        <div class="cd-host" id="cd-host"></div></section>
+      <button type="button" class="cd-fab" id="cd-fab" aria-expanded="false" aria-controls="cd-box">${dsvg('<path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 20l1.6-4.4A7.5 7.5 0 1 1 20 11.5z"/><path d="M9 11.5h.01M12.5 11.5h.01M16 11.5h.01"/>')}<span class="cd-n" id="cd-n" hidden></span></button>`;
+    const close = () => { setDock(false); $("cd-fab").focus(); };
+    $("cd-fab").onclick = () => setDock(!dk.open);
+    $("cd-x").onclick = close;
+    $("cd-full").onclick = () => { setDock(false); dk.o.openFull(); };
+    $("cd-sound").onclick = () => { const on = !sound(); sound(on); dockSound(); if (on) { unlockSound(); chime(true); } if (dk.o.toast) dk.o.toast(on ? "Chat sound is on." : "Chat sound is off in this browser."); };
+    $("cd-box").onkeydown = e => { if (e.key !== "Escape" || e.defaultPrevented) return; e.preventDefault(); e.stopPropagation(); close(); };
+    dockSound(); dockBadge(); el.hidden = false;
+    dk.api = { show(on) { if (!on) setDock(false); el.hidden = !on; } };
+    return dk.api;
+  }
+  function dockSound() {
+    const b = $("cd-sound"), on = sound(), l = on ? "Turn the chat sound off" : "Turn the chat sound on";
+    b.title = l; b.setAttribute("aria-label", l);
+    b.innerHTML = dsvg('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/>' + (on ? '<path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'));
+  }
+  function dockBadge() {
+    if (!dk) return; const b = $("cd-n"), f = $("cd-fab"), n = C.unreadN;
+    b.hidden = !n || dk.open; b.textContent = n > 99 ? "99+" : n;
+    f.setAttribute("aria-label", dk.open ? "Close chat" : n ? `Open chat, ${n} unread` : "Open chat"); f.title = dk.open ? "Close chat" : "Chat";
+  }
+  function setDock(on) {
+    if (!dk || on === dk.open) return;
+    dk.open = on; $("cd-box").hidden = !on; $("cd-fab").setAttribute("aria-expanded", String(on));
+    if (on) mount($("cd-host"), true); else { unmount(); $("cd-host").innerHTML = ""; }
+    dockBadge();
+  }
+
   // ---------------------------------------------------------------- small pop-ups
   function closePop() { const p = document.querySelector(".chx-pop"); if (p) p.remove(); document.removeEventListener("mousedown", popAway, true); document.removeEventListener("keydown", popKey, true); }
   function popAway(e) { if (!e.target.closest(".chx-pop") && !e.target.closest("[data-x=emoji],[data-x=sticker],[data-act]")) closePop(); }
@@ -528,5 +569,5 @@
     };
   }
 
-  window.CalaceChat = { init, mount, unmount, openSupport, sound, testSound: () => { unlockSound(); return chime(true); }, unread: () => C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) };
+  window.CalaceChat = { init, mount, unmount, openSupport, sound, dock, unread: () => C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) };
 })();
