@@ -611,7 +611,7 @@ async function everyRow(table: string, select: string, filter?: (q: any) => any)
 async function gmailSend(to: string, subject: string, html: string) {
   const g = await gmailToken(); if (!g) throw new Error("No Gmail sending account is connected.");
   const raw = [`From: =?UTF-8?B?${b64("CAL ACE Nursing Academy")}?= <${g.account}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`, "MIME-Version: 1.0",
-    "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html)].join("\r\n");
+    "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(html).replace(/.{76}/g, "$&\r\n")].join("\r\n");
   const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${g.value}`, "Content-Type": "application/json" },
     body: JSON.stringify({ raw: b64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }) });
   if (!r.ok) throw new Error("Gmail " + r.status);
@@ -631,6 +631,20 @@ const dayDiff = (a: string, b: string) => Math.round((Date.parse(a + "T12:00:00Z
 function reminderText(s: Record<string, any>, r: { label: string; open: number; due: string }, off: number) {
   const when = off < 0 ? `is due ${longDate(r.due)}` : off === 0 ? `is due today (${longDate(r.due)})` : `was due ${longDate(r.due)} and is now past due`;
   return `Hi ${s.first_name}, this is CAL ACE Nursing Academy. Your ${r.label.toLowerCase()} of ${money(r.open)} ${when}. You can pay in your Student Portal: ${PORTAL} (Billing). Already paid? Thank you, please ignore this message.`;
+}
+// Reminder emails use the templates staff edit in Email Templates. If one is missing or blank, the standard wording is sent.
+type Tpl = { auto_key: string; subject: string | null; body_html: string | null; auto_on: boolean };
+const reminderKey = (off: number) => off < 0 ? "pay_reminder_before" : off === 0 ? "pay_reminder_today" : "pay_reminder_past";
+function reminderEmail(t: Tpl | undefined, s: Record<string, any>, r: { label: string; open: number; due: string }, off: number) {
+  const h = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+  const v: Record<string, string> = { first_name: s.first_name ?? "", last_name: s.last_name ?? "", full_name: [s.first_name, s.last_name].filter(Boolean).join(" "), installment: r.label, amount: money(r.open), due_date: longDate(r.due) };
+  // In the message the installment reads as part of a sentence ("your registration of $200.00"); unknown fields become empty.
+  const fill = (x: string, html: boolean) => x.replace(/\{(\w+)\}/g, (_m, k) => html ? h(k === "installment" ? v[k].toLowerCase() : v[k]) : v[k] ?? "");
+  const body = t?.body_html ?? "", written = /<img/i.test(body) || !!body.replace(/<[^>]+>|&nbsp;/g, "").trim();
+  return {
+    subject: t?.subject?.trim() ? fill(t.subject, false).replace(/\s+/g, " ").trim() : off > 0 ? `Past due: ${r.label} - CAL ACE Nursing Academy` : `Payment reminder: ${r.label} due ${longDate(r.due)}`,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c">${written ? fill(body, true) : `<p>${h(reminderText(s, r, off)).replace(PORTAL, `<a href="${PORTAL}">${PORTAL}</a>`)}</p><p>CAL ACE Nursing Academy<br>(408) 256-1347</p>`}</div>`,
+  };
 }
 async function remindersRun(req: Request) {
   const tok = req.headers.get("x-job-token"), d = await req.json().catch(() => ({}));
@@ -654,17 +668,18 @@ async function remindersRun(req: Request) {
     if (a.balance <= 0) continue;
     for (const r of a.sch) { if (r.open <= 0 || !r.due || r.status === "pending") continue; const off = dayDiff(t, r.due); if (offsets.includes(off)) due.push({ s, r: { k: r.k, label: r.label, open: r.open, due: r.due }, off }); }
   }
-  const channels = (s: Record<string, any>) => [...(R.email !== false && s.email ? ["email"] : []), ...(R.sms && QUO_KEY && e164(s.phone) ? ["sms"] : [])];
-  if (dry) return json(req, { date: t, enabled: !!R.enabled, preview: due.slice(0, 300).map(x => ({ student_id: x.s.id, name: `${x.s.last_name}, ${x.s.first_name}`, label: x.r.label, amount: x.r.open, due: x.r.due, offset: x.off, channels: channels(x.s) })), total: due.length });
+  const { data: tplRows } = await db.from("email_templates").select("auto_key, subject, body_html, auto_on").in("auto_key", ["pay_reminder_before", "pay_reminder_today", "pay_reminder_past"]);
+  const tpls = new Map((tplRows ?? []).map(x => [x.auto_key as string, x as Tpl]));
+  // Each reminder email can be switched off in Email Templates; texts follow only the billing setting.
+  const channels = (s: Record<string, any>, off: number) => [...(R.email !== false && s.email && tpls.get(reminderKey(off))?.auto_on !== false ? ["email"] : []), ...(R.sms && QUO_KEY && e164(s.phone) ? ["sms"] : [])];
+  if (dry) return json(req, { date: t, enabled: !!R.enabled, preview: due.slice(0, 300).map(x => ({ student_id: x.s.id, name: `${x.s.last_name}, ${x.s.first_name}`, label: x.r.label, amount: x.r.open, due: x.r.due, offset: x.off, channels: channels(x.s, x.off) })), total: due.length });
   let sent = 0, failed = 0;
-  for (const x of due.slice(0, 300)) for (const ch of channels(x.s)) {
+  for (const x of due.slice(0, 300)) for (const ch of channels(x.s, x.off)) {
     const { data: row, error } = await db.from("billing_reminders").insert({ student_id: x.s.id, stage: x.r.k, due_date: x.r.due, offset_days: x.off, channel: ch, amount: x.r.open }).select("id").maybeSingle();
     if (error || !row) continue;   // already sent for this installment, date, timing and channel
-    const text = reminderText(x.s, x.r, x.off);
     try {
-      if (ch === "email") await gmailSend(x.s.email, x.off > 0 ? `Past due: ${x.r.label} - CAL ACE Nursing Academy` : `Payment reminder: ${x.r.label} due ${longDate(x.r.due)}`,
-        `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2a3c"><p>${text.replace(PORTAL, `<a href="${PORTAL}">${PORTAL}</a>`)}</p><p>CAL ACE Nursing Academy<br>(408) 256-0763</p></div>`);
-      else await quoSend(x.s, text);
+      if (ch === "email") { const m = reminderEmail(tpls.get(reminderKey(x.off)), x.s, x.r, x.off); await gmailSend(x.s.email, m.subject, m.html); }
+      else await quoSend(x.s, reminderText(x.s, x.r, x.off));
       sent++;
     } catch (e) { failed++; await db.from("billing_reminders").update({ status: "failed", detail: String((e as Error).message).slice(0, 200) }).eq("id", row.id); }
   }

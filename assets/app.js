@@ -1508,8 +1508,15 @@ const AUTO_EMAILS = {
   cert_283b: { when: "When an admin releases the student's Final 283B in strmera" },
   new_copy: { when: "Right away, each time staff ask for a new copy of a Live Scan, TB test or Physical exam", fields: [["document", "Document name"], ["reason", "Reason staff typed"]], sample: { document: "TB test", reason: "The page is blurry and the results can't be read." } }
 };
+// Payment reminders: the billing function fills these in, with only these fields and no attachments. Days are chosen in Billing settings.
+const PAY_FIELDS = [["installment", "Installment (for example Registration)"], ["amount", "Amount due"], ["due_date", "Due date"], ["first_name", "First name"], ["last_name", "Last name"], ["full_name", "Full name"]];
+[["pay_reminder_before", "At 8:00 AM, before a payment is due", "December 15", o => o < 0], ["pay_reminder_today", "At 8:00 AM, on the day a payment is due", "December 15", o => o === 0], ["pay_reminder_past", "At 8:00 AM, after a payment's due date has passed", "December 12", o => o > 0]].forEach(([k, when, due, mine]) => {
+  AUTO_EMAILS[k] = { when, fields: PAY_FIELDS, only: true, sample: { installment: "Registration", amount: "$200.00", due_date: due }, sampleBody: { installment: "registration", amount: "$200.00", due_date: due },
+    note: () => { const R = billCfg().reminders || {}, d = (R.offsets || [-7, -3, 0, 3]).map(Number).filter(mine).sort((a, b) => a - b);
+      return !R.enabled || R.email === false ? "Not sending: payment reminder emails are off in Billing settings" : !d.length ? "Not sending: no days are chosen for this in Billing settings" : d[0] === 0 ? "" : "Sent " + d.map(o => Math.abs(o)).join(" and ") + (d[0] < 0 ? " days before" : " days after"); } };
+});
 const PROFILE_EMAILS = [["packet", "Packet"], ["welcome_letter", "Welcome Letter"]];   // buttons in the student profile
-const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b", "new_copy"];
+const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b", "new_copy", "pay_reminder_before", "pay_reminder_today", "pay_reminder_past"];
 const EMAIL_FIELDS = [["first_name", "First name"], ["last_name", "Last name"], ["program", "Program"], ["start_date", "Start date"], ["schedule", "Weekday/weekend"],
   ["site", "Clinical site"], ["registration", "Registration fee"], ["balance", "Balance owed"], ["missing_requirements", "Missing requirements"], ["email", "Student email"], ["phone", "Student phone"], ["staff_name", "Your name"],
   ["full_name", "Full name"], ["clinical_preference", "Clinical schedule (Weekday/Weekend)"], ["clinical_location", "Clinical location"], ["docs_due", "Documents due (6 days after start)"], ["onboarding_link", "Onboarding link"], ["minor_waiver_section", "Minor Waiver item (only for students under 18)"], ["end_date", "End date"], ["classroom_link", "Google Classroom link (per class)"], ["class_code", "Google Classroom class code (per class)"], ["classroom_section", "Google Classroom box (link + code, per class)"]];
@@ -1891,7 +1898,7 @@ function wireLetterPanel(s, onSaved) {
 }
 
 /* Rich text editor: fonts, sizes, bold/italic/underline, colour, lists, links, pasted or picked images, attachments. */
-function editorHtml(id, html, atts, fields) {
+function editorHtml(id, html, atts, fields, only) {   // only: just these fields, and no attachments
   return `<div class="rte" id="${id}">
     <div class="rte-bar" role="toolbar" aria-label="Formatting">
       <select data-cmd="fontName" aria-label="Font"><option value="">Font</option>${FONTS.map(f => `<option value="${f}" style="font-family:${f}">${f}</option>`).join("")}</select>
@@ -1900,8 +1907,8 @@ function editorHtml(id, html, atts, fields) {
       <label class="rte-color" title="Text colour"><span>A</span><input type="color" data-cmd="foreColor" value="#1e252d" aria-label="Text colour"></label>
       <button type="button" data-cmd="insertUnorderedList" aria-label="Bulleted list">• List</button><button type="button" data-cmd="insertOrderedList" aria-label="Numbered list">1. List</button>
       <button type="button" data-cmd="link" aria-label="Add link">Link</button>
-      <button type="button" data-cmd="image" aria-label="Insert image">Image</button><button type="button" data-cmd="attach" aria-label="Attach file">Attach</button>
-      <select data-cmd="field" aria-label="Insert a field"><option value="">Insert field</option>${(fields || []).concat(EMAIL_FIELDS).map(([k, l]) => `<option value="{${k}}">${l}</option>`).join("")}</select>
+      <button type="button" data-cmd="image" aria-label="Insert image">Image</button>${only ? "" : `<button type="button" data-cmd="attach" aria-label="Attach file">Attach</button>`}
+      <select data-cmd="field" aria-label="Insert a field"><option value="">Insert field</option>${(fields || []).concat(only ? [] : EMAIL_FIELDS).map(([k, l]) => `<option value="{${k}}">${l}</option>`).join("")}</select>
       <button type="button" data-cmd="removeFormat" aria-label="Clear formatting">Clear</button>
       <input type="file" class="rte-img" accept="image/*" hidden><input type="file" class="rte-file" multiple hidden>
     </div>
@@ -1991,7 +1998,7 @@ function openComposer(o) {
   // o: { title, sub, to, bcc, subject, html, atts, student, templateId, followup: {id, k}, pickTemplate }
   mailCtx = o;
   const canSend = !!(S.drive && S.drive.can_send);
-  const one = o.student || null, tpls = (S.templates || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const one = o.student || null, tpls = (S.templates || []).filter(t => !(AUTO_EMAILS[t.auto_key] || {}).fields).sort((a, b) => a.name.localeCompare(b.name));   // not the ones whose own fields only their automatic send can fill
   const canEditTpl = can("templates", 2) && o.templateId;
   // From: the signed-in staff member's own work email (once connected) or the CAL ACE mailbox. The other one is copied automatically.
   const mine = canSend && S.drive.my_mailbox ? S.drive.my_mailbox.account : null, shared = canSend ? S.drive.send_account : null;
@@ -2140,7 +2147,7 @@ function renderTemplates() {
     <div class="tpl-acts"><button class="primary" type="button" id="tpl-compose">Compose email</button>${edit ? `<button class="ghost" type="button" id="tpl-new">New template</button>` : ""}</div>
     <section class="ov-sec"><div class="ov-head"><h2>Automatic emails</h2>${edit ? `<button class="ghost" type="button" id="tpl-new-auto2">+ Add automatic email</button>` : ""}</div><div class="tpl-list">
       ${autos.map(t => { const a = t.auto_key ? AUTO_EMAILS[t.auto_key] : { when: ruleText(t.auto_rule) }; return `<div class="tpl-row">
-        <div class="tpl-main"><b>${esc(t.name)}</b>${t.auto_key ? "" : ` <span class="flag wl">Added</span>`}<span class="small-note">${esc(a.when)}${a.days ? ` · <label>send <input type="number" min="0" max="60" class="tpl-days" data-tdays="${t.id}" value="${t.auto_days ?? ""}"${edit ? "" : " disabled"}> days before</label>` : ""}</span>
+        <div class="tpl-main"><b>${esc(t.name)}</b>${t.auto_key ? "" : ` <span class="flag wl">Added</span>`}<span class="small-note">${esc(a.when)}${a.note && a.note() ? " · " + esc(a.note()) : ""}${a.days ? ` · <label>send <input type="number" min="0" max="60" class="tpl-days" data-tdays="${t.id}" value="${t.auto_days ?? ""}"${edit ? "" : " disabled"}> days before</label>` : ""}</span>
           <span class="tpl-subj">${esc(t.subject)}</span></div>
         <div class="tpl-side"><button type="button" class="switch" role="switch" aria-checked="${!!t.auto_on}" data-tauto="${t.id}"${edit ? "" : " disabled"}><span></span>${t.auto_on ? "On" : "Off"}</button>
           <button class="ghost" type="button" data-topen="${t.id}">${edit ? "Edit" : "View"}</button></div></div>`; }).join("")}
@@ -2228,8 +2235,8 @@ function openTemplate(id, opts) {
       <p class="small-note">Checked every 15 minutes; each student gets this email at most once. Start-date and end-date emails go out on that exact day. Sign-up and payment emails only go to students who sign up or pay after you switch this email on. Withdrawn and dropped students are skipped. New automatic emails start <b>off</b>: switch them on in the list when ready.</p></section>` : ""}
       <section><div class="fg">
       ${field("t-name", "Template name", t.name, "text", "w")}${field("t-subject", "Subject", t.subject, "text", "w")}</div>
-      <div class="f w" style="margin-top:10px"><label>Message</label>${editorHtml("t-ed", t.body_html, t.attachments, auto && auto.fields)}</div>
-      <p class="small-note">Use <b>Insert field</b> to add details that are filled in for each student, such as {first_name} or {start_date}. Paste images straight into the message, or use Image. Attachments are stored with the template.</p></section>
+      <div class="f w" style="margin-top:10px"><label>Message</label>${editorHtml("t-ed", t.body_html, t.attachments, auto && auto.fields, auto && auto.only)}</div>
+      <p class="small-note">Use <b>Insert field</b> to add details that are filled in for each student, such as {first_name} or {start_date}. Paste images straight into the message, or use Image. ${auto && auto.only ? "These emails can't carry attachments." : "Attachments are stored with the template."}</p></section>
       <section><h3>Preview <small>with a sample student</small></h3><div class="tpl-preview" id="t-prev"></div></section>
     </form>
     <div class="df">${edit ? `<button class="primary" type="button" id="t-save">Save template</button>` : ""}<button class="ghost" type="button" data-close="1">${edit ? "Cancel" : "Close"}</button>
@@ -2240,7 +2247,7 @@ function openTemplate(id, opts) {
   if (rule) { const sum = () => { $("r-sum").innerHTML = "<b>Sends:</b> " + esc(ruleText(readRule())); }; sum(); ["r-days", "r-event", "r-aud", "r-prog", "r-missing"].forEach(i => { $(i).addEventListener("input", sum); $(i).addEventListener("change", sum); }); }
   if (!edit) $("tf").querySelectorAll("input,textarea,select,button,[contenteditable]").forEach(x => { x.disabled = true; if (x.isContentEditable) x.contentEditable = "false"; });
   const sample = S.students.find(s => s.email && s.cohort_id) || S.students[0] || null;
-  const preview = () => { $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample, false, auto && auto.sample))}</b></p>${clean(fillEmail(ed.html(), sample, true, auto && auto.sample))}`; };
+  const preview = () => { $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample, false, auto && auto.sample))}</b></p>${clean(fillEmail(ed.html(), sample, true, auto && (auto.sampleBody || auto.sample)))}`; };
   preview(); $("tf").addEventListener("input", preview); $("t-ed").addEventListener("keyup", preview);
   $("tf").addEventListener("submit", e => e.preventDefault());
   if ($("t-save")) $("t-save").onclick = async () => {
@@ -7893,6 +7900,7 @@ function remindersSettings(dis) {
     <div class="checks"><label class="chk"><input type="checkbox" id="rm-on"${R.enabled ? " checked" : ""}${dis}><b>Send automatic payment reminders</b></label></div>
     <div class="checks">${offs.map(([o, l]) => `<label class="chk"><input type="checkbox" class="rm-off" value="${o}"${R.offsets.map(Number).includes(o) ? " checked" : ""}${dis}>${l}</label>`).join("")}</div>
     <div class="checks"><label class="chk"><input type="checkbox" id="rm-email"${R.email !== false ? " checked" : ""}${dis}>Email (from the connected Gmail account)</label><label class="chk"><input type="checkbox" id="rm-sms"${R.sms ? " checked" : ""}${dis}>Text message (Quo)</label></div>
+    <p class="small-note">To change what the emails say, open <button type="button" class="linkish-ink" data-page="templates">Email Templates</button>. Text messages use a fixed wording.</p>
     <div class="actions"><button class="ghost" type="button" id="rm-preview">Who gets a reminder today?</button>${isAdmin() ? `<button class="ghost" type="button" id="rm-send">Send today's reminders now</button>` : ""}</div>
     <div id="rm-out"></div>
     <h3>Who can do what</h3><div id="rm-perms"><p class="small-note">Loading…</p></div>
