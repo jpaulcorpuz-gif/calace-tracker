@@ -9,7 +9,7 @@
 //
 // Automatic emails, each at most once per student (unique index on email_sends):
 //   followup_1..3   unpaid leads who signed up after the email was switched on; due 1, 3, 7 days after the previous step
-//   welcome         students whose first payment was recorded after it was switched on
+//   welcome         students whose first confirmed payment was recorded after it was switched on
 //   start_reminder  active paid students, auto_days days before their start date
 //   missing_reqs    active paid students still missing clinical requirements, auto_days days before their start date
 //   cert_283b       students whose school-signed 283B an admin released in the tracker
@@ -212,6 +212,19 @@ const siteLabel = (site?: { name?: string; short_name?: string; city?: string | 
   return base + (site.city && !base.includes(site.city) ? ", " + site.city : "");
 };
 
+// Every row of a table. Supabase returns at most 1,000 rows per request and says nothing about the rest, so read in pages.
+// A failed read stops the run (the next one is 15 minutes later): with payments missing, paid students would look unpaid.
+// deno-lint-ignore no-explicit-any
+async function everyRow(table: string, select: string, filter: (q: any) => any = q => q): Promise<any[]> {
+  // deno-lint-ignore no-explicit-any
+  const out: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await filter(db.from(table).select(select)).order("id").range(from, from + 999);
+    if (error) throw new Error(`Couldn't read ${table}: ${error.message}`);
+    out.push(...(data ?? [])); if (!data || data.length < 1000) return out;
+  }
+}
+
 async function auto(req: Request) {
   const key = req.headers.get("x-cron-key") ?? "";
   const { data: ok } = await db.rpc("check_cron_key", { k: key });
@@ -221,30 +234,30 @@ async function auto(req: Request) {
   if (!tpls.length) return json(req, { sent: 0, note: "No automatic emails are switched on." });
   let tok; try { tok = await gmailToken(); } catch (e) { return json(req, { sent: 0, note: e instanceof Error ? e.message : "Gmail not ready" }); }
 
-  const [{ data: students }, { data: pays }, { data: cohorts }, { data: sites }, { data: settings }, { data: done }] = await Promise.all([
-    db.from("students").select("*").eq("withdrawn", false).eq("dropped", false),
-    db.from("payments").select("student_id, amount, created_at"),
+  const [students, pays, { data: cohorts }, { data: sites }, { data: settings }, done] = await Promise.all([
+    everyRow("students", "*", q => q.eq("withdrawn", false).eq("dropped", false)),
+    everyRow("payments", "id, student_id, amount, created_at", q => q.eq("status", "confirmed")),   // only confirmed payments count as paid
     db.from("cohorts").select("id, start_date, weekday_end, weekend_end"),
     db.from("sites").select("id, short_name, name, city"),
     db.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
-    db.from("email_sends").select("student_id, kind").eq("auto", true).eq("status", "sent"),
+    everyRow("email_sends", "id, student_id, kind", q => q.eq("auto", true).eq("status", "sent")),
   ]);
   const [{ data: rooms }, { data: onb }] = await Promise.all([
     db.from("classrooms").select("cohort_id, site_id, schedule, link, code"),
     db.from("settings").select("value").eq("key", "onboarding_link").maybeSingle(),
   ]);
   // Documents a student uploaded that staff haven't reviewed yet: don't ask the student for them again.
-  const { data: waiting } = await db.from("student_files").select("student_id, kind").eq("review_status", "pending");
-  const inReview = new Set((waiting ?? []).map(f => f.student_id + "|" + f.kind));
+  const waiting = await everyRow("student_files", "id, student_id, kind", q => q.eq("review_status", "pending"));
+  const inReview = new Set(waiting.map(f => f.student_id + "|" + f.kind));
   const missingOf = (s: Student) => REQS.filter(([k]) => !s[k] && !inReview.has(s.id + "|" + k));
   const onboarding = String((onb?.value as { url?: string } | null)?.url ?? "");
   const plans = (settings?.value ?? {}) as Record<string, Record<string, number>>;
   const paid = new Map<string, number>(), firstPay = new Map<string, string>();
-  for (const p of pays ?? []) {
+  for (const p of pays) {
     if (Number(p.amount) > 0) { const t = firstPay.get(p.student_id); if (!t || p.created_at < t) firstPay.set(p.student_id, p.created_at); }
     paid.set(p.student_id, (paid.get(p.student_id) ?? 0) + Number(p.amount));
   }
-  const sent = new Set((done ?? []).map(d => d.student_id + "|" + d.kind));
+  const sent = new Set(done.map(d => d.student_id + "|" + d.kind));
   const startOf = (s: Student) => (cohorts ?? []).find(c => c.id === s.cohort_id)?.start_date ?? null;
   const endOf = (s: Student): string | null => { if (s.end_date) return String(s.end_date); const c = (cohorts ?? []).find(x => x.id === s.cohort_id);
     return c ? ((s.schedule === "weekend" && c.weekend_end) || c.weekday_end || c.weekend_end || null) : null; };
@@ -291,7 +304,7 @@ async function auto(req: Request) {
   for (const t of tpls) {
     const since = t.auto_on_since ? String(t.auto_on_since) : new Date().toISOString();
     const kind: string = t.auto_key ?? ("tpl:" + t.id);
-    let list: Student[] = (students ?? []) as Student[];
+    let list: Student[] = students as Student[];
     list = list.filter(s => s.email && validEmail(String(s.email)) && !sent.has(s.id + "|" + kind));
     const isPaid = (s: Student) => (paid.get(s.id) ?? 0) > 0;
     const f = FOLLOW.find(x => x[0] === t.auto_key);
