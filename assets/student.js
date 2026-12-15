@@ -25,6 +25,7 @@
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.5l3.5 2"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     up: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
     down: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
@@ -280,12 +281,14 @@
     else if (today < c.start) status = `<span class="pill ok">Starts in ${dayDiff(c.start, today)} ${dayDiff(c.start, today) === 1 ? "day" : "days"}</span>`;
     else if (c.end && today > c.end) status = `<span class="pill ok">Class completed</span>`;
     else status = `<span class="pill ok">In class${total ? ` · day ${n} of ${total}` : ""}</span>`;
-    const missing = reqs.filter(r => !r.done);
+    const missing = reqs.filter(r => !r.done && r.review !== "pending"), redo = reqs.filter(r => r.review === "rejected"), inReview = reqs.filter(r => r.review === "pending");
     const steps = [
       DATA.cert_283b && DATA.cert_283b.released ? ["Your 283B is ready", "Download your school-signed 283B", "requirements", "check"] : null,
       p.balance > 0 ? [`${money(p.balance)} tuition balance`, p.options.length ? `Next: ${p.options[0].label}, ${money(p.options[0].amount)}` : "See your payments", "payments", "pay"] : null,
+      redo.length ? ["New copy needed: " + redo.map(r => r.label).join(", "), redo[0].review_note || "The office couldn't accept the file you sent", "requirements", "up"] : null,
       missing.length ? [`${missing.length} ${missing.length === 1 ? "requirement" : "requirements"} to finish`, missing.slice(0, 3).map(r => r.label).join(", ") + (missing.length > 3 ? "…" : ""), "requirements", "req"] : null,
       !s.oasys_status || s.oasys_status === "Not started" ? ["OASYS Application number", "Apply on OASYS and send us your application number", "requirements", "req"] : null,
+      inReview.length ? ["Under review: " + inReview.map(r => r.label).join(", "), "Our staff is checking what you uploaded. Nothing to do for now.", "requirements", "clock"] : null,
     ].filter(Boolean);
     const pct = total ? Math.round(n / total * 100) : 0;
     pane(`<div class="hello"><div><p class="eyebrow">${esc(prog)}${s.student_code ? ` · Student ID <span class="sid">${esc(s.student_code)}</span>` : ""}</p><h1>Hi, ${esc(s.first_name)}!</h1>${status}</div>
@@ -594,6 +597,8 @@
         <input id="oa-num" type="text" inputmode="text" autocomplete="off" maxlength="40" placeholder="Application number" value="${esc(num)}">
         <button type="submit" class="btn ${num ? "ghost" : "primary"} sm">${num ? "Update" : "Save"}</button></form><small class="oa-err" id="oa-err" hidden></small>`}</span></div>`;
   }
+  const REVIEWED = ["live_scan", "tb_test", "physical_exam"];   // staff approve these after the student uploads them
+  const upWord = r => r.review === "rejected" ? "Upload new copy" : r.done || r.review === "pending" ? "Replace" : "Upload";
   function requirements() {
     const { requirements: reqs, documents, student: s } = DATA;
     // The OASYS row is listed with the others, so it counts toward "x of y done" too.
@@ -610,12 +615,12 @@
           ${cb.complete ? `<p class="small muted">You've finished everything. The office is preparing your signed 283B.</p>` : ""}</div>`;
     pane((cb && cb.released ? certCard : "") + `<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} done</small></h2>
         <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.</p>
-        <div class="reqs">${reqs.map(r => `<div class="req${r.done ? " done" : ""}"><span class="st-ic">${r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}</b>
-          <small>${esc(r.done ? (r.file ? "Received: " + r.file : "Received") : r.help)}</small>
-          ${!r.done && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
-          ${r.upload ? `<label class="btn ${r.done ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${r.done ? "Replace" : "Upload"}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("")}
+        <div class="reqs">${reqs.map(r => `<div class="req${r.review === "pending" ? " review" : r.review === "rejected" ? " redo" : r.done ? " done" : ""}"><span class="st-ic">${r.review === "pending" ? svg("clock") : r.review === "rejected" ? "!" : r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}${r.review === "pending" ? ` <span class="pill warn">Under review</span>` : r.review === "rejected" ? ` <span class="pill bad">New copy needed</span>` : ""}</b>
+          <small>${esc(r.review === "pending" ? "We received your file. Our staff is reviewing it." : r.review === "rejected" ? "Please upload a new copy. " + (r.review_note || "") : r.done ? (REVIEWED.includes(r.key) ? "Approved" : "Received") + (r.file ? ": " + r.file : "") : r.help)}</small>
+          ${!r.done && r.review !== "pending" && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
+          ${r.upload ? `<label class="btn ${r.done || r.review === "pending" ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("")}
           ${oasysRow(s, oasysDone)}</div></div>
-      <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg("check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
+      <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg(d.review === "pending" ? "clock" : d.review === "rejected" ? "up" : "check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}${d.review === "pending" ? " · Under review" : d.review === "rejected" ? " · New copy needed" : ""}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
         <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`
       + (cb && !cb.released ? certCard : ""));
     const dl = document.getElementById("cert-dl");
@@ -653,8 +658,8 @@
         const { data } = await sb.auth.getSession();
         const r = await fetch(API + "upload", { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token) }, body: fd });
         const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "The upload didn't go through. Please try again.");
-        DATA = await api("me"); requirements(); toast(`${label} uploaded. Thank you!`);
-      } catch (e) { toast(e.message); document.querySelectorAll("[data-up]").forEach(b => b.classList.remove("busy")); lab.querySelector("span").textContent = (reqs.find(r => r.key === key) || {}).done ? "Replace" : "Upload"; }
+        DATA = await api("me"); requirements(); toast((DATA.requirements.find(r => r.key === key) || {}).review === "pending" ? `${label} uploaded. It's now under review by our staff.` : `${label} uploaded. Thank you!`);
+      } catch (e) { toast(e.message); document.querySelectorAll("[data-up]").forEach(b => b.classList.remove("busy")); lab.querySelector("span").textContent = upWord(reqs.find(r => r.key === key) || {}); }
     });
   }
 

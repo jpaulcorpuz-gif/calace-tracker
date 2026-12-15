@@ -31,6 +31,7 @@ const COVID_DOC = ["covid_card", "Covid vaccination card"];   // only for studen
 function docsFor(s) { return isSac(s) || currentDoc(s.id, "covid_card") ? DOCS.concat([COVID_DOC]) : DOCS; }
 const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"], ["rna_hha", "RNA/HHA/BLS documents"]]);   // Drive folders to choose: the documents plus receipts students upload
 const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_card: "covid_vaccine" };   // the database ticks these on upload
+const REVIEW_KINDS = ["live_scan", "tb_test", "physical_exam"];   // student uploads of these wait for staff to approve them (the kind is also the requirement's name)
 const DRIVE_FN = CFG.supabaseUrl + "/functions/v1/drive/";
 const DOC_MAX_BYTES = 10 * 1024 * 1024;
 const DOC_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
@@ -237,7 +238,7 @@ function cohortOf(s) { return S.cohorts.find(c => c.id === s.cohort_id) || null;
 function siteOf(s) { return S.sites.find(x => x.id === s.site_id) || null; }
 function isSac(s) { const x = siteOf(s); return !!x && /american river|cedarwood/i.test(x.name + " " + x.short_name); }   // Covid vaccination applies to American River Center and Cedarwood (Sacramento)
 function reqsFor(s) { return isSac(s) ? GRID_REQS : REQS; }
-function reqCell(s, k, l, cls) { return k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: American River Center and Cedarwood only" title="Covid vaccination: American River Center and Cedarwood only">–</button>` : toggleCell(k, l, s[k], cls); }
+function reqCell(s, k, l, cls) { const f = !s[k] && reviewDoc(s.id, k); return f ? `<button class="tk review" type="button" data-open="docs" aria-label="${esc(l)}: uploaded by the student, waiting for review" title="${esc(l)}: uploaded by the student. Click to review it.">${icon("file")}</button>` : k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: American River Center and Cedarwood only" title="Covid vaccination: American River Center and Cedarwood only">–</button>` : toggleCell(k, l, s[k], cls); }
 function startOf(s) { const c = cohortOf(s); return c ? c.start_date : ""; }
 function endOf(s) { if (s.end_date) return s.end_date; const c = cohortOf(s); return c ? (s.schedule === "weekend" && c.weekend_end ? c.weekend_end : c.weekday_end) || "" : ""; }
 function ageAt(dob, on) { if (!dob) return null; const b = new Date(dob + "T00:00:00"), d = new Date((on || ISO_TODAY) + "T00:00:00"); let a = d.getFullYear() - b.getFullYear(); if (d < new Date(d.getFullYear(), b.getMonth(), b.getDate())) a--; return a; }
@@ -351,7 +352,7 @@ function moneyOf(s) {
 }
 function assess(s) {
   const m = moneyOf(s);
-  const missing = CLINICAL_REQS.filter(k => !s[k]).map(k => (REQS.find(r => r[0] === k) || [0, 0, k])[2]);
+  const missing = CLINICAL_REQS.filter(k => !s[k]).map(k => (REQS.find(r => r[0] === k) || [0, 0, k])[2] + (reviewDoc(s.id, k) ? " (to review)" : ""));
   if (!s.orientation) missing.push("Orientation");
   if (isMinor(s) && !s.waiver_minor) missing.push("Minor waiver");
   if (isSac(s) && !s.covid_vaccine) missing.push("Covid vaccination");
@@ -450,6 +451,7 @@ function subscribe() {
       if (p.eventType === "DELETE") removeLocal(S.files, p.old.id); else upsertLocal(S.files, p.new);
       if (p.eventType === "INSERT") ntToast(p.new.kind === "receipt" ? "pay" : "doc", p.new, true);
       refreshDocs(); refreshNotif();
+      if (REVIEW_KINDS.includes((p.new || {}).kind) && S.page === "students" && !$("layer").innerHTML) render();   // the list shows what's waiting for review
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "schedule_events" }, p => {
       S.events = S.events || [];
@@ -492,13 +494,14 @@ function inProgram() { return S.students.filter(s => s.program === S.program); }
 // Status dropdown. "Paid" (the default after every reload) means any payment recorded; the follow-up lists are paid students only.
 // Students past their end date only appear under "Completed / past end date" (and All students).
 // Unpaid students (initial sign-ups) are worked from the Leads page instead.
-const STATUSES = [["paid", "Paid"], ["noassign", "No assignment"], ["incomplete", "Incomplete requirements"], ["completed", "Completed / past end date"], ["ready283b", "Ready for 283B"], ["waitlist", "Waitlist"], ["out", "Withdrawn or dropped"], ["any", "All students"]];
+const STATUSES = [["paid", "Paid"], ["noassign", "No assignment"], ["incomplete", "Incomplete requirements"], ["review", "Documents to review"], ["completed", "Completed / past end date"], ["ready283b", "Ready for 283B"], ["waitlist", "Waitlist"], ["out", "Withdrawn or dropped"], ["any", "All students"]];
 function pastEnd(s) { const e = endOf(s); return !!e && e < ISO_TODAY; }
 function paidIds() { const t = new Map(); S.payments.forEach(p => t.set(p.student_id, (t.get(p.student_id) || 0) + num(p.amount))); return new Set([...t].filter(([, v]) => v > 0).map(([k]) => k)); }
 function noAssignment(s) { return !s.cohort_id || !s.site_id || !(s.schedule === "weekday" || s.schedule === "weekend"); }
 function missingReqs(s) { return reqsFor(s).filter(([k]) => k !== "skills_checklist" && !s[k]); }
 function statusMatch(st, s, paid) {
   if (st === "any") return true;
+  if (st === "review") return REVIEW_KINDS.some(k => reviewDoc(s.id, k));   // any student, paid or not
   if (st === "completed") return pastEnd(s);
   if (st === "ready283b") return !s.cert_283b_released_at && ready283b(s).ready;   // finished (any end date), signed 283B not released yet
   if (st === "out") return !!(s.withdrawn || s.dropped);
@@ -975,6 +978,7 @@ function describeLog(e) {
     const kind = (e.field || "").replace("file:", "");
     return `<b>${esc(e.action)}</b> ${esc(lab(FOLDER_KINDS, kind))}${e.new_value ? ` <span class="ar">(${esc(e.new_value)})</span>` : ""}`;
   }
+  if (/^file:/.test(e.field || "")) return `<b>${esc(e.action)}</b> ${esc(docLabel(e.field.replace("file:", "")))}${e.details ? ` <span class="ar">(${esc(e.details)})</span>` : ""}`;
   return `<b>${esc(e.action)}</b>${e.details ? ` <span class="ar">${esc(e.details)}</span>` : ""}`;
 }
 function entryHtml(e, withStudent) {
@@ -1529,7 +1533,7 @@ function emailValues(s) {
   const onboarding = (S.settings.onboarding_link && S.settings.onboarding_link.url) || "";
   if (!s) return { staff_name: (S.me && S.me.full_name) || "The CAL ACE team", onboarding_link: onboarding };
   const c = cohortOf(s), reg = num(plan(s).registration), site = siteOf(s), m = moneyOf(s);
-  const missing = reqsFor(s).filter(([k]) => k !== "skills_checklist" && !s[k]).map(([, l]) => l);
+  const missing = reqsFor(s).filter(([k]) => k !== "skills_checklist" && !s[k] && !reviewDoc(s.id, k)).map(([, l]) => l);
   return { first_name: s.first_name || "", last_name: s.last_name || "", program: lab(PROGRAMS, s.program), start_date: c ? fmtDate(c.start_date) : "soon",
     schedule: s.schedule === "weekend" ? "weekend" : s.schedule === "weekday" ? "weekday" : "", site: site ? site.short_name : "your clinical site",
     registration: reg > 0 ? money(reg) : "", balance: money(m.balance), missing_requirements: missing.length ? missing.join(", ") : "nothing — you're all set",
@@ -8684,7 +8688,7 @@ function openDrawer(id, focus) {
 
       ${isNew || !(can("templates") || can("leads", 2)) ? "" : `<section id="sec-mail" class="tone-files"><h3>Emails <small>Opens the email filled in for this student so you can check it, then send</small></h3><div class="pe-row" id="pe-box"></div></section>`}
 
-      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. Uploading ticks the requirement.</small></h3><div id="docs-box"></div></section>`}
+      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. Your uploads tick the requirement. Live Scan, TB test and Physical exam from students need your approval first.</small></h3><div id="docs-box"></div></section>`}
 
       ${isNew ? "" : `<section id="sec-283b" class="tone-files"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
@@ -8833,6 +8837,38 @@ function ready283b(s) {
     ["Attendance", !att, att ? att + " not ticked" : ""], ["Skills checklist", !!s.skills_checklist, ""], ["Payments", m.balance <= 0.005, m.balance > 0.005 ? money(m.balance) + " balance" : ""]];
   return { items, ready: !s.withdrawn && !s.dropped && items.every(i => i[1]) };
 }
+// The student's Live Scan, TB test or Physical exam file that is waiting for staff review, if any.
+function reviewDoc(studentId, kind) { return REVIEW_KINDS.includes(kind) && pendingFiles().find(f => f.student_id === studentId && f.kind === kind) || null; }
+let pendingMemo = null;   // worked out once per redraw: the list asks for every student
+function pendingFiles() { if (!pendingMemo) { pendingMemo = (S.files || []).filter(f => f.review_status === "pending"); queueMicrotask(() => { pendingMemo = null; }); } return pendingMemo; }
+function reviewHtml(f) {
+  if (!f || !REVIEW_KINDS.includes(f.kind) || !/^Student:/i.test(f.uploaded_by || "")) return "";
+  const st = f.review_status || "approved", edit = can("cna", 2), by = f.reviewed_by ? ` by ${esc(f.reviewed_by)} on ${esc(fmtDate(String(f.reviewed_at).slice(0, 10)))}` : "";
+  const ok = `<button type="button" class="primary doc__btn" data-docok="${f.id}">Approve</button>`, no = `<button type="button" class="ghost doc__btn" data-docno="${f.id}">Ask for a new copy</button>`;
+  if (st === "pending") return `<div class="doc__rev pending"><span><b>Waiting for review.</b> Open the file, then approve it or ask for a new copy.</span>${edit ? `<span class="doc__revb">${ok}${no}</span>` : ""}</div>`;
+  if (st === "rejected") return `<div class="doc__rev rejected"><span><b>New copy requested</b>${by}: ${esc(f.review_note || "")}</span>${edit ? `<span class="doc__revb">${ok}</span>` : ""}</div>`;
+  return f.drive_file_id ? `<span class="doc__meta doc__okd">✓ ${f.reviewed_by ? "Approved" + by : "Ticked on upload, before reviews started"}${edit ? ` <button type="button" class="linkish-ink" data-docno="${f.id}">Ask for a new copy</button>` : ""}</span>` : "";
+}
+// Approving ticks the requirement and asking for a new copy unticks it: the database does both, this mirrors it on screen.
+async function reviewFile(id, status) {
+  const f = S.files.find(x => x.id === id), s = f && S.students.find(x => x.id === f.student_id); if (!s) return;
+  const label = docLabel(f.kind); let note = null;
+  if (status === "rejected") {
+    note = await askText({ title: `Ask ${s.first_name} for a new ${label}?`, text: `${label} will show as not done, and ${s.first_name} sees your reason in the Student Portal.`, label: "What's wrong with this copy?", placeholder: "For example: the page is blurry and the results can't be read", need: "Add a reason so the student knows what to fix.", ok: "Ask for a new copy" });
+    if (note == null) return;
+  }
+  docBusy[s.id + "|" + f.kind] = status === "approved" ? "Approving…" : "Saving…"; refreshDocs();
+  try {
+    S.localTouch[s.id] = Date.now();
+    const { data, error } = await sb.from("student_files").update({ review_status: status, review_note: note }).eq("id", id).select().maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("the student has replaced or removed this file. Reload to see the latest one.");
+    upsertLocal(S.files, data); s[f.kind] = status === "approved"; const cb = $("r-" + f.kind); if (cb) cb.checked = s[f.kind];
+    toast(status === "approved" ? `${label} approved for ${s.first_name} ${s.last_name}. The requirement is now ticked.` : `${s.first_name} ${s.last_name} will see that a new ${label} is needed.`);
+    render(); refreshNotif();
+  } catch (e) { docError(`Couldn't save the review: ${errText(e)}`); }
+  finally { delete docBusy[s.id + "|" + f.kind]; refreshDocs(); }
+}
 function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS.concat([COVID_DOC]), kind); }
 function refresh283b() {
   const box = $("c283-box"); if (!box || !draftId) return;
@@ -8886,7 +8922,7 @@ function refreshDocs() {
     return `<div class="doc" data-doc="${kind}">
       <div class="doc__main"><b>${esc(label)}</b>
         ${busy ? `<span class="doc__meta">${esc(busy)}</span>` : f
-          ? `<span class="doc__meta"><button type="button" class="doc__name" data-docview="${f.id}" title="Open in a new tab">${esc(f.file_name || "File")}</button> ${f.size_bytes ? fileSize(f.size_bytes) + ", " : ""}uploaded ${esc(fmtDate(String(f.uploaded_at).slice(0, 10)))} by ${esc(f.uploaded_by)}</span>`
+          ? `<span class="doc__meta"><button type="button" class="doc__name" data-docview="${f.id}" title="Open in a new tab">${esc(f.file_name || "File")}</button> ${f.size_bytes ? fileSize(f.size_bytes) + ", " : ""}uploaded ${esc(fmtDate(String(f.uploaded_at).slice(0, 10)))} by ${esc(f.uploaded_by)}</span>${reviewHtml(f)}`
           : `<span class="doc__meta">${empty}</span>`}
       </div>
       <div class="doc__acts">
@@ -8899,6 +8935,8 @@ function refreshDocs() {
   }).join("") + receiptsHtml(s) + `<span class="err" id="doc-err" hidden></span>`;
   docsFor(s).forEach(([kind]) => { const inp = $("doc-in-" + kind); if (inp) inp.onchange = () => { const file = inp.files[0]; inp.value = ""; if (file) uploadDoc(s, kind, file); }; });
   box.querySelectorAll("[data-docpick]").forEach(b => b.onclick = () => $("doc-in-" + b.dataset.docpick).click());
+  box.querySelectorAll("[data-docok]").forEach(b => b.onclick = () => reviewFile(+b.dataset.docok, "approved"));
+  box.querySelectorAll("[data-docno]").forEach(b => b.onclick = () => reviewFile(+b.dataset.docno, "rejected"));
   box.querySelectorAll("[data-docview]").forEach(b => b.onclick = () => viewDoc(+b.dataset.docview));
   box.querySelectorAll("[data-docrm]").forEach(b => b.onclick = async () => {
     if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Click again to remove"; return; }
@@ -8988,10 +9026,11 @@ function ntItems(kind) {
         .map(f => ({ id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: f.file_name || "Receipt", warn: true })))
       .concat(can("programs") ? (S.ntLog || []).filter(r => ntLogRow(r) && String(r.at) >= since && String(r.user_email || "").toLowerCase() !== me).map(ntProgItem) : []);
   } else {
-    out = S.files.filter(f => f.kind !== "receipt" && fromStudent(f))
-      .map(f => ({ id: "d" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: docLabel(f.kind) || f.kind, sub: f.file_name || "" }));
+    const wait = f => REVIEW_KINDS.includes(f.kind) && f.review_status === "pending";   // stays listed first until someone reviews it, however old
+    out = S.files.filter(f => f.kind !== "receipt" && (fromStudent(f) || (wait(f) && stu(f.student_id))))
+      .map(f => ({ id: "d" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: docLabel(f.kind) || f.kind, sub: wait(f) ? "Waiting for review" : f.review_status === "rejected" ? "New copy requested" : f.file_name || "", warn: wait(f), wait: wait(f) }));
   }
-  return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
+  return out.sort((a, b) => (b.wait ? 1 : 0) - (a.wait ? 1 : 0) || String(b.at).localeCompare(String(a.at))).slice(0, 60);
 }
 function ntAgo(iso) {
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -9005,8 +9044,8 @@ function refreshNotif() {
   const seen = ntSeen(), kinds = [["pay", "dollar", "Payments"], ["doc", "file", "Student uploads"]].filter(([k]) => ntAllowed(k));
   box.hidden = !kinds.length;
   box.innerHTML = kinds.map(([k, ic, label]) => {
-    const n = ntItems(k).filter(x => String(x.at) > seen[k]).length;
-    return `<button type="button" class="nt-btn nt-${k}${n ? " on" : ""}" data-nt="${k}" aria-haspopup="dialog" aria-expanded="${NT.open === k}" aria-label="${label}${n ? `: ${n} new` : ""}" title="${label}">${icon(ic)}${n ? `<span class="nt-ct">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
+    const n = ntItems(k).filter(x => x.wait || String(x.at) > seen[k]).length;
+    return `<button type="button" class="nt-btn nt-${k}${n ? " on" : ""}" data-nt="${k}" aria-haspopup="dialog" aria-expanded="${NT.open === k}" aria-label="${label}${n ? `: ${n} new${k === "doc" ? " or waiting for review" : ""}` : ""}" title="${label}">${icon(ic)}${n ? `<span class="nt-ct">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
   }).join("");
   box.querySelectorAll("[data-nt]").forEach(b => b.onclick = e => { e.stopPropagation(); NT.open === b.dataset.nt ? ntClose() : ntOpen(b.dataset.nt); });
   if (NT.open) ntPanel();
@@ -9018,7 +9057,7 @@ function ntPanel() {
   let pop = $("nt-pop"); if (!pop) { pop = document.createElement("div"); pop.id = "nt-pop"; pop.className = "nt-pop"; pop.setAttribute("role", "dialog"); document.body.appendChild(pop); }
   const kind = NT.open, items = ntItems(kind), title = kind === "pay" ? "Payments" : "Student uploads";
   pop.setAttribute("aria-label", title);
-  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "pay" ? "dollar" : "file")}${title}</b><span>Last 30 days</span></div>
+  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "pay" ? "dollar" : "file")}${title}</b><span>${kind === "doc" && items.some(x => x.wait) ? items.filter(x => x.wait).length + " to review" : "Last 30 days"}</span></div>
     <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.s ? `data-ntstu="${x.s.id}"` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
       <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s ? x.s.first_name + " " + x.s.last_name : x.name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
       : `<p class="nt-empty">${kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
@@ -9456,7 +9495,7 @@ document.addEventListener("click", async e => {
   if (t.id === "log-more") { S.logLimit += 300; renderLog(); return; }
   const tr = t.closest("[data-id]"); if (!tr) return;
   const s = S.students.find(x => x.id === tr.dataset.id); if (!s) return;
-  if (t.dataset.open) { openDrawer(s.id, t.dataset.open === "notes" ? "notes" : t.dataset.open === "history" ? "history" : null); return; }
+  if (t.dataset.open) { openDrawer(s.id, t.dataset.open === "docs" ? "docs" : t.dataset.open === "notes" ? "notes" : t.dataset.open === "history" ? "history" : null); return; }
   if (t.dataset.pay) { if (!can("payments", 2)) { viewOnly("payments"); return; } openPayPop(t, s, t.dataset.pay); return; }
   if (t.dataset.fu && !can("leads", 2)) { viewOnly("follow-ups"); return; }
   if (t.dataset.key && !(can("cna", 2) || (TRAINING_KEYS.includes(t.dataset.key) && can("training", 2)))) { viewOnly("this"); return; }

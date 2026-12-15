@@ -233,6 +233,10 @@ async function auto(req: Request) {
     db.from("classrooms").select("cohort_id, site_id, schedule, link, code"),
     db.from("settings").select("value").eq("key", "onboarding_link").maybeSingle(),
   ]);
+  // Documents a student uploaded that staff haven't reviewed yet: don't ask the student for them again.
+  const { data: waiting } = await db.from("student_files").select("student_id, kind").eq("review_status", "pending");
+  const inReview = new Set((waiting ?? []).map(f => f.student_id + "|" + f.kind));
+  const missingOf = (s: Student) => REQS.filter(([k]) => !s[k] && !inReview.has(s.id + "|" + k));
   const onboarding = String((onb?.value as { url?: string } | null)?.url ?? "");
   const plans = (settings?.value ?? {}) as Record<string, Record<string, number>>;
   const paid = new Map<string, number>(), firstPay = new Map<string, string>();
@@ -248,7 +252,7 @@ async function auto(req: Request) {
   // The same fields the tracker offers under "Insert field" (app.js emailValues / fillEmail), so automatic emails never show a raw {field}.
   const values = (s: Student): Record<string, string> => {
     const start = startOf(s), plan = plans[s.pay_plan] ?? {}, due = Object.values(plan).reduce((t, v) => t + Number(v || 0), 0);
-    const missing = REQS.filter(([k]) => !s[k]).map(([, l]) => l);
+    const missing = missingOf(s).map(([, l]) => l);
     const site = (sites ?? []).find(x => x.id === s.site_id) as { short_name?: string; name?: string; city?: string } | undefined;
     const room = (rooms ?? []).find(r => r.cohort_id === s.cohort_id && r.site_id === s.site_id && r.schedule === s.schedule) as { link?: string; code?: string } | undefined;
     const end = endOf(s);
@@ -302,7 +306,7 @@ async function auto(req: Request) {
     } else if (t.auto_key === "start_reminder" || t.auto_key === "missing_reqs") {
       const days = Number(t.auto_days ?? 0);
       list = list.filter(s => isPaid(s) && startOf(s) && addDays(today, days) === startOf(s));
-      if (t.auto_key === "missing_reqs") list = list.filter(s => REQS.some(([k]) => !s[k]));
+      if (t.auto_key === "missing_reqs") list = list.filter(s => missingOf(s).length > 0);
     } else if (t.auto_key === "cert_283b") {
       // An admin released the school-signed 283B in the tracker (after this email was switched on).
       list = list.filter(s => !!s.cert_283b_released_at && String(s.cert_283b_released_at) >= since);
@@ -312,7 +316,7 @@ async function auto(req: Request) {
       const days = Math.max(0, Math.min(365, Math.round(Number(r.days ?? 0))));
       if (r.program) list = list.filter(s => s.program === r.program);
       if (r.audience === "paid") list = list.filter(isPaid); else if (r.audience === "unpaid") list = list.filter(s => !isPaid(s));
-      if (r.missing_only) list = list.filter(s => REQS.some(([k]) => !s[k]));
+      if (r.missing_only) list = list.filter(s => missingOf(s).length > 0);
       if (r.event === "before_start") list = list.filter(s => !!startOf(s) && addDays(today, days) === startOf(s));
       else if (r.event === "after_start") list = list.filter(s => !!startOf(s) && addDays(startOf(s)!, days) === today);
       else if (r.event === "after_end") list = list.filter(s => { const e = endOf(s); return !!e && addDays(e, days) === today; });

@@ -1202,3 +1202,13 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 /* Dashboard › How students heard about CAL ACE: wider label column for the longer answers */
 .ov-heard .ovb{grid-template-columns:200px minmax(0,1fr) auto}
 @media (max-width:640px){.ov-heard .ovb{grid-template-columns:120px minmax(0,1fr) auto}.ov-heard .ovb-l{font-size:13px}}
+
+/* Student uploads waiting for review */
+.tk.review{background:var(--due-soft);border-color:var(--due);color:var(--due)}
+.doc__rev{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:8px;padding:10px 12px;border-radius:12px;font-size:13px;color:var(--ink)}
+.doc__rev>span:first-child{flex:1 1 220px}
+.doc .doc__rev b{font-size:13px}
+.doc__rev.pending{background:var(--due-soft)}
+.doc__rev.rejected{background:var(--hold-soft)}
+.doc__revb{display:flex;flex-wrap:wrap;gap:8px}
+.doc__okd{color:var(--ok)}

@@ -144,7 +144,7 @@ async function dashboard(req: Request) {
     s.cohort_id ? db.from("cohorts").select("id, program, start_date, weekday_end, weekend_end, calendar_title, calendar_note").eq("id", s.cohort_id).maybeSingle() : Promise.resolve({ data: null }),
     s.site_id ? db.from("sites").select("name, short_name, city, address, kind").eq("id", s.site_id).maybeSingle() : Promise.resolve({ data: null }),
     db.from("payments").select("stage, amount, method, paid_on, created_at").eq("student_id", s.id).eq("status", "confirmed").order("paid_on"),
-    db.from("student_files").select("kind, file_name, uploaded_at").eq("student_id", s.id).order("uploaded_at", { ascending: false }),
+    db.from("student_files").select("kind, file_name, uploaded_at, review_status, review_note").eq("student_id", s.id).order("uploaded_at", { ascending: false }),
     db.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
     db.from("announcements").select("id, title, body, pinned, starts_on, created_at, program, cohort_id").lte("starts_on", t).order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(40),
   ]);
@@ -203,6 +203,9 @@ async function dashboard(req: Request) {
   const todayOnline = attDays.find(x => x.day === t && (x.kind === "theory" || x.kind === "makeup"));
   const checkedIn = todayOnline?.status === "present";
 
+  // Live Scan, TB test and Physical exam files the student uploaded wait for staff review (student_files.review_status).
+  const fileOf = (k: string) => (files ?? []).find(f => f.kind === REQ_TO_KIND[k]);
+  const reviewOf = (k: string) => { const f = fileOf(k); return f?.review_status === "pending" ? "pending" : f?.review_status === "rejected" && !s[k] ? "rejected" : null; };
   const annList = (ann ?? []).filter(a => (!a.program || a.program === s.program) && (!a.cohort_id || a.cohort_id === s.cohort_id) && (!endsOf.get(a.id) || endsOf.get(a.id)! >= t))
     .map(a => ({ id: a.id, title: a.title, body: a.body, pinned: a.pinned, date: a.starts_on }));
   const end = s.end_date || (cohort ? (track === "weekend" ? cohort.weekend_end : cohort.weekday_end) : null);
@@ -214,12 +217,13 @@ async function dashboard(req: Request) {
     site: site ? { name: String(site.name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address, city: site.city, kind: site.kind } : null,
     classroom: room && (room.link || room.code) ? room : null,
     days: days ?? [], track,
-    requirements: (covidSite(site) ? [...REQS, COVID_REQ] : REQS).map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: (files ?? []).find(f => f.kind === REQ_TO_KIND[k])?.file_name ?? null })),
+    requirements: (covidSite(site) ? [...REQS, COVID_REQ] : REQS).map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: fileOf(k)?.file_name ?? null,
+      review: reviewOf(k), review_note: reviewOf(k) === "rejected" ? fileOf(k)?.review_note ?? null : null })),
     progress: { theory: !!s.theory_attendance, clinical: !!s.clinical_attendance, quizzes: !!s.quizzes, final_exam: !!s.final_exam, skills: !!s.skills_checklist },
     payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
       options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })),
       receipts: (files ?? []).filter(f => f.kind === "receipt").map(f => ({ name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })) },
-    documents: (files ?? []).filter(f => f.kind !== "receipt" && f.kind !== "283b_final").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })),
+    documents: (files ?? []).filter(f => f.kind !== "receipt" && f.kind !== "283b_final").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10), review: f.review_status === "approved" ? null : f.review_status })),
     announcements: annList,
     handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
@@ -234,7 +238,7 @@ async function dashboard(req: Request) {
     quizzes, quiz_pass: QZ_PASS, members,
     // Your 283B: what's left until the school can release the signed 283B, then a download once an admin releases it.
     cert_283b: s.withdrawn || s.dropped ? null : (() => {
-      const missing = REQS.filter(([k]) => !s[k]).map(([, l]) => l);
+      const missing = REQS.filter(([k]) => !s[k]).map(([k, l]) => reviewOf(k) === "pending" ? l + " (under review)" : l);
       const items = [
         { label: "Requirements", done: !missing.length, detail: missing.length ? "Missing " + missing.join(", ") : "" },
         { label: "Module quizzes", done: !!s.quizzes, detail: "" },
@@ -266,7 +270,8 @@ async function cert283b(req: Request) {
 
 // ---------------------------------------------------------------- requirement uploads
 // Same as a staff upload from the tracker: the file goes into that document's Google Drive folder as
-// "{First Last} - {Start Date}.ext", the database ticks the requirement, and the student's earlier file for it goes to Drive's trash.
+// "{First Last} - {Start Date}.ext", the database ticks the requirement (Live Scan, TB test and
+// Physical exam wait for staff to approve them first), and the student's earlier file for it goes to Drive's trash.
 const UPLOAD_KINDS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card" };
 const REQ_TO_KIND: Record<string, string> = { live_scan: "live_scan", form_283b: "283b_signed", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_vaccine: "covid_card" };
 // Covid cards go into a "Covid vaccination cards" folder made inside the TB test folder the first time (the tracker does the same).
