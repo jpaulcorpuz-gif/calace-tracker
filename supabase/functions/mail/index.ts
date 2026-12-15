@@ -24,6 +24,7 @@ const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
 const ALLOWED_ORIGINS = ["https://jpaulcorpuz-gif.github.io", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
 const TZ = "America/Los_Angeles";
 const MAX_PER_REQUEST = 100, MAX_AUTO_PER_RUN = 80, MAX_ATTACH_BYTES = 20 * 1024 * 1024;
+const MAX_AUTO_UPLOAD = 60 * 1024 * 1024;   // per automatic run; the rest go 15 minutes later
 
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -79,7 +80,8 @@ async function gmailToken(staffEmail?: string): Promise<{ value: string; account
 }
 const b64 = (bytes: Uint8Array) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 const b64utf8 = (s: string) => b64(new TextEncoder().encode(s));
-const wrap76 = (s: string) => s.replace(/(.{76})/g, "$1\r\n");
+const b64url = (s: string) => b64utf8(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const wrap76 = (s: string) => { const out: string[] = []; for (let i = 0; i < s.length; i += 76) out.push(s.slice(i, i + 76)); return out.join("\r\n"); };
 const encHeader = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64utf8(s)}?=`;
 function htmlToText(html: string): string {
   return html.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h\d)>/gi, "\n").replace(/<li[^>]*>/gi, "• ").replace(/<[^>]+>/g, "")
@@ -109,21 +111,33 @@ function inlineFiles(list: unknown): Att[] {
     return { name: String(a?.name ?? "letter.pdf").replace(/[\r\n"]/g, "").slice(0, 120), type: "application/pdf", data };
   });
 }
-function mime(from: string, to: string, bcc: string, subject: string, html: string, atts: Att[], o: { cc?: string; fromName?: string; messageId?: string } = {}): string {
-  const alt = "alt" + crypto.randomUUID().replace(/-/g, ""), mix = "mix" + crypto.randomUUID().replace(/-/g, "");
+// Encoding attachments is the heavy part, and the server stops a run that uses about 2 seconds of processing time.
+// So the attachments are encoded once and the result is reused for every student who gets the same email.
+type Packed = { mix: string; tail: string };
+function pack(atts: Att[]): Packed | null {
+  if (!atts.length) return null;
+  const mix = "mix" + crypto.randomUUID().replace(/-/g, "");
+  const parts = atts.map(a => [`--${mix}`, `Content-Type: ${a.type}; name="${encHeader(a.name)}"`, "Content-Transfer-Encoding: base64",
+    `Content-Disposition: attachment; filename="${encHeader(a.name)}"`, "", wrap76(b64(a.data))].join("\r\n"));
+  return { mix, tail: b64url([...parts, `--${mix}--`].join("\r\n")) };
+}
+// The whole message, already in the base64url form Gmail wants.
+function mime(from: string, to: string, bcc: string, subject: string, html: string, files: Packed | null, o: { cc?: string; fromName?: string; messageId?: string } = {}): string {
+  const alt = "alt" + crypto.randomUUID().replace(/-/g, "");
   const doc = `<!doctype html><html><body style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#1e252d">${html}</body></html>`;
   const head = [`From: ${encHeader(o.fromName || "CAL ACE Nursing Academy")} <${from}>`, to ? `To: ${to}` : "", o.cc ? `Cc: ${o.cc}` : "", bcc ? `Bcc: ${bcc}` : "", `Subject: ${encHeader(subject)}`,
     o.messageId ? `Message-ID: ${o.messageId}` : "", "MIME-Version: 1.0"].filter(Boolean);
   const altPart = [`--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap76(b64utf8(htmlToText(html))),
     `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap76(b64utf8(doc)), `--${alt}--`].join("\r\n");
-  if (!atts.length) return [...head, `Content-Type: multipart/alternative; boundary="${alt}"`, "", altPart].join("\r\n");
-  const parts = atts.map(a => [`--${mix}`, `Content-Type: ${a.type}; name="${encHeader(a.name)}"`, "Content-Transfer-Encoding: base64",
-    `Content-Disposition: attachment; filename="${encHeader(a.name)}"`, "", wrap76(b64(a.data))].join("\r\n"));
-  return [...head, `Content-Type: multipart/mixed; boundary="${mix}"`, "", `--${mix}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "", altPart, ...parts, `--${mix}--`].join("\r\n");
+  if (!files) return b64url([...head, `Content-Type: multipart/alternative; boundary="${alt}"`, "", altPart].join("\r\n"));
+  // base64 works in groups of 3 bytes: spaces after the closing boundary (allowed there) end this part on a whole group, so the two can be joined.
+  const first = [...head, `Content-Type: multipart/mixed; boundary="${files.mix}"`, "", `--${files.mix}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "", altPart].join("\r\n");
+  const len = new TextEncoder().encode(first).length + 2;
+  return b64url(first + " ".repeat((3 - len % 3) % 3) + "\r\n") + files.tail;
 }
 async function gmailSend(tok: string, raw: string): Promise<string> {
   const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ raw: b64utf8(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }) });
+    body: `{"raw":"${raw}"}` });   // raw is base64url, nothing to escape
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 403 && /insufficient/i.test(JSON.stringify(j))) throw new HttpError(409, "The sending account didn't allow sending. An admin needs to connect it again on the Google Drive page.");
@@ -168,7 +182,7 @@ async function send(req: Request) {
   const ccAuto = autoCc(fromMine, c, shared?.account_email ?? null);
   const ccExtra = splitList(body.cc), bccExtra = splitList(body.bcc);
   if (ccExtra.length + bccExtra.length > 20) throw new HttpError(400, "Add at most 20 CC and BCC addresses.");
-  const atts = await loadAttachments(body.attachments ?? []);
+  const atts = await loadAttachments(body.attachments ?? []), packed = pack(atts);
   const results: { to: string; ok: boolean; error?: string }[] = [];
   for (const m of messages) {
     const to = splitList(m.to).join(", "), subject = String(m.subject ?? "").trim(), html = String(m.html ?? "");
@@ -181,7 +195,7 @@ async function send(req: Request) {
     if (m.student_id) { const { data } = await db.from("students").select("id, first_name, last_name").eq("id", m.student_id).maybeSingle(); student = data; }
     const messageId = newMessageId();
     try {
-      const gid = await gmailSend(tok.value, mime(tok.account, to, bcc, subject, html, [...atts, ...inlineFiles(m.files)], { cc, fromName, messageId }));
+      const gid = await gmailSend(tok.value, mime(tok.account, to, bcc, subject, html, m.files?.length ? pack([...atts, ...inlineFiles(m.files)]) : packed, { cc, fromName, messageId }));
       await logSend({ student_id: student?.id ?? null, kind: String(m.kind ?? "manual"), subject, sent_by: c.email, sender_name: c.name, from_email: tok.account, to_email: to || bcc, cc: cc || null, bcc: bcc || null,
         message_id: messageId, gmail_id: gid, template_id: m.template_id ?? null, status: "sent", auto: false }, student ? `${student.last_name}, ${student.first_name}` : null, c.email);
       results.push({ to: to || bcc, ok: true });
@@ -233,6 +247,16 @@ async function auto(req: Request) {
   const tpls = (all ?? []).filter(t => t.auto_key || t.auto_rule);   // built-in automatic emails, and ones staff added
   if (!tpls.length) return json(req, { sent: 0, note: "No automatic emails are switched on." });
   let tok; try { tok = await gmailToken(); } catch (e) { return json(req, { sent: 0, note: e instanceof Error ? e.message : "Gmail not ready" }); }
+
+  // An email is marked sent just before it goes out, so a run that was cut off can leave one marked sent that never left
+  // (no message_id). Free it so this run sends it, once: a second cut-off needs a person to look.
+  const CUT = "The run stopped before this email went out.";
+  const { data: stuck } = await db.from("email_sends").select("id, student_id, kind").eq("auto", true).eq("status", "sent").is("message_id", null).lt("sent_at", new Date(Date.now() - 10 * 60_000).toISOString()).limit(50);
+  for (const x of stuck ?? []) {
+    const { data: before } = await db.from("email_sends").select("id").eq("student_id", x.student_id).eq("kind", x.kind).eq("error", CUT).limit(1);
+    if (!before?.length) await db.from("email_sends").update({ status: "failed", error: CUT }).eq("id", x.id);
+    else console.error("automatic email cut off twice", x.id);
+  }
 
   const [students, pays, { data: cohorts }, { data: sites }, { data: settings }, done] = await Promise.all([
     everyRow("students", "*", q => q.eq("withdrawn", false).eq("dropped", false)),
@@ -300,7 +324,7 @@ async function auto(req: Request) {
     console.warn("unknown email field", k); return "";
   }).replace(/ {2,}/g, " ");
 
-  let total = 0; const report: Record<string, number> = {};
+  let total = 0, uploaded = 0; const report: Record<string, number> = {};
   for (const t of tpls) {
     const since = t.auto_on_since ? String(t.auto_on_since) : new Date().toISOString();
     const kind: string = t.auto_key ?? ("tpl:" + t.id);
@@ -339,16 +363,17 @@ async function auto(req: Request) {
     } else list = [];
 
     let n = 0;
-    const atts = list.length ? await loadAttachments(t.attachments ?? []) : [];
+    const files = list.length ? pack(await loadAttachments(t.attachments ?? [])) : null, size = files?.tail.length ?? 0;
     for (const s of list) {
-      if (total >= MAX_AUTO_PER_RUN) break;
+      if (total >= MAX_AUTO_PER_RUN || (uploaded && uploaded + size > MAX_AUTO_UPLOAD)) break;
+      uploaded += size;
       const v = values(s), subject = fill(t.subject, v, false, s), html = fill(t.body_html, v, true, s);
       // Claim the send first so a slow run can't send the same email twice.
       const { error: claimErr } = await db.from("email_sends").insert({ student_id: s.id, kind, subject, sent_by: "Automatic", to_email: s.email, template_id: t.id, status: "sent", auto: true });
       if (claimErr) continue;
       try {
         const mid = newMessageId();
-        await gmailSend(tok.value, mime(tok.account!, String(s.email), "", subject, html, atts, { messageId: mid }));
+        await gmailSend(tok.value, mime(tok.account!, String(s.email), "", subject, html, files, { messageId: mid }));
         await db.from("email_sends").update({ message_id: mid, from_email: tok.account, sender_name: "Automatic email" }).eq("student_id", s.id).eq("kind", kind).eq("auto", true).eq("status", "sent");
         await db.from("activity_log").insert({ user_email: "Automatic email", action: "Email sent", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: subject });
         if (f) await db.from("students").update({ [f[1]]: new Date().toISOString() }).eq("id", s.id);
