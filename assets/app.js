@@ -3044,7 +3044,7 @@ function cohortEnrollment(active, paid) {
 }
 /* How students heard about CAL ACE: answers to the registration page question, counted per answer.
    Spanish answers (page translated by the browser) are folded into the English choice. */
-const HEARD = ["Friend", "Family member", "Google search", "Facebook / Instagram", "TikTok", "Flyer / poster", "Current or former student", "Walk-in / drove by", "Other"];
+const HEARD = ["Friend", "Family member", "Google search", "Yelp", "Facebook / Instagram", "TikTok", "Flyer / poster", "Current or former student", "Walk-in / drove by", "Other"];
 const HEARD_ALIAS = { "búsqueda de google": "Google search", "busqueda de google": "Google search", "amigo": "Friend", "amiga": "Friend", "familiar": "Family member", "miembro de la familia": "Family member", "otro": "Other" };
 function heardOf(s) { const v = String(s.referral_source || "").trim(), k = v.toLowerCase(); return !v ? "" : HEARD.find(h => h.toLowerCase() === k) || HEARD_ALIAS[k] || v; }
 function heardHtml(paid) {
