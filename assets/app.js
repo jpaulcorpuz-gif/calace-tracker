@@ -3042,6 +3042,22 @@ function cohortEnrollment(active, paid) {
     ${past.length ? `<button type="button" class="ce-arch" data-ovarch="1" aria-pressed="${!!S.ovArch}">Archived (${past.length})</button>` : ""}
     <div class="ce-list">${S.ovArch ? past.map(item).join("") : ""}${now.map(item).join("")}</div>`;
 }
+/* How students heard about CAL ACE: answers to the registration page question, counted per answer.
+   Spanish answers (page translated by the browser) are folded into the English choice. */
+const HEARD = ["Friend", "Family member", "Google search", "Facebook / Instagram", "TikTok", "Flyer / poster", "Current or former student", "Walk-in / drove by", "Other"];
+const HEARD_ALIAS = { "búsqueda de google": "Google search", "busqueda de google": "Google search", "amigo": "Friend", "amiga": "Friend", "familiar": "Family member", "miembro de la familia": "Family member", "otro": "Other" };
+function heardOf(s) { const v = String(s.referral_source || "").trim(), k = v.toLowerCase(); return !v ? "" : HEARD.find(h => h.toLowerCase() === k) || HEARD_ALIAS[k] || v; }
+function heardHtml(paid) {
+  const prog = S.ovHeard || "all", list = S.students.filter(s => prog === "all" || s.program === prog), by = new Map();
+  list.forEach(s => { const h = heardOf(s); if (h) { if (!by.has(h)) by.set(h, []); by.get(h).push(s); } });
+  const rows = [...by.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const answered = rows.reduce((n, [, l]) => n + l.length, 0), max = Math.max(1, ...rows.map(([, l]) => l.length));
+  return `<section class="ov-sec ov-heard"><div class="ov-head"><h2>How students heard about CAL ACE</h2>
+      <div class="ov-head-r"><div class="ov-legend"><span><i class="ovb-paid"></i>Paid (any payment)</span><span><i class="ovb-unpaid"></i>Unpaid</span></div>
+      <div class="tabs" role="group" aria-label="Program">${[["all", "All CNA"], ["hybrid", "Hybrid"], ["in_person", "In-Person"]].map(([k, l]) => `<button type="button" data-ovheard="${k}" aria-pressed="${prog === k}">${l}</button>`).join("")}</div></div></div>
+    <p class="small-note"><b class="num">${answered}</b> of <b class="num">${list.length}</b> students answered, including withdrawn ones. The answer comes from the registration page, or staff type it on the student's profile. Students copied from Project1 mostly have none.</p>
+    ${rows.length ? `<div class="ovh-rows">${rows.map(([l, ls]) => ovBarRow(l, ls, max, paid)).join("")}</div>` : `<p class="small-note">No answers yet.</p>`}</section>`;
+}
 function overviewHtml() {
   const range = S.ovRange || "today", paid = paidIds(), byFac = S.ovView === "site";
   // Who paid
@@ -3084,6 +3100,7 @@ function overviewHtml() {
       <div class="tabs" role="group" aria-label="Group students">${[["date", "By start date"], ["site", "Cohort enrollment"]].map(([k, l]) => `<button type="button" data-ovview="${k}" aria-pressed="${(byFac ? "site" : "date") === k}">${l}</button>`).join("")}</div></div></div>
       ${byFac ? cohortEnrollment(active, paid) : `<p class="small-note">In-progress and upcoming start dates. Withdrawn and dropped students aren't counted. Bars share one scale.</p>
         ${monthCards ? `<div class="ov-months">${monthCards}</div>` : `<p class="small-note">No current or upcoming start dates.</p>`}`}</section>
+    ${heardHtml(paid)}
   </div>`;
 }
 // The Business Overview now lives at the bottom of the Dashboard.
@@ -9413,6 +9430,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.page === "overview") { closeDrawer(); S.page = "overview"; try { localStorage.setItem("calace.program", "overview"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.ovr) { S.ovRange = t.dataset.ovr; rerenderKeepScroll(); return; }
   if (t.dataset.ovarch) { S.ovArch = !S.ovArch; rerenderKeepScroll(); return; }
+  if (t.dataset.ovheard) { S.ovHeard = t.dataset.ovheard; rerenderKeepScroll(); return; }
   if (t.dataset.ovview) { S.ovView = t.dataset.ovview; try { localStorage.setItem("calace.ovView", S.ovView); } catch (err) {} rerenderKeepScroll(); return; }
   if (t.dataset.ovstu) { openDrawer(t.dataset.ovstu, "pay"); return; }
   if (t.dataset.page === "leads") { closeDrawer(); S.page = "leads"; S.q = ""; $("q").value = ""; try { localStorage.setItem("calace.program", "leads"); } catch (err) {} render(); routeAnim(); return; }

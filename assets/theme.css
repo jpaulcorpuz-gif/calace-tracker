@@ -1198,3 +1198,7 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .db section.tone-progress{--tone:#0d9488}
 .db section.tone-notes{--tone:#64748b}
 .db section.tone-none{--tone:var(--line)}
+
+/* Dashboard › How students heard about CAL ACE: wider label column for the longer answers */
+.ov-heard .ovb{grid-template-columns:200px minmax(0,1fr) auto}
+@media (max-width:640px){.ov-heard .ovb{grid-template-columns:120px minmax(0,1fr) auto}.ov-heard .ovb-l{font-size:13px}}
