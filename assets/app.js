@@ -1271,9 +1271,10 @@ function openRecord(id, focus) {
     if (Array.isArray(type)) return sel(fid, esc(label), v || type[0], type, cls);
     return field(fid, esc(label), v || "", type, cls);
   };
+  const secTone = t => "tone-" + ({ Contact: "person", Enrollment: "enroll", Class: "enroll", Classes: "enroll", Payments: "pay", Documents: "files", Training: "progress", "Check-in": "progress", Notes: "notes" }[t] || "none");
   const section = ([title, fields]) => {
     const ticks = fields.filter(f => f[2] === "tick"), rest = fields.filter(f => f[2] !== "tick");
-    return `<section><h3>${esc(title)}</h3>${rest.length ? `<div class="fg">${rest.map(fieldHtml).join("")}</div>` : ""}${ticks.length ? `<div class="checks"${rest.length ? ' style="margin-top:10px"' : ""}>${ticks.map(fieldHtml).join("")}</div>` : ""}</section>`;
+    return `<section class="${secTone(title)}"><h3>${esc(title)}</h3>${rest.length ? `<div class="fg">${rest.map(fieldHtml).join("")}</div>` : ""}${ticks.length ? `<div class="checks"${rest.length ? ' style="margin-top:10px"' : ""}>${ticks.map(fieldHtml).join("")}</div>` : ""}</section>`;
   };
   recCtx.ids = ids;
   const title = isNew ? `New ${cfg.label} sign-up` : recName(cfg, r);
@@ -8634,7 +8635,7 @@ function openDrawer(id, focus) {
       ${!isNew && s.auth_user_id && S.chatUnread !== undefined ? `<button class="ghost dh-chat" type="button" id="dh-chat" title="Open this student's support chat">Message</button>` : ""}<button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     ${isNew ? "" : `<div class="dtabs" role="tablist"><button type="button" role="tab" data-dtab="profile" aria-selected="${drawerTab === "profile"}">Profile</button><button type="button" role="tab" data-dtab="history" id="hist-tab" aria-selected="${drawerTab === "history"}">History</button>${pageAllowed("comms") ? `<button type="button" role="tab" data-dtab="comms" aria-selected="${drawerTab === "comms"}">Communications</button>` : ""}${pageAllowed("billing") ? `<button type="button" role="tab" data-dtab="billing" aria-selected="${drawerTab === "billing"}">Billing</button>` : ""}</div>`}
     <form class="db" id="sf" autocomplete="off"${drawerTab !== "profile" ? " hidden" : ""}>
-      <section><h3>Student</h3><div class="fg">
+      <section class="tone-person"><h3>Student</h3><div class="fg">
         ${field("f-first", "First name", s.first_name)}${field("f-last", "Last name", s.last_name)}
         ${field("f-email", "Email (portal login)", s.email, "email", "w")}
         ${field("f-phone", "Phone", s.phone, "tel")}${field("f-dob", "Date of birth", s.date_of_birth, "date")}
@@ -8652,7 +8653,7 @@ function openDrawer(id, focus) {
       ${s.signup_source ? `<p class="small-note">${esc(s.signup_source)}: signed up ${esc(fmtDate(String(s.created_at || "").slice(0, 10)))}${s.has_ssn ? ". Confirmed they have a Tax ID or SSN" : ""}${s.auth_user_id ? ". Created a student portal password" : ""}.</p>` : ""}
       </section>
 
-      <section><h3>Enrollment</h3><div class="fg">
+      <section class="tone-enroll"><h3>Enrollment</h3><div class="fg">
         ${sel("f-program", "Program", s.program, PROGRAMS)}
         ${sel("f-plan", "Pay plan", s.pay_plan, planOptions())}
         ${sel("c-cohort", s.program === "hybrid" ? "Theory start date" : "Start date", s.cohort_id || "", [["", "Choose a start date"]].concat(cohortOptions(s.program, s.cohort_id)))}
@@ -8662,21 +8663,21 @@ function openDrawer(id, focus) {
       </div>
       <div class="checks" style="margin-top:10px">${chk("f-orientation", "Attended orientation", s.orientation)}${chk("f-waitlist", "On the waitlist", s.waitlist)}${chk("f-withdrawn", "Withdrawn (locks portal)", s.withdrawn)}${chk("f-dropped", "Dropped (locks portal)", s.dropped)}</div></section>
 
-      ${isNew ? "" : `<section id="sec-pay"><h3>Payments <small>Saved as soon as you add or remove one</small></h3><div id="ledger-box"></div></section>`}
+      ${isNew ? "" : `<section id="sec-pay" class="tone-pay"><h3>Payments <small>Saved as soon as you add or remove one</small></h3><div id="ledger-box"></div></section>`}
 
-      ${isNew || !(can("templates") || can("leads", 2)) ? "" : `<section id="sec-mail"><h3>Emails <small>Opens the email filled in for this student so you can check it, then send</small></h3><div class="pe-row" id="pe-box"></div></section>`}
+      ${isNew || !(can("templates") || can("leads", 2)) ? "" : `<section id="sec-mail" class="tone-files"><h3>Emails <small>Opens the email filled in for this student so you can check it, then send</small></h3><div class="pe-row" id="pe-box"></div></section>`}
 
-      ${isNew ? "" : `<section id="sec-docs"><h3>Documents <small>PDF or photo, up to 10 MB. Uploading ticks the requirement.</small></h3><div id="docs-box"></div></section>`}
+      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. Uploading ticks the requirement.</small></h3><div id="docs-box"></div></section>`}
 
-      ${isNew ? "" : `<section id="sec-283b"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
+      ${isNew ? "" : `<section id="sec-283b" class="tone-files"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
-      <section><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
+      <section class="tone-progress"><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
         <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (Sacramento sites)", s.covid_vaccine) : ""}</div></section>
 
-      <section><h3>Attendance and exams</h3>
+      <section class="tone-progress"><h3>Attendance and exams</h3>
         <div class="checks">${[...ATT, ...EXAMS].map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-evaluation", "Course evaluation", s.evaluation)}</div></section>
 
-      <section id="sec-notes"><h3>Notes ${s.notes_by ? `<small>Last written by ${esc(s.notes_by)}</small>` : ""}</h3>
+      <section id="sec-notes" class="tone-notes"><h3>Notes ${s.notes_by ? `<small>Last written by ${esc(s.notes_by)}</small>` : ""}</h3>
         <div class="f"><label for="f-notes">Pickups, discounts, schedule requests, anything staff should know</label><textarea id="f-notes">${esc(s.notes || "")}</textarea></div></section>
     </form>
     <div class="db" id="hist"${drawerTab === "history" ? "" : " hidden"}></div>

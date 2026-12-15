@@ -1186,3 +1186,15 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .seat-ask .seat-opt:has(input:checked){border-color:var(--navy);box-shadow:0 0 0 1px var(--navy)}
 .seat-ask .seat-opt span{display:grid;gap:2px;font-size:14px}
 .seat-ask .seat-opt small{color:var(--muted);font-size:12px}
+
+/* Student profile: each section group gets its own color (stripe on the left + tinted title band) */
+.db section[class*="tone-"]{--tone:transparent;border-left:4px solid var(--tone);padding-left:14px;margin-top:10px;border-bottom:0;border-radius:4px}
+.db section[class*="tone-"] > h3{background:color-mix(in srgb,var(--tone) 13%,transparent);color:color-mix(in srgb,var(--tone) 62%,var(--ink));padding:7px 10px;border-radius:8px;margin:0 0 12px}
+.db section[class*="tone-"] > h3 small{color:var(--muted)}
+.db section.tone-person{--tone:#3b82f6}
+.db section.tone-enroll{--tone:#16a34a}
+.db section.tone-pay{--tone:#c9971c}
+.db section.tone-files{--tone:#8b5cf6}
+.db section.tone-progress{--tone:#0d9488}
+.db section.tone-notes{--tone:#64748b}
+.db section.tone-none{--tone:var(--line)}
