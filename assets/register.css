@@ -261,3 +261,4 @@ input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 
 .conf-ok{margin:12px 0 0;font-weight:700;color:var(--ink-green)}
 .banner a{color:inherit}
 @media (max-width:560px){.conf{padding:14px}.conf-acts .btn{width:100%}}
+.seat-note{margin:14px 0 4px;padding:12px 14px;border:1.5px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:12px;background:var(--warn-soft);color:var(--ink);font-weight:700;font-size:14px}

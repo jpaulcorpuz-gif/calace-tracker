@@ -18,6 +18,28 @@
   const LINK_SCHED = ["weekday", "weekend"].includes(String(Q.get("schedule") || "").toLowerCase()) ? Q.get("schedule").toLowerCase() : "";
   const st = { program: LINKED, locked: !!LINKED, confirmed: "", data: null, cohort: null, sched: "", site: null, clin: null, score: "" };
 
+  // ---------- remember choices through a refresh or Back (2026-12-15) ----------
+  // Kept in this browser tab only (sessionStorage): gone when the tab closes, when registration is done, or after 12 hours.
+  // Passwords are never kept. Seats are always loaded fresh, so a remembered class is checked again before it counts.
+  const STORE = "calace-cna-registration";
+  const NAV = ((performance.getEntriesByType && performance.getEntriesByType("navigation")[0]) || {}).type || "navigate";
+  const FIELDS = [...document.querySelectorAll("#form input[id], #form select[id]")].filter(el => el.type !== "password" && !["company", "clin", "waitlist", "idylwood_ok"].includes(el.id));
+  let saved = null, finished = false;
+  try { saved = JSON.parse(sessionStorage.getItem(STORE) || "null"); } catch (e) { /* storage blocked: the page works as before */ }
+  if (!saved || !saved.picks || Date.now() - saved.at > 12 * 3600e3) saved = { picks: {}, fields: {}, quiz: {} };
+  function save() {
+    if (finished) return;
+    if (st.program && st.data) {
+      saved.picks[st.program] = { cohort: st.cohort ? st.cohort.id : null, start: st.cohort ? st.cohort.start : "", sched: st.sched, site: st.site ? st.site.site_id : null, name: st.site ? siteName(st.site) : "",
+        full: !!(st.site && st.site.full), waitlist: $("waitlist").checked, idylwood: $("idylwood_ok").checked, confirmed: isConfirmed() };
+    }
+    if (!st.locked) saved.direct = st.program;
+    FIELDS.forEach(el => { saved.fields[el.id] = el.type === "checkbox" ? el.checked : el.value; });
+    saved.promo = !!st.promo; saved.y = window.scrollY; saved.at = Date.now();
+    try { sessionStorage.setItem(STORE, JSON.stringify(saved)); } catch (e) { /* storage blocked or full */ }
+  }
+  function forget() { finished = true; try { sessionStorage.removeItem(STORE); } catch (e) { /* nothing kept */ } }
+
   // ---------- Hybrid: theory now, clinicals with this class or a later one (classes from data.flex_from on) ----------
   // st.clin is the class whose clinicals the student joins, or "later" (they'll choose with the office).
   // Switched off 2026-12-13: split clinicals are not CDPH-approved. Clinicals are always with the same class as theory.
@@ -69,12 +91,14 @@
   function setProgram(p, sched) {
     st.program = p; st.data = null; st.cohort = null; st.sched = p === "in_person" ? "weekday" : (sched || ""); st.site = null; st.clin = null; st.confirmed = "";
     document.querySelectorAll("[data-prog]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.prog === p)));
-    $("idylwood_ok").checked = false; $("waitlist").checked = false;
+    $("idylwood_ok").checked = false; $("waitlist").checked = false; seatNote("");
     $("s-prog").textContent = progName(p);
     drawHero();
     $("class-first").hidden = !!p;
     if (!p) { $("class-loading").hidden = true; drawSummary(); return; }
-    loadClasses();
+    const was = saved.picks[p] || null;
+    if (was && p === "hybrid") { if (sched && sched !== was.sched) Object.assign(was, { sched, site: null, confirmed: false, waitlist: false, idylwood: false }); st.sched = was.sched || ""; }
+    return loadClasses(was);
   }
   document.querySelectorAll("[data-prog]").forEach(b => b.onclick = () => { if (st.program !== b.dataset.prog) { setProgram(b.dataset.prog); promoRecheck(); } });
 
@@ -95,34 +119,43 @@
     $("conf-sum").innerHTML = rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("");
     $("conf-fee").innerHTML = f ? feeLine(f) : "";
     $("conf-yes").hidden = ok; $("conf-ok").hidden = !ok; $("conf").classList.toggle("is-ok", ok);
+    if (ok && val("dob")) $("guardian").hidden = !minorNow();
   }
-  $("conf-yes").onclick = () => {
+  $("conf-yes").onclick = async () => {
     let first = null; document.querySelectorAll("#form .err.show").forEach(x => x.classList.remove("show"));
     checkClass(id => { markBad(id); first = first || $(id + "-err") || $(id); });
     if (first) { first.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
-    st.confirmed = classKey(); markOk("conf-err"); drawConfirm();
+    const b = $("conf-yes"); b.disabled = true; b.textContent = "Checking seats…";
+    const ok = await recheckSeats(); b.disabled = false; b.textContent = "Yes, this is my class";
+    if (!ok) return;
+    st.confirmed = classKey(); markOk("conf-err"); drawConfirm(); save();
     if (val("dob")) $("dob").dispatchEvent(new Event("change"));   // the age rules depend on the start date
     $("details").scrollIntoView({ behavior: "smooth", block: "start" }); $("first_name").focus({ preventScroll: true });
   };
-  $("conf-change").onclick = () => { st.confirmed = ""; drawConfirm(); $(st.locked ? "class-step" : "prog-step").scrollIntoView({ behavior: "smooth", block: "start" }); };
+  $("conf-change").onclick = () => { st.confirmed = ""; drawConfirm(); save(); $(st.locked ? "class-step" : "prog-step").scrollIntoView({ behavior: "smooth", block: "start" }); };
 
   // ---------- classes ----------
-  async function loadClasses() {
-    const prog = st.program, keep = { cohort: st.cohort && st.cohort.id, site: st.site && st.site.site_id };
+  async function fetchClasses(prog) {
+    const r = await fetch(API + "options?program=" + prog, { headers: { apikey: CFG.supabaseKey }, cache: "no-store" });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || "Couldn't load classes.");
+    return j;
+  }
+  const pickNow = () => ({ cohort: st.cohort && st.cohort.id, start: st.cohort && st.cohort.start, site: st.site && st.site.site_id, name: st.site ? siteName(st.site) : "", full: !!(st.site && st.site.full), waitlist: $("waitlist").checked, idylwood: $("idylwood_ok").checked, confirmed: isConfirmed() });
+  // was: the choices to keep (remembered ones, or the ones on screen), matched against the fresh classes and seat counts.
+  async function loadClasses(was) {
+    const prog = st.program; was = was || pickNow();
     $("class-loading").hidden = false; $("class-pick").hidden = true; $("class-none").hidden = true;
-    try {
-      const r = await fetch(API + "options?program=" + prog, { headers: { apikey: CFG.supabaseKey } });
-      const j = await r.json(); if (!r.ok) throw new Error(j.error || "Couldn't load classes.");
-      if (st.program !== prog) return;   // switched while loading
-      st.data = j;
-    } catch (e) {
+    let j;
+    try { j = await fetchClasses(prog); if (st.program !== prog) return; }   // switched while loading
+    catch (e) {
       if (st.program !== prog) return;
       $("class-loading").hidden = true; $("class-none").hidden = false;
       $("class-none").innerHTML = `We couldn't load the open classes. Check your connection and <a href="${esc(location.href)}">reload the page</a>.`;
       return;
     }
     $("class-loading").hidden = true;
-    if (!st.data.cohorts.length) {
+    if (!j.cohorts.length) {
+      st.data = j; st.cohort = null; st.site = null; st.confirmed = "";
       $("class-none").hidden = false;
       $("class-none").innerHTML = `There are no ${st.program === "in_person" ? "In-Person" : "Hybrid"} start dates open for sign-up right now. Text us at <a href="sms:+14082561347">(408) 256-1347</a> and we'll tell you when the next class opens.`;
       drawSummary(); return;
@@ -130,10 +163,45 @@
     $("class-pick").hidden = false;
     $("sched-wrap").hidden = st.program === "in_person";
     $("site-lbl").textContent = st.program === "in_person" ? "Clinical site" : "Clinical facility";
-    // Reloaded after a seat or class changed: keep the same choices, with the fresh seat counts.
-    st.cohort = st.data.cohorts.find(c => c.id === keep.cohort) || (st.data.cohorts.length === 1 ? st.data.cohorts[0] : null);
-    st.site = st.cohort && keep.site ? groupsFor().find(g => g.site_id === keep.site) || null : null;
+    applyClasses(j, was);
+    const t = $("starts"), card = t.querySelector('[aria-checked="true"]');
+    if (card) t.scrollLeft += card.getBoundingClientRect().left - t.getBoundingClientRect().left - (t.clientWidth - card.offsetWidth) / 2;
+  }
+  // Put fresh classes in place, keep the same choices, and say so if the seat situation changed. True = nothing changed.
+  function applyClasses(j, was) {
+    st.data = j;
+    st.cohort = j.cohorts.find(c => c.id === was.cohort) || (!was.cohort && j.cohorts.length === 1 ? j.cohorts[0] : null);
+    const g = st.cohort && was.site ? groupsFor().find(x => x.site_id === was.site) || null : null, closed = !!g && g.full && !g.waitlist_open;
+    st.site = closed ? null : g;
+    const same = !was.cohort || (!!st.cohort && (!was.site || (!!st.site && st.site.full === !!was.full)));
+    $("waitlist").checked = same && !!(st.site && st.site.full && was.waitlist);
+    $("idylwood_ok").checked = !!(st.site && st.site.idylwood && was.idylwood);
+    st.confirmed = same && was.confirmed ? classKey() : "";
     drawClass();
+    if (same) return true;
+    const n = was.name || "That facility";
+    seatNote(!st.cohort ? `The ${longDate(was.start)} class is no longer open for sign-up. Please choose another start date.`
+      : closed ? `${n} is now full for this class, and so is its waitlist. Please choose another ${st.program === "in_person" ? "start date" : "facility or start date"}.`
+      : !st.site ? `${n} is no longer offered for this class. Please choose again.`
+      : st.site.full ? `The last seat at ${n} for this class was just taken. Choose another ${st.program === "in_person" ? "start date" : "facility or start date"}, or tick the waitlist box below, then confirm again.`
+      : `Good news: a seat has opened at ${n}, so you don't need the waitlist. Please confirm your class again.`);
+    return false;
+  }
+  // Before a class counts as confirmed, and again before the reading & math check.
+  async function recheckSeats() {
+    const prog = st.program, key = classKey();
+    let j; try { j = await fetchClasses(prog); } catch (e) { seatNote("We couldn't check the seats just now. Check your connection and try again."); return false; }
+    if (st.program !== prog || classKey() !== key) return false;   // they picked something else meanwhile
+    seatNote("");
+    if (!j.cohorts.length) { closeCheck(); loadClasses(); return false; }
+    const ok = applyClasses(j, pickNow()); if (!ok) closeCheck();
+    return ok;
+  }
+  function seatNote(msg) {
+    let n = $("seat-note");
+    if (!n) { if (!msg) return; n = document.createElement("div"); n.id = "seat-note"; n.className = "seat-note"; n.setAttribute("role", "alert"); $("site-lbl").before(n); }
+    n.textContent = msg; n.hidden = !msg;
+    if (msg) n.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   function groupsFor() {
     const k = clinClass();
@@ -183,7 +251,8 @@
     track.scrollLeft = keep;
     document.querySelectorAll("[data-cohort]").forEach(b => b.onclick = () => {
       const changed = !st.cohort || st.cohort.id !== +b.dataset.cohort;
-      st.cohort = st.data.cohorts.find(c => c.id === +b.dataset.cohort); if (changed) { st.site = null; st.clin = null; }
+      st.cohort = st.data.cohorts.find(c => c.id === +b.dataset.cohort); if (changed) { st.site = null; st.clin = null; $("waitlist").checked = false; }
+      seatNote("");
       markOk("start-err"); drawClass(); if (changed) promoRecheck();
       const card = document.querySelector(`[data-cohort="${st.cohort.id}"]`); if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
     });
@@ -196,13 +265,13 @@
       const has = !st.cohort || flex() || st.cohort.groups.some(g => g.schedule === b.dataset.sched);
       b.disabled = !has; b.setAttribute("aria-checked", String(st.sched === b.dataset.sched));
       b.querySelector("small").textContent = (b.dataset.sched === "weekday" ? "Mon–Fri" : "Sat–Sun") + (has ? "" : " · not this date");
-      b.onclick = () => { st.sched = b.dataset.sched; st.site = null; markOk("sched-err"); drawClass(); };
+      b.onclick = () => { if (st.sched !== b.dataset.sched) { st.site = null; $("waitlist").checked = false; } st.sched = b.dataset.sched; seatNote(""); markOk("sched-err"); drawClass(); };
     });
     if (st.cohort && st.sched && !flex() && !st.cohort.groups.some(g => g.schedule === st.sched) && st.program !== "in_person") { st.sched = ""; }
     drawClin();
     drawCalendar();
     const gs = groupsFor();
-    if (st.program === "in_person" && gs.length === 1) st.site = gs[0];
+    if (st.program === "in_person" && gs.length === 1 && (!gs[0].full || gs[0].waitlist_open)) st.site = gs[0];
     $("site-lbl").hidden = clinLater();
     $("sites").innerHTML = !st.cohort ? `<p class="hint">Choose a start date first.</p>` : (!st.sched && st.program !== "in_person") ? `<p class="hint">Choose weekday or weekend first.</p>`
       : clinLater() ? `<p class="hint">You'll choose your clinical date and facility later with the Registrar. Clinicals must be finished by ${esc(longDate(nextYear(st.cohort.start)))}.</p>`
@@ -218,7 +287,7 @@
           <span class="left"><b>${esc(siteName(g))}</b><small>${esc(g.address || g.city || "")}</small></span>
           <span class="right">${tag}<span class="pick">${sel ? "Selected" : g.full ? "Join waitlist" : "Choose"}</span></span>
           <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`; }).join("");
-    document.querySelectorAll("[data-site]").forEach(b => b.onclick = () => { st.site = gs.find(g => g.site_id === +b.dataset.site); markOk("site-err"); drawClass(); });
+    document.querySelectorAll("[data-site]").forEach(b => b.onclick = () => { if (!st.site || st.site.site_id !== +b.dataset.site) $("waitlist").checked = false; st.site = gs.find(g => g.site_id === +b.dataset.site); seatNote(""); markOk("site-err"); drawClass(); });
     $("idyl").hidden = !(st.site && st.site.idylwood);
     $("wl").hidden = !(st.site && st.site.full);
     if (st.site && st.site.full) $("wl-text").textContent = `All ${st.site.cap} seats for this start date, schedule and facility are taken. You can still register for the waitlist; the Registrar will contact you as soon as a seat opens.`;
@@ -302,7 +371,7 @@
     if (g) { box.hidden = false; box.querySelector("i").style.width = Math.min(100, Math.round(g.taken / g.cap * 100)) + "%";
       box.querySelector("p").textContent = g.full ? "This group is full. You can join the waitlist." : `${seatsLeft(g)} of ${g.cap} seats left in this group`; }
     else box.hidden = true;
-    drawFee(); drawConfirm();
+    drawFee(); drawConfirm(); save();
   }
   function feeFor() {
     if (!st.data) return null; const fees = st.data.fees;
@@ -442,6 +511,9 @@
       $("check-body").innerHTML = TEST.map((part, pi) => `<div class="part"><p class="part-h">${esc(part.h)}</p>${part.passage ? `<div class="passage">${esc(part.p)}</div>` : `<p class="hint">${esc(part.p)}</p>`}
         ${part.qs.map((q, qi) => { n++; return `<div class="q" role="radiogroup" aria-label="Question ${n}"><p>${n}. ${esc(q[0])}</p><div class="opts">${q[1].map((o, oi) => `<label><input type="radio" name="q${pi}_${qi}" value="${oi}"><span>${esc(o)}</span></label>`).join("")}</div></div>`; }).join("")}</div>`).join("");
       $("check-body").addEventListener("change", () => { const a = $("check-body").querySelectorAll("input:checked").length; $("check-count").textContent = `Answered ${a} of ${TOTAL}`; $("check-done").disabled = a < TOTAL; });
+      Object.entries(saved.quiz || {}).forEach(([k, v]) => { const i = $("check-body").querySelector(`input[name="${k}"][value="${v}"]`); if (i) i.checked = true; });
+      $("check-body").addEventListener("change", e => { if (e.target.name) { saved.quiz[e.target.name] = e.target.value; save(); } });
+      $("check-body").dispatchEvent(new Event("change"));
       built = true;
     }
     $("check").hidden = false; document.body.style.overflow = "hidden"; $("check-body").scrollTop = 0;
@@ -458,7 +530,9 @@
     if (!validate()) return;
     // A code typed but not applied yet: check it now. A wrong code stops here, so it can't be lost silently.
     if (promoCode() && (!st.promo || st.promo.code !== promoCode()) && !await promoCheck()) { $("promo_code").scrollIntoView({ behavior: "smooth", block: "center" }); $("promo_code").focus({ preventScroll: true }); return; }
-    openCheck();
+    const b = $("submit"), label = b.textContent; b.disabled = true; b.textContent = "Checking seats…";
+    const ok = await recheckSeats(); b.disabled = false; b.textContent = label;
+    if (ok) openCheck();
   });
   $("check-done").onclick = async () => {
     const b = $("check-done"); b.disabled = true; b.textContent = "Saving your registration…";
@@ -478,7 +552,7 @@
       const r = await fetch(API + "submit", { method: "POST", headers: { "Content-Type": "application/json", apikey: CFG.supabaseKey }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(j.error || "We couldn't save your registration. Please try again.");
-      closeCheck(); showDone(j, body);
+      closeCheck(); forget(); showDone(j, body);
     } catch (err) {
       closeCheck(); b.disabled = false; b.textContent = "Finish & submit my registration";
       $("banner").hidden = false; $("banner").textContent = err.message;
@@ -515,5 +589,21 @@
   }
 
   if (location.hostname === "localhost") window.__regDebug = { done: showDone };   // preview the confirmation without submitting
-  setProgram(st.program, LINK_SCHED);
+
+  // Put back what they had, then load the classes fresh. A link's program always wins. Its weekday/weekend only applies
+  // when the link is opened, not on a refresh or Back, so a change made on the page is kept.
+  (async () => {
+    const back = NAV === "reload" || NAV === "back_forward", y = saved.y || 0;
+    FIELDS.forEach(el => { const v = saved.fields[el.id]; if (v == null) return; if (el.type === "checkbox") el.checked = v === true; else el.value = v; });
+    if (!st.program && saved.direct) st.program = saved.direct;
+    const promo = saved.promo;
+    await setProgram(st.program, back && saved.picks[st.program] ? "" : LINK_SCHED);
+    if (val("dob")) $("dob").dispatchEvent(new Event("change"));
+    if (promo) promoRecheck();
+    if (back && y && ($("seat-note") || { hidden: true }).hidden) window.scrollTo(0, y);
+    $("form").addEventListener("input", save); $("form").addEventListener("change", save);
+    window.addEventListener("pagehide", save);
+  })();
+  // Back to a page the browser kept in memory: the choices are still there, but the seat counts are old.
+  window.addEventListener("pageshow", e => { if (e.persisted && !finished && st.data && st.cohort) recheckSeats(); });
 })();
