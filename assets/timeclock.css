@@ -85,3 +85,59 @@
   .sh-row > .tc-acts{order:4;grid-column:1 / -1;justify-content:flex-start;flex-wrap:wrap}
   .tc-rule:has(.sh-mail){flex-direction:column;align-items:stretch}
 }
+
+/* Availability and time off (availability.js) */
+.av-nav{display:flex;align-items:center;gap:8px}
+.av-cal{background:var(--sheet);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.av-wd,.av-g{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.av-wd span{padding:8px 10px;font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line)}
+.av-c{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:84px;padding:8px;border:0;border-right:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);background:var(--sheet);color:var(--ink);font:inherit;text-align:left;cursor:pointer;min-width:0;overflow:hidden}
+.av-c:nth-child(7n){border-right:0}
+.av-c:nth-child(n+36){border-bottom:0}
+.av-c b{font-size:14px}
+.av-c.on{background:var(--ok-soft)}
+.av-c.no{background:var(--line-soft)}
+.av-c.no b{color:var(--muted)}
+.av-c.out b{opacity:.55}
+.av-c.today b{background:var(--accent);color:var(--on-accent,#fff);border-radius:999px;padding:0 7px;opacity:1}
+.av-c.picked{box-shadow:inset 0 0 0 2px var(--teal)}
+.av-c:disabled{cursor:default;opacity:.5}
+.av-c:focus-visible{outline:2px solid var(--teal);outline-offset:-3px}
+.av-h{font-size:12px;color:var(--muted)}
+.av-m{font-size:12px;font-weight:600;border-radius:6px;padding:1px 6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av-m i{font-style:normal}
+.av-m.off{background:var(--due-soft,var(--line-soft));color:var(--due)}
+.av-m.sh{background:var(--navy);color:var(--sheet)}
+.av-m.op{border:1px dashed var(--teal);color:var(--accent-ink)}
+.av-legs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.av-leg{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;background:var(--sheet);color:var(--ink);font:inherit;font-size:12px;font-weight:600;padding:5px 12px;cursor:pointer}
+.av-leg[aria-pressed="false"]{opacity:.55;text-decoration:line-through}
+.av-leg i{width:10px;height:10px;border-radius:3px;background:var(--teal)}
+.av-leg.shifts i{background:var(--navy)}
+.av-leg.off i{background:var(--due)}
+.av-leg.open i{background:none;border:1px dashed var(--teal)}
+.av-bar{position:sticky;bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--sheet);border:1px solid var(--teal);border-radius:12px;box-shadow:var(--card-shadow);padding:10px 14px;margin-right:72px}
+.av-t{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+.av-t input{height:36px;border:1px solid var(--line);border-radius:12px;padding:0 8px;background:var(--field);color:var(--ink);font:inherit}
+.av-t input:disabled{opacity:.45}
+.av-wrow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+#tc-form .av-wrow .chk{margin:0}
+.tc small.av-warn,.av-warn{color:var(--due);font-weight:600}
+#ev-av:empty{display:none}
+.av-tb{border-collapse:collapse;width:100%;font-size:12px}
+.av-tb th,.av-tb td{padding:8px 6px;text-align:center;border-bottom:1px solid var(--line-soft);white-space:nowrap}
+.av-tb th:first-child{text-align:left;padding-left:14px;position:sticky;left:0;background:var(--sheet);font-size:14px}
+.av-tb thead th{color:var(--muted);font-weight:600;font-size:12px!important}
+.av-tb td.on{background:var(--ok-soft)}
+.av-tb td.no{background:var(--line-soft);color:var(--muted)}
+.av-tb td.off{background:var(--due-soft,var(--line-soft));color:var(--due);font-weight:700}
+.av-tb i{display:block;font-style:normal;font-weight:700}
+.av-tb i.av-q{color:var(--due)}
+@media (max-width:720px){
+  .av-c{min-height:64px;padding:5px 4px}
+  .av-h{font-size:10px;letter-spacing:-.02em}
+  .av-m{font-size:10px;padding:1px 4px}
+  .av-m.sh i,.av-m.op i{display:none}
+  .av-wd span{padding:8px 4px;text-align:center}
+  .av-bar{margin-right:0;bottom:8px;gap:6px;padding:10px 12px}
+}

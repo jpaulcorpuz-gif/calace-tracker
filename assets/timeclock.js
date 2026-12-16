@@ -9,6 +9,7 @@ const esc = v => C.esc(v), num = v => +v || 0;
 
 /* ---------------- switch, dates and hours ---------------- */
 const SH = () => window.CalaceShifts && CalaceShifts.usable() ? CalaceShifts : null;   // shifts.js, when that switch is on
+const AV = () => window.CalaceAvail && CalaceAvail.usable() ? CalaceAvail : null;   // availability.js, when that switch is on
 const state = () => ((C.S.settings || {}).features || {}).time_clock || "off";
 const usable = () => state() === "on" || (state() === "admins" && C.isAdmin());
 const fmt = (o, l = "en-US") => new Intl.DateTimeFormat(l, { timeZone: TZ, ...o });
@@ -41,7 +42,7 @@ async function load(quiet) {
   if (!usable()) return;
   const n = ++seq, [p_from, p_to] = range();
   try {
-    const [me, team] = await Promise.all([rpc("time_me", { p_from, p_to }), C.can("timepay") ? rpc("time_team", { p_from, p_to }) : null, SH() ? SH().loadMine() : null]);
+    const [me, team] = await Promise.all([rpc("time_me", { p_from, p_to }), C.can("timepay") ? rpc("time_team", { p_from, p_to }) : null, SH() ? SH().loadMine() : null, AV() && T.tab === "avail" ? AV().loadMine() : null]);
     if (n !== seq) return;
     T.me = me; T.team = team; T.err = ""; T.skew = new Date(me.now) - Date.now();
   } catch (e) { if (n !== seq) return; if (!quiet || !T.me) T.err = e.message; }
@@ -85,15 +86,15 @@ function draw() {
     return;
   }
   if (!T.me) { w.innerHTML = T.err ? `<div class="empty"><h3>Your time clock couldn't load</h3><p>${esc(T.err)}</p><button class="ghost" type="button" id="tc-again">Try again</button></div>` : `<div class="skel" aria-label="Loading"><i></i><i></i><i></i></div>`; if ($("tc-again")) $("tc-again").onclick = () => { T.err = ""; draw(); load(); }; return; }
-  const tabs = [["me", "My time"]].concat(T.team ? [["all", "Everyone"], ["req", "Requests" + (T.team.pending.length ? ` (${T.team.pending.length})` : "")]] : [], T.team && C.can("timepay", 2) ? [["setup", "Setup"]] : []);
+  const tabs = [["me", "My time"]].concat(AV() ? [["avail", "Availability"]] : [], T.team ? [["all", "Everyone"], ["req", "Requests" + (T.team.pending.length ? ` (${T.team.pending.length})` : "")]] : [], T.team && C.can("timepay", 2) ? [["setup", "Setup"]] : []);
   if (!tabs.some(t => t[0] === T.tab)) T.tab = "me";
   w.innerHTML = `<div class="tc">${state() === "admins" ? `<p class="small-note warn-note">Testing: only admins can see and use the Time Clock right now.</p>` : ""}
     ${tabs.length > 1 ? `<div class="tabs" role="group" aria-label="Time Clock">${tabs.map(([k, l]) => `<button type="button" data-tctab="${k}" aria-pressed="${T.tab === k}">${l}</button>`).join("")}</div>` : ""}
     ${T.err ? `<p class="tc-err" role="alert">${esc(T.err)}</p>` : ""}
-    ${T.tab === "all" ? viewAll() : T.tab === "req" ? viewReq() : T.tab === "setup" ? viewSetup() : viewMe()}</div>`;
+    ${T.tab === "all" ? viewAll() : T.tab === "req" ? viewReq() : T.tab === "setup" ? viewSetup() : T.tab === "avail" ? AV().view() : viewMe()}</div>`;
   w.querySelectorAll("[data-tctab]").forEach(b => b.onclick = () => { T.tab = b.dataset.tctab; T.err = ""; draw(); });
   if ($("tc-period")) $("tc-period").onchange = e => { T.period = e.target.value; e.target.blur(); load(); };
-  ({ all: wireAll, req: wireReq, setup: wireSetup }[T.tab] || wireMe)(w);
+  ({ all: wireAll, req: wireReq, setup: wireSetup, avail: x => AV().wire(x) }[T.tab] || wireMe)(w);
 }
 const periodSel = () => `<select id="tc-period" aria-label="Period">${PERIODS.map(([k, l]) => `<option value="${k}"${T.period === k ? " selected" : ""}>${l}</option>`).join("")}</select>`;
 function periodText() { const [a, b] = range(); return long(a + "T12:00:00Z") + " – " + long(b + "T12:00:00Z"); }
@@ -280,10 +281,10 @@ function placeEditor(p) {
 const STATES = [["off", "Off"], ["admins", "Admins only"], ["on", "On"]];
 function switches() {
   return `<section class="ov-sec" id="feat"><h2>New features</h2><div class="tc-rules"><div class="tc-rule"><div><b>Time Clock</b><small>Staff and instructors clock in and out, and see their own hours. While it's off, the page says "Coming Soon" and nothing can be recorded.</small></div>
-    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}</div></section>`;
+    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}</div></section>`;
 }
 function wireSwitches() {
-  if (window.CalaceShifts) CalaceShifts.wireSwitch();
+  if (window.CalaceShifts) CalaceShifts.wireSwitch(); if (window.CalaceAvail) CalaceAvail.wireSwitch();
   document.querySelectorAll("#feat [data-feat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.feat; if (k === state()) return;
     if (k === "on" && !(await C.askConfirm({ title: "Turn on the Time Clock for everyone?", text: "Every staff member and instructor will be able to clock in. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" }))) return;
@@ -293,6 +294,6 @@ function wireSwitches() {
   });
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && C && C.S.page === "timeclock" && usable()) load(true); });
-const kit = { rpc, act, dialog, sw, usable, time, long, hm, now, today, plus, badge, redraw: () => { badge(); draw(); } };
-window.CalaceTime = { init(c) { C = c; if (window.CalaceShifts) CalaceShifts.init(c, kit); }, start() { badge(); if (usable()) load(true); }, render, badge, switches, wireSwitches };
+const kit = { rpc, act, dialog, sw, usable, time, long, day, hm, now, today, plus, badge, redraw: () => { badge(); draw(); } };
+window.CalaceTime = { init(c) { C = c; if (window.CalaceShifts) CalaceShifts.init(c, kit); if (window.CalaceAvail) CalaceAvail.init(c, kit); }, start() { badge(); if (usable()) load(true); }, render, badge, switches, wireSwitches };
 })();

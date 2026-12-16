@@ -3656,6 +3656,7 @@ function openEvent(id, defaults) {
     return out; };
   const repNote = () => { if ($("ev-repn")) { const n = repDays().length; $("ev-repn").textContent = `${n} ${n === 1 ? "day" : "days"} will be added${n >= 200 ? " (the most at once)" : ""}.`; } };
   if ($("ev-rep")) { $("ev-rep").onchange = () => { $("ev-repbox").hidden = !$("ev-rep").checked; repNote(); }; $("ev-repbox").addEventListener("change", repNote); $("ev-day").addEventListener("change", repNote); }
+  if (window.CalaceAvail && edit) CalaceAvail.wireEvent(repDays);
   if ($("ev-save")) $("ev-save").onclick = async () => {
     const err = $("save-err"), fail = msg => { err.hidden = false; err.textContent = msg; shake($("ev-save")); };
     const row = { title: $("ev-title").value.trim(), kind: $("ev-kind").value, start_time: $("ev-start").value || null, end_time: $("ev-end").value || null,

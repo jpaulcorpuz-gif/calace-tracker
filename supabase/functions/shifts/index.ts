@@ -12,12 +12,23 @@ const reply = (b: unknown, status = 200) => new Response(JSON.stringify(b), { st
 
 // ---------------------------------------------------------------- wording
 type Shift = { title: string; starts: string; ends: string; place?: string | null; address?: string | null; breaks?: { name?: string; paid?: boolean; minutes?: number }[] };
-type Notice = { id: number; email: string; name?: string | null; phone?: string | null; kind: string; data: { shifts: Shift[]; note?: string | null; who?: string; expires_at?: string } };
+type Notice = { id: number; email: string; name?: string | null; phone?: string | null; kind: string; data: { shifts: Shift[]; note?: string | null; who?: string; expires_at?: string; ranges?: { start: string; end: string }[] } };
 const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: TZ, ...o });
 const dayOf = (x: string) => fmt({ weekday: "short", month: "short", day: "numeric" }).format(new Date(x)), timeOf = (x: string) => fmt({ hour: "numeric", minute: "2-digit" }).format(new Date(x));
 const when = (s: Shift) => `${dayOf(s.starts)}, ${timeOf(s.starts)} – ${timeOf(s.ends)}`;
 const brk = (s: Shift) => (s.breaks ?? []).filter(b => Number(b.minutes) > 0).map(b => `${b.name || "Break"}, ${b.minutes} min ${b.paid ? "paid" : "unpaid"}`).join("; ");
+// Time off: whole days, no shift. The office hears about requests, the person hears the answer.
+function offWords(n: Notice) {
+  const d1 = (x: string) => dayOf(x + "T20:00:00Z"), dates = (n.data.ranges ?? []).map(r => r.start === r.end ? d1(r.start) : `${d1(r.start)} – ${d1(r.end)}`).join(", "), who = n.data.who ?? "Someone", office = n.kind.startsWith("office_");
+  const [subject, lead] = ({ office_timeoff: [`Time off request: ${who}, ${dates}`, `${who} asked for time off.`], office_timeoff_back: [`Time off cancelled: ${who}, ${dates}`, `${who} cancelled their approved time off and can work again.`],
+    timeoff_yes: [`Time off approved: ${dates}`, "Your time off was approved."], timeoff_no: [`Time off not approved: ${dates}`, "Your time off wasn't approved, or the approval was taken back."] } as Record<string, [string, string]>)[n.kind];
+  const note = n.data.note ? (office ? `Their note: ${n.data.note}` : `Note from the office: ${n.data.note}`) : "", first = String(n.name ?? "").includes("@") ? "" : String(n.name ?? "").split(/\s+/)[0], link = APP + (office ? "#schedule" : "#timeclock");
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1e252d;line-height:1.5"><p>Hi${first && !office ? " " + esc(first) : ""},</p><p>${esc(lead)}</p><p style="border-left:4px solid #0F766E;padding:4px 0 4px 12px"><b>${esc(dates)}</b></p>${note ? `<p>${esc(note)}</p>` : ""}
+    <p><a href="${link}" style="display:inline-block;background:#0F766E;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:bold">${office ? "Open the Schedule" : "Open strmera"}</a></p><p style="color:#5E716E;font-size:13px">Questions? Call or text ${PHONE}.</p><p>CAL ACE Nursing Academy</p></div>`;
+  return { subject, html, text: `CAL ACE: ${lead} ${dates}.${note ? " " + note : ""}` };
+}
 export function words(n: Notice) {
+  if (n.kind.includes("timeoff")) return offWords(n);
   const l = n.data.shifts, one = l.length === 1, s = l[0], d = one ? dayOf(s.starts) : "", who = n.data.who ?? "Someone", till = n.data.expires_at ? `${dayOf(n.data.expires_at)}, ${timeOf(n.data.expires_at)}` : "";
   const W: Record<string, [string, string, string]> = {   // subject, first line, button ("" = none)
     assigned: [one ? `Your CAL ACE shift on ${d}` : `Your ${l.length} CAL ACE shifts`, one ? "You're scheduled for this shift. Please confirm that you can make it." : "You're scheduled for these shifts. Please confirm that you can make them.", "Confirm my " + (one ? "shift" : "shifts")],

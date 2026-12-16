@@ -69,3 +69,15 @@ Not planned: voice and video calls (needs a paid calling service; the demo's cal
 - Messages: a job (`shift-notices`, every minute) calls the `shifts` function only when something is waiting. Email from the CAL ACE mailbox; texts only to people who entered their own mobile number and ticked the box. Reminders (24 h, 1 h) start Off and go once per shift and time. While set to Admins only, only admins get messages.
 - Planned breaks are saved on the Schedule entry (`schedule_events.breaks`) and are for planning only. Pay uses clocked hours.
 - Screens: `assets/shifts.js`, hooked into `timeclock.js` and `app.js`.
+
+## Availability and time off: how it was built (part 4)
+
+- Own switch, `settings.features.availability`. It also needs Shifts (and the Time Clock) on. Ships Off.
+- Tables `avail_weeks` (usual week), `avail_days` (single days) and `time_off`; no client access, everything through the `avail_*` functions in `supabase/migrations/20261216000003_availability.sql`.
+- People: Time Clock > Availability. Month calendar (Monday first), pick several days at once, usual week, time-off requests. Days next to each other become one request. They can cancel until it's over.
+- Office (edit access to Schedule): Schedule > Shifts > Time off. Approve, decline with a reason, take back, and a two-week "Who can work" table. Nobody answers their own request.
+- Approved time off blocks assigning, offering and picking up (it goes through `private.shift_clash`, which every shift rule already uses). Being marked unavailable, or a shift outside someone's hours, only warns the office; an offer to all instructors doesn't message those people, but they can still see it.
+- Someone who hasn't set hours counts as "not set", never as unavailable. Approving time off doesn't remove shifts; the office sees which ones are left.
+- The Schedule entry form warns while typing an instructor (`avail_check`). It never blocks saving.
+- Messages use `shift_notices` and the `shifts` function: the office email hears about requests and cancelled approvals, the person hears the answer.
+- Screens: `assets/availability.js`.

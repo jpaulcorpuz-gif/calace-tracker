@@ -7,6 +7,7 @@ let C = null, K = null, M = null, B = null, mErr = "", bErr = "", V = { tab: "to
 const $ = id => document.getElementById(id), esc = v => C.esc(v), n1 = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 const feats = () => (C.S.settings || {}).features || {}, state = () => feats().shifts || "off";
 const usable = () => !!C && K.usable() && (state() === "on" || (state() === "admins" && C.isAdmin()));
+const AV = () => window.CalaceAvail && CalaceAvail.office() ? CalaceAvail : null;   // availability.js, when that switch is on
 const office = () => usable() && C.can("schedule", 2);
 
 /* ---------------- words ---------------- */
@@ -27,15 +28,15 @@ async function loadMine() {
 }
 async function loadBoard(quiet) {
   if (!office()) return; const n = ++seqB, t = K.today();
-  try { const r = await K.rpc("shift_board", { p_from: t, p_to: K.plus(t, V.days) }); if (n !== seqB) return; B = r; bErr = ""; } catch (e) { if (n !== seqB) return; if (!quiet || !B) bErr = e.message; }
+  try { const [r] = await Promise.all([K.rpc("shift_board", { p_from: t, p_to: K.plus(t, V.days) }), AV() ? AV().loadBoard() : null]); if (n !== seqB) return; B = r; bErr = ""; } catch (e) { if (n !== seqB) return; if (!quiet || !B) bErr = e.message; }
   badge(); if (onTab() && !(quiet && typing())) draw();
 }
 const onTab = () => C.S.page === "schedule" && C.S.cal.view === "shifts";
 const typing = () => !!$("layer").innerHTML || busy || (/^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "") && $("wrap").contains(document.activeElement));
-const todo = () => B && office() ? B.drops.length + B.problems : 0;
+const todo = () => B && office() ? B.drops.length + B.problems + (AV() ? AV().waiting() : 0) : 0;
 function badge() {
   const c = $("sched-ct"); if (!c || !office()) return; const n = todo();
-  if (n) { c.textContent = String(n); c.className = "ct warn"; c.title = n1(n, "shift") + " need attention"; } else { c.className = "ct"; c.title = ""; }
+  if (n) { c.textContent = String(n); c.className = "ct warn"; c.title = n1(n, "item") + " to look at"; } else { c.className = "ct"; c.title = ""; }
 }
 const toConfirm = () => M && usable() ? M.mine.filter(s => !s.answer && !s.started && !s.clocked).length : 0;
 // Something on the Schedule changed (by anyone): refresh once things settle.
@@ -56,7 +57,7 @@ function mine() {
       <div class="tc-list">${ask.map(s => row(s, `<button class="ghost sm" type="button" data-shbad="${s.id}">Report a problem</button><button class="primary sm" type="button" data-shyes="${s.id}">Confirm</button>`, s.changed ? `<span class="pill due">Changed since you confirmed</span>` : "")).join("")}</div></section>` : ""}
     ${M.offers.length ? `<section class="ov-sec"><h2>Available shifts</h2><p class="small-note">The first person to pick up a shift gets it.</p>
       <div class="tc-list">${M.offers.map(o => row({ ...o, notes: "" }, `<button class="ghost sm" type="button" data-shno="${o.offer}">Not for me</button><button class="primary sm" type="button" data-shtake="${o.offer}"${o.clash ? " disabled" : ""}>Pick up</button>`, `<span class="pill due">${esc(left(o.expires_at))}</span>`)
-        .replace("</div><span class=\"pill due\">", `${o.note ? `<small>Office: ${esc(o.note)}</small>` : ""}${o.clash ? `<small>You already have “${esc(o.clash)}” at that time.</small>` : ""}</div><span class="pill due">`)).join("")}</div></section>` : ""}
+        .replace("</div><span class=\"pill due\">", `${o.note ? `<small>Office: ${esc(o.note)}</small>` : ""}${o.clash ? `<small>${o.clash === "approved time off" ? "You have approved time off then." : `You already have “${esc(o.clash)}” at that time.`}</small>` : ""}</div><span class="pill due">`)).join("")}</div></section>` : ""}
     <section class="ov-sec"><h2>Upcoming shifts</h2>${rest.length ? `<div class="tc-list">${shown.map(s => row(s, s.started || s.clocked ? "" : `${s.answer === "problem" ? `<button class="ghost sm" type="button" data-shyes="${s.id}">Confirm</button>` : ""}<button class="ghost sm" type="button" data-shdrop="${s.id}">Drop shift</button>`,
         s.started ? `<span class="pill ok">Now</span>` : s.answer === "confirmed" ? `<span class="pill ok">Confirmed</span>` : s.answer === "problem" ? `<span class="pill hold">Problem reported</span>` : "")).join("")}</div>${rest.length > shown.length ? `<p><button class="ghost" type="button" data-shmore="1">Show all ${rest.length}</button></p>` : ""}`
       : `<p class="small-note">${ask.length ? "Shifts you confirm show here." : "No shifts on the Schedule for you in the next 60 days."}</p>`}</section>
@@ -86,16 +87,16 @@ let tabsHtml = null, wireTabs = null;
 function render(a, b) {
   tabsHtml = a || tabsHtml; wireTabs = b || wireTabs; draw(); if (!render.at || Date.now() - render.at > 3000) { render.at = Date.now(); loadBoard(true); }
 }
-const TABS = () => [["todo", "To do", B ? B.drops.length + B.problems + B.offers.filter(o => o.status === "expired" && !B.drops.some(d => d.id === o.id)).length : 0], ["conf", "Confirmations", 0], ["hist", "History", 0], ["set", "Settings", 0]];
+const TABS = () => [["todo", "To do", B ? B.drops.length + B.problems + B.offers.filter(o => o.status === "expired" && !B.drops.some(d => d.id === o.id)).length : 0], ["conf", "Confirmations", 0], ...(AV() ? [["off", "Time off", AV().waiting()]] : []), ["hist", "History", 0], ["set", "Settings", 0]];
 function draw() {
-  const w = $("wrap"); if (!w || !onTab()) return;
+  const w = $("wrap"); if (!w || !onTab()) return; if (V.tab === "off" && !AV()) V.tab = "todo";
   const body = !B ? (bErr ? `<div class="empty"><h3>Shifts couldn't load</h3><p>${esc(bErr)}</p><button class="ghost" type="button" id="sh-again">Try again</button></div>` : `<div class="skel" aria-label="Loading"><i></i><i></i><i></i></div>`)
     : `<div class="tc sh">${state() === "admins" || feats().time_clock === "admins" ? `<p class="small-note warn-note">Testing: only admins can see shifts, and only admins get messages.</p>` : ""}
       <div class="tabs" role="group" aria-label="Shifts">${TABS().map(([k, l, n]) => `<button type="button" data-shtab="${k}" aria-pressed="${V.tab === k}">${l}${n ? ` (${n})` : ""}</button>`).join("")}</div>
-      ${bErr ? `<p class="tc-err" role="alert">${esc(bErr)}</p>` : ""}${{ todo: vTodo, conf: vConf, hist: vHist, set: vSet }[V.tab]()}</div>`;
+      ${bErr ? `<p class="tc-err" role="alert">${esc(bErr)}</p>` : ""}${{ todo: vTodo, conf: vConf, hist: vHist, set: vSet, off: () => AV().board() }[V.tab]()}</div>`;
   w.innerHTML = `<div class="cal-page">${tabsHtml()}${body}</div>`; wireTabs(w);
   if ($("sh-again")) $("sh-again").onclick = () => { bErr = ""; draw(); loadBoard(); };
-  if (B) wire(w);
+  if (B) wire(w); if (B && V.tab === "off") AV().wireBoard(w, () => { badge(); draw(); });
 }
 const row = (s, mid, tag, btns) => `<div class="tc-row sh-row"><div>${when(s)}</div><div class="tc-mid">${mid}</div>${tag || "<span></span>"}<div class="tc-acts">${btns || ""}</div></div>`;
 const find = (s, name) => B.offers.find(o => o.id === s.id && o.status === "open");
@@ -125,7 +126,7 @@ function vConf() {
       ${no.size ? `<p class="small-note">These names aren't linked to a strmera account, so they can't get messages or confirm: ${esc(dot([...no].join(", ")))} Add them on Staff &amp; permissions, then link the name in Time Clock → Setup.</p>` : ""}</section>`;
 }
 const MODE = { drop: ["hold", "Dropped"], unassign: ["due", "Taken off"], open: ["due", "Opened to all"], reassign: ["off", "Assigned"], claim: ["ok", "Picked up"] };
-const KIND = { assigned: "Please confirm", reminder: "Reminder", offer: "Open shift", removed: "Taken off a shift", cancelled: "Shift cancelled", office_drop: "Shift dropped", office_problem: "Problem reported", office_claim: "Shift picked up", office_decline: "Offer declined" };
+const KIND = { assigned: "Please confirm", reminder: "Reminder", offer: "Open shift", removed: "Taken off a shift", cancelled: "Shift cancelled", office_drop: "Shift dropped", office_problem: "Problem reported", office_claim: "Shift picked up", office_decline: "Offer declined", office_timeoff: "Time off asked for", office_timeoff_back: "Time off cancelled", timeoff_yes: "Time off approved", timeoff_no: "Time off declined" };
 const NST = { pending: ["due", "Waiting to send"], sending: ["due", "Sending"], sent: ["ok", "Sent"], failed: ["hold", "Didn't send"], skipped: ["off", "Not sent"] };
 function vHist() {
   const short = e => (B.people.find(p => p.email === e) || {}).name || e;
@@ -167,21 +168,28 @@ function wire(w) {
 /* ---------------- dialogs for the office ---------------- */
 const HOURS = [[1, "1 hour"], [2, "2 hours"], [4, "4 hours"], [8, "8 hours"], [12, "12 hours"], [24, "24 hours"], [48, "2 days"], [168, "7 days"]];
 const after = () => loadBoard();
+// Marks who can't take a shift, or said they're not free, once the answer arrives.
+async function fit(s, sel) {
+  let r; try { r = await K.rpc("shift_fit", { p_event: s.id }); } catch (e) { return; }
+  const box = $(sel); if (box) { [...box.options].forEach(o => { const f = r[o.value]; if (f && f.no) { o.disabled = true; if (o.selected) box.value = ""; } if (f && (f.no || f.soft)) o.textContent += ` (${f.no ? (f.no === "approved time off" ? f.no : "already has " + f.no) : f.soft})`; }); }
+  document.querySelectorAll("#so-some input").forEach(i => { const f = r[i.value]; if (f && f.no) { i.disabled = true; i.checked = false; } if (f && (f.no || f.soft)) i.closest("label").insertAdjacentHTML("beforeend", ` <small>${esc(f.no ? (f.no === "approved time off" ? f.no : "already has " + f.no) : f.soft)}</small>`); });
+}
+const sentTo = r => `Offered to ${n1(r.offered, "person", "people")}.${r.busy && r.busy.length ? " Skipped, not free: " + dot(r.busy.join(", ")) : ""}${r.quiet && r.quiet.length ? " Not messaged, marked unavailable: " + dot(r.quiet.join(", ")) : ""}`;
 const peopleSel = (id, skip) => C.sel(id, "Who takes it", "", [["", "Choose a person"]].concat(B.people.filter(p => p.name !== skip).map(p => [p.email, p.name])));
 function offerBox(s) {
   const inst = B.people.filter(p => p.role === "instructor"), old = B.offers.find(o => o.id === s.id && o.status === "open");
   const run = K.dialog("Offer this shift", `${s.title}, ${at(s)}`, `<section><div class="tc-pick" role="radiogroup" aria-label="Who gets the offer"><label><input type="radio" name="so-to" value="all"${inst.length ? " checked" : " disabled"}><span><b>All instructors</b><small>${inst.length ? n1(inst.length, "person", "people") + " with a strmera account" : "No instructor has a strmera account yet"}</small></span></label><label><input type="radio" name="so-to" value="some"${inst.length ? "" : " checked"}><span><b>Only people I choose</b></span></label></div>
       <div id="so-some" class="sh-ppl" hidden>${B.people.map(p => `<label class="chk"><input type="checkbox" value="${esc(p.email)}"> ${esc(p.name)}</label>`).join("")}</div>
       ${C.sel("so-h", "Offer stays open for", 24, HOURS)}<div class="f"><label for="so-note">Note (optional)</label><textarea id="so-note" maxlength="300">${esc(old && old.note || "")}</textarea></div>
-      <p class="small-note">Each person gets a message. The first one to pick it up gets the shift. People who already work at that time are skipped. An offer always ends when the shift starts.</p></section>`, old ? "Replace the offer" : "Send offer");
+      <p class="small-note">Each person gets a message. The first one to pick it up gets the shift. People who already work or have time off then are skipped. An offer always ends when the shift starts.</p></section>`, old ? "Replace the offer" : "Send offer");
   const some = () => document.querySelector('[name="so-to"]:checked').value === "some", show = () => { $("so-some").hidden = !some(); };
   document.querySelectorAll('[name="so-to"]').forEach(r => r.onchange = show); show();
   $("tc-form").onsubmit = e => { e.preventDefault(); const l = some() ? [...document.querySelectorAll("#so-some input:checked")].map(i => i.value) : null;
-    run(async () => { const r = await K.rpc("shift_offer", { p_event: s.id, p_emails: l, p_hours: +$("so-h").value, p_note: $("so-note").value }); return `Offered to ${n1(r.offered, "person", "people")}.${r.busy.length ? " Skipped, already working: " + r.busy.join(", ") + "." : ""}`; }, null, after); };
+    run(async () => { const r = await K.rpc("shift_offer", { p_event: s.id, p_emails: l, p_hours: +$("so-h").value, p_note: $("so-note").value }); return sentTo(r); }, null, after); }; fit(s, "");
 }
 function assignBox(s) {
   const run = K.dialog("Assign this shift", `${s.title}, ${at(s)}`, `<section>${peopleSel("sa-who")}<p class="small-note">They get a message asking them to confirm.${s.instructor ? ` ${esc(s.instructor)} stays on it too.` : ""}</p></section>`, "Assign");
-  $("tc-form").onsubmit = e => { e.preventDefault(); run(() => K.rpc("shift_assign", { p_event: s.id, p_email: $("sa-who").value }), "Assigned.", after); };
+  $("tc-form").onsubmit = e => { e.preventDefault(); run(() => K.rpc("shift_assign", { p_event: s.id, p_email: $("sa-who").value }), "Assigned.", after); }; fit(s, "sa-who");
 }
 function moveBox(s, name) {
   const run = K.dialog(`Change ${name}'s shift`, `${s.title}, ${at(s)}`, `<section><div class="tc-pick" role="radiogroup" aria-label="What should happen"><label><input type="radio" name="sm-to" value="reassign" checked><span><b>Give it to someone else</b></span></label><label><input type="radio" name="sm-to" value="open"><span><b>Offer it to all instructors</b><small>The first one to pick it up gets it</small></span></label><label><input type="radio" name="sm-to" value="unassign"><span><b>Take them off, find cover later</b><small>It goes on the Needs cover list</small></span></label></div>
@@ -189,7 +197,7 @@ function moveBox(s, name) {
       <div class="f"><label for="sm-why">Reason (optional)</label><textarea id="sm-why" maxlength="300"></textarea></div><p class="small-note">${esc(name)} is told they're no longer on it, with your reason, if they have a strmera account. The history keeps that they had it.</p></section>`, "Save change");
   const mode = () => document.querySelector('[name="sm-to"]:checked').value, show = () => { $("sm-who-w").hidden = mode() !== "reassign"; $("sm-h-w").hidden = mode() !== "open"; };
   document.querySelectorAll('[name="sm-to"]').forEach(r => r.onchange = show);
-  $("tc-form").onsubmit = e => { e.preventDefault(); run(async () => { const r = await K.rpc("shift_override", { p_event: s.id, p_name: name, p_mode: mode(), p_to: $("sm-who").value || null, p_hours: +$("sm-h").value, p_reason: $("sm-why").value }); return r && r.offered ? `Offered to ${n1(r.offered, "person", "people")}.` : "Shift changed."; }, null, after); };
+  $("tc-form").onsubmit = e => { e.preventDefault(); run(async () => { const r = await K.rpc("shift_override", { p_event: s.id, p_name: name, p_mode: mode(), p_to: $("sm-who").value || null, p_hours: +$("sm-h").value, p_reason: $("sm-why").value }); return r && r.offered ? sentTo(r) : "Shift changed."; }, null, after); }; fit(s, "sm-who");
 }
 
 /* ---------------- planned breaks (in the Schedule entry) ---------------- */
@@ -224,5 +232,5 @@ function wireSwitch() {
   });
 }
 function start() { if (!usable()) return; loadMine().then(() => K.badge()); loadBoard(true); clearInterval(start.t); start.t = setInterval(() => { if (!document.hidden) loadBoard(true); }, onTab() ? 60000 : 300000); }
-window.CalaceShifts = { init(c, k) { C = c; K = k; }, usable, office, start, loadMine, mine, wireMine, toConfirm, render, badge, todo, changed, breaksBox, wireBreaks, breaksRow, switchRow, wireSwitch };
+window.CalaceShifts = { init(c, k) { C = c; K = k; }, usable, office, start, loadMine, offers: () => M ? M.offers : [], mine, wireMine, toConfirm, render, badge, todo, changed, breaksBox, wireBreaks, breaksRow, switchRow, wireSwitch };
 })();
