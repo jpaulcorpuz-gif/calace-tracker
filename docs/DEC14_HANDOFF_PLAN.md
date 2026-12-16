@@ -57,3 +57,15 @@ Not planned: voice and video calls (needs a paid calling service; the demo's cal
 - Nobody can approve or change their own hours. Old times and reasons are kept.
 - Location is read once at clock-in and clock-out; only the distance is saved. A web page can't watch for someone leaving the site.
 - Seeing everyone's hours needs the Time & Pay permission (admins have it; nobody else by default).
+
+## Shifts: how it was built (part 3)
+
+- Own switch, `settings.features.shifts` (Off / Admins only / On) on Staff & permissions. It also needs the Time Clock on. Ships Off.
+- The Schedule still says who works what. `shift_people` (told / confirmed / problem), `shift_offers`, `shift_moves` (every change, kept even if the entry is removed) and `shift_notices` sit around it. No client access; everything goes through the `shift_*` functions in `supabase/migrations/20261216000002_shifts.sql`.
+- Instructors: Time Clock > My time (confirm, report a problem, drop, pick up, get texts). A drop goes to the office and is never reopened to everyone by itself.
+- Office (edit access to Schedule): Schedule > Shifts (To do, Confirmations, History, Settings). An open shift is a Schedule entry without an instructor.
+- Changing the day, time or facility of a shift asks the person to confirm again. People are told again only when the office presses "Tell". Removing a shift, or giving it to someone else, tells the person if they had been told or had answered.
+- Picking up or assigning a shift is refused if the person already has one at that time, or has clocked in for it (taking off).
+- Messages: a job (`shift-notices`, every minute) calls the `shifts` function only when something is waiting. Email from the CAL ACE mailbox; texts only to people who entered their own mobile number and ticked the box. Reminders (24 h, 1 h) start Off and go once per shift and time. While set to Admins only, only admins get messages.
+- Planned breaks are saved on the Schedule entry (`schedule_events.breaks`) and are for planning only. Pay uses clocked hours.
+- Screens: `assets/shifts.js`, hooked into `timeclock.js` and `app.js`.

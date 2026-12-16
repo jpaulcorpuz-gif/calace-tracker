@@ -65,3 +65,23 @@
 .tc .ov-sec > .bill-wrap + .small-note{margin:10px 0 0}
 #tc-form .fg + .f,#tc-form .fg + .fg,#tc-form .small-note + .f,#tc-form .tc-acts + .f{margin-top:12px}
 #tc-form .chk{margin-top:12px}
+
+/* Shifts (shifts.js) */
+.tc .sh-row{grid-template-columns:150px minmax(0,1fr) auto auto}
+.sh-row .tc-acts{justify-content:flex-end;flex-wrap:nowrap}
+.sh-row .tc-mid small b{font-weight:700;color:var(--ink)}
+.tc .tc-rule .sh-mail{width:min(280px,100%);text-align:left}
+.sh-ppl{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 12px;margin-top:10px}
+#tc-form .sh-ppl .chk{margin-top:0}
+#tc-form .tc-pick + .f,#tc-form .tc-pick + div .f,#tc-form .sh-ppl + .f,#tc-form .f + .f,#tc-form div + .f{margin-top:12px}
+.tc-pick small{display:block;color:var(--muted);font-size:12px}
+.sh-brk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.sh-brk input,.sh-brk select{height:36px;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--field);color:var(--ink);font:inherit}
+.sh-brk input[type=text]{flex:1 1 90px;min-width:0}
+.sh-brk input[type=number]{width:72px;text-align:right}
+@media (max-width:720px){
+  .tc .sh-row{grid-template-columns:minmax(0,1fr) auto}
+  .sh-row > .pill{order:2;justify-self:end}
+  .sh-row > .tc-acts{order:4;grid-column:1 / -1;justify-content:flex-start;flex-wrap:wrap}
+  .tc-rule:has(.sh-mail){flex-direction:column;align-items:stretch}
+}

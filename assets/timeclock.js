@@ -8,6 +8,7 @@ const $ = id => document.getElementById(id);
 const esc = v => C.esc(v), num = v => +v || 0;
 
 /* ---------------- switch, dates and hours ---------------- */
+const SH = () => window.CalaceShifts && CalaceShifts.usable() ? CalaceShifts : null;   // shifts.js, when that switch is on
 const state = () => ((C.S.settings || {}).features || {}).time_clock || "off";
 const usable = () => state() === "on" || (state() === "admins" && C.isAdmin());
 const fmt = (o, l = "en-US") => new Intl.DateTimeFormat(l, { timeZone: TZ, ...o });
@@ -40,7 +41,7 @@ async function load(quiet) {
   if (!usable()) return;
   const n = ++seq, [p_from, p_to] = range();
   try {
-    const [me, team] = await Promise.all([rpc("time_me", { p_from, p_to }), C.can("timepay") ? rpc("time_team", { p_from, p_to }) : null]);
+    const [me, team] = await Promise.all([rpc("time_me", { p_from, p_to }), C.can("timepay") ? rpc("time_team", { p_from, p_to }) : null, SH() ? SH().loadMine() : null]);
     if (n !== seq) return;
     T.me = me; T.team = team; T.err = ""; T.skew = new Date(me.now) - Date.now();
   } catch (e) { if (n !== seq) return; if (!quiet || !T.me) T.err = e.message; }
@@ -49,8 +50,8 @@ async function load(quiet) {
 const busyTyping = () => !!$("layer").innerHTML || T.busy || /^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "") && $("wrap").contains(document.activeElement);
 function badge() {
   const c = $("time-ct"); if (!c) return;
-  const n = T.team && C.can("timepay", 2) ? T.team.pending.length : 0;
-  c.textContent = !usable() ? "Soon" : n ? String(n) : T.me && T.me.open ? "In" : ""; c.className = "ct" + (n && usable() ? " warn" : ""); c.title = !usable() ? "Coming soon" : n ? n + " time corrections to check" : "";
+  const fix = T.team && C.can("timepay", 2) ? T.team.pending.length : 0, conf = SH() ? SH().toConfirm() : 0, n = fix + conf;
+  c.textContent = !usable() ? "Soon" : n ? String(n) : T.me && T.me.open ? "In" : ""; c.className = "ct" + (n && usable() ? " warn" : ""); c.title = !usable() ? "Coming soon" : [fix ? fix + " time corrections to check" : "", conf ? conf + " shifts to confirm" : ""].filter(Boolean).join(", ");
 }
 async function act(fn, done) {
   if (T.busy) return; T.busy = true; document.querySelectorAll("#wrap .tc button").forEach(b => b.disabled = true);
@@ -128,7 +129,7 @@ function viewMe() {
       <p class="small-note">Your location is read once when you clock in and once when you clock out, only at places with a map point. Only the distance is saved.</p></section>`;
   const open = m.entries.filter(e => !e.clock_out).length, pend = new Set(m.changes.filter(c => c.status === "pending").map(c => c.entry_id));
   return `${clock}
-    ${next.length ? `<section class="ov-sec"><h2>Coming up</h2><div class="tc-list">${next.map(s => `<div class="tc-row"><div><b>${esc(long(s.starts))}</b><small>${esc(time(s.starts))} – ${esc(time(s.ends))}</small></div><div class="tc-mid">${esc([s.title, s.place_name].filter(Boolean).join(" · "))}</div></div>`).join("")}</div></section>` : ""}
+    ${SH() ? SH().mine() : next.length ? `<section class="ov-sec"><h2>Coming up</h2><div class="tc-list">${next.map(s => `<div class="tc-row"><div><b>${esc(long(s.starts))}</b><small>${esc(time(s.starts))} – ${esc(time(s.ends))}</small></div><div class="tc-mid">${esc([s.title, s.place_name].filter(Boolean).join(" · "))}</div></div>`).join("")}</div></section>` : ""}
     <section class="ov-sec"><div class="tc-head"><div><h2>My hours</h2><p class="small-note">${esc(periodText())} · <b>${hm(total(m.entries))}</b>${open ? " plus the time you're working now" : ""}</p></div>
       <div class="tc-tools">${periodSel()}<button class="ghost" type="button" id="tc-miss">Add missed time</button><button class="ghost" type="button" id="tc-csv"${m.entries.length ? "" : " disabled"}>Download</button></div></div>
       ${m.entries.length ? `<div class="tc-list">${m.entries.map(e => `<div class="tc-row"><div><b>${esc(long(e.clock_in))}</b><small>${esc(span(e))}</small></div><div class="tc-mid">${esc([where(e), brk(e)].filter(Boolean).join(" · "))}${flags(e) ? `<div class="tc-flags">${flags(e)}</div>` : ""}</div>
@@ -142,7 +143,7 @@ function wireMe(w) {
     if ($("tc-run")) { const s = Math.floor(worked(o) * 60); $("tc-run").textContent = [s / 3600, s / 60 % 60, s % 60].map(x => String(Math.floor(x)).padStart(2, "0")).join(":"); }
     else if ($("tc-now")) $("tc-now").textContent = time(now()); else clearInterval(tick);
   };
-  run(); tick = setInterval(run, 1000);
+  run(); tick = setInterval(run, 1000); if (SH()) SH().wireMine(w);
   w.querySelectorAll('[name="tc-shift"]').forEach(i => i.onchange = () => { T.shift = i.value === "none" ? "none" : +i.value; draw(); const n = w.querySelector('[name="tc-shift"]:checked'); if (n) n.focus(); });
   if ($("tc-place")) $("tc-place").onchange = e => { T.place = e.target.value; };
   if ($("tc-in")) $("tc-in").onclick = () => {
@@ -243,9 +244,9 @@ function dialog(title, sub, body, ok, extra) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title"><div class="dh"><div><h2 id="dh-title">${esc(title)}</h2><p>${esc(sub || "")}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     <form class="db" id="tc-form" autocomplete="off">${body}</form><div class="df"><button class="primary" type="submit" form="tc-form" id="tc-ok">${esc(ok)}</button><button class="ghost" type="button" data-close="1">Cancel</button>${extra || ""}<span class="err" id="tc-ferr" role="alert" hidden></span></div></div>`;
   const first = $("tc-form").querySelector("input,select,textarea"); if (first) first.focus();
-  return (fn, done) => {
+  return (fn, done, after) => {   // done: the message, or null to show what fn returns
     $("tc-ok").disabled = true; $("tc-ferr").hidden = true;
-    return fn().then(() => { C.closeDrawer(); C.toast(done); if (back && back.isConnected) back.focus(); return load(); }).catch(e => { if (!$("tc-ferr")) return C.toast(e.message); $("tc-ferr").hidden = false; $("tc-ferr").textContent = e.message; $("tc-ok").disabled = false; });
+    return fn().then(r => { C.closeDrawer(); C.toast(done || r); if (back && back.isConnected) back.focus(); return (after || load)(); }).catch(e => { if (!$("tc-ferr")) return C.toast(e.message); $("tc-ferr").hidden = false; $("tc-ferr").textContent = e.message; $("tc-ok").disabled = false; });
   };
 }
 function editor({ mode, e }) {
@@ -279,9 +280,10 @@ function placeEditor(p) {
 const STATES = [["off", "Off"], ["admins", "Admins only"], ["on", "On"]];
 function switches() {
   return `<section class="ov-sec" id="feat"><h2>New features</h2><div class="tc-rules"><div class="tc-rule"><div><b>Time Clock</b><small>Staff and instructors clock in and out, and see their own hours. While it's off, the page says "Coming Soon" and nothing can be recorded.</small></div>
-    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div></div></section>`;
+    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}</div></section>`;
 }
 function wireSwitches() {
+  if (window.CalaceShifts) CalaceShifts.wireSwitch();
   document.querySelectorAll("#feat [data-feat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.feat; if (k === state()) return;
     if (k === "on" && !(await C.askConfirm({ title: "Turn on the Time Clock for everyone?", text: "Every staff member and instructor will be able to clock in. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" }))) return;
@@ -291,5 +293,6 @@ function wireSwitches() {
   });
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && C && C.S.page === "timeclock" && usable()) load(true); });
-window.CalaceTime = { init(c) { C = c; }, start() { badge(); if (usable()) load(true); }, render, badge, switches, wireSwitches };
+const kit = { rpc, act, dialog, sw, usable, time, long, hm, now, today, plus, badge, redraw: () => { badge(); draw(); } };
+window.CalaceTime = { init(c) { C = c; if (window.CalaceShifts) CalaceShifts.init(c, kit); }, start() { badge(); if (usable()) load(true); }, render, badge, switches, wireSwitches };
 })();

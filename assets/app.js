@@ -459,7 +459,8 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "schedule_events" }, p => {
       S.events = S.events || [];
       if (p.eventType === "DELETE") removeLocal(S.events, p.old.id); else upsertLocal(S.events, p.new);
-      renderRail(); if (S.page === "schedule" && !$("layer").innerHTML) renderSchedule();
+      renderRail(); if (S.page === "schedule" && S.cal.view !== "shifts" && !$("layer").innerHTML) renderSchedule();
+      if (window.CalaceShifts) CalaceShifts.changed();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "email_templates" }, p => {
       S.templates = S.templates || [];
@@ -545,7 +546,7 @@ function renderRail() {
   $("leads-ct").textContent = nLeads || ""; $("nav-leads").setAttribute("aria-current", S.page === "leads");
     $("nav-home").setAttribute("aria-current", S.page === "home"); $("nav-home-li").hidden = !pageAllowed("home");
   $("nav-sched").setAttribute("aria-current", S.page === "schedule"); $("nav-sched-li").hidden = !pageAllowed("schedule");
-  $("sched-ct").textContent = (S.events || []).filter(e => e.day === ISO_TODAY).length || "";
+  $("sched-ct").textContent = (S.events || []).filter(e => e.day === ISO_TODAY).length || ""; if (shiftsOn()) CalaceShifts.badge();
   document.querySelectorAll(".rail [data-icon]").forEach(b => { const s = b.querySelector("span"); if (s && !s.querySelector(".ic")) s.insertAdjacentHTML("afterbegin", icon(b.dataset.icon)); });
   $("nav-staff").setAttribute("aria-current", S.page === "staff");
   $("nav-classes").setAttribute("aria-current", S.page === "classes"); $("nav-classes-li").hidden = !pageAllowed("classes");
@@ -3447,7 +3448,8 @@ function evMeta(e) {
   return [lab(SCHED_KINDS, e.kind) !== e.kind ? lab(SCHED_KINDS, e.kind) : "", site ? site.short_name : "", e.instructor || "", e.program ? lab(SCHED_PROGRAMS, e.program) : "", co ? "Starts " + fmtDate(co.start_date, false) : ""].filter(Boolean);
 }
 const CAL_VIEWS = [["cal", "Calendar"], ["inst", "Instructors"], ["events", "Events"]];
-const calViewTabs = () => `<div class="cc-tabs cal-views" role="tablist" aria-label="Schedule view">${CAL_VIEWS.map(([k, l]) => `<button type="button" role="tab" data-calview="${k}" aria-selected="${S.cal.view === k}">${l}</button>`).join("")}</div>`;
+const shiftsOn = () => !!(window.CalaceShifts && CalaceShifts.office());   // the office side of shifts.js
+const calViewTabs = () => `<div class="cc-tabs cal-views" role="tablist" aria-label="Schedule view">${CAL_VIEWS.concat(shiftsOn() ? [["shifts", "Shifts" + (CalaceShifts.todo() ? ` (${CalaceShifts.todo()})` : "")]] : []).map(([k, l]) => `<button type="button" role="tab" data-calview="${k}" aria-selected="${S.cal.view === k}">${l}</button>`).join("")}</div>`;
 function wireCalViews(w) { w.querySelectorAll("[data-calview]").forEach(b => b.onclick = () => { S.cal.view = b.dataset.calview; renderSchedule(); }); }
 // Clicking an entry in any view: CNA dates jump to that day on the calendar; official classes open in Class Configuration; the rest open the editor.
 function schedEntryClick(ev) {
@@ -3547,6 +3549,7 @@ function renderEventsView() {
 }
 
 function renderSchedule() {
+  if (S.cal.view === "shifts") { if (shiftsOn()) return CalaceShifts.render(calViewTabs, wireCalViews); S.cal.view = "cal"; }
   if (S.cal.view === "inst") return renderInstSchedule();
   if (S.cal.view === "events") return renderEventsView();
   const w = $("wrap"), c = S.cal, edit = can("schedule", 2);
@@ -3634,6 +3637,7 @@ function openEvent(id, defaults) {
       <div class="f w"><label for="ev-notes">Notes</label><textarea id="ev-notes">${esc(ev.notes || "")}</textarea></div>
     </div>
     <p class="small-note">Leave both times empty for an all-day entry.</p></section>
+    ${window.CalaceShifts ? CalaceShifts.breaksBox(ev) : ""}
     ${!id ? `<section><label class="chk"><input type="checkbox" id="ev-rep"> Repeats every week</label>
       <div id="ev-repbox" hidden><div class="ev-days" role="group" aria-label="Days">${WEEK_ORDER.map(i => [WEEKDAYS[i], i]).map(([d, i]) => `<label class="ev-dow"><input type="checkbox" value="${i}"${i === dow ? " checked" : ""}><span>${d}</span></label>`).join("")}</div>
       ${field("ev-until", "Until", iso(new Date(new Date(ev.day + "T00:00:00").getTime() + 41 * 864e5)), "date")}
@@ -3643,6 +3647,7 @@ function openEvent(id, defaults) {
     <div class="df">${edit ? `<button class="primary" type="button" id="ev-save">${id ? "Save changes" : "Add to schedule"}</button>` : ""}<button class="ghost" type="button" data-close="1">${edit ? "Cancel" : "Close"}</button>
       ${edit && id ? `<button class="danger" type="button" id="ev-del">Remove</button>` : ""}<span class="err" id="save-err" hidden></span></div>
   </div>`;
+  if (window.CalaceShifts) CalaceShifts.wireBreaks(edit);
   if (!edit) $("evf").querySelectorAll("input,select,textarea").forEach(x => x.disabled = true);
   $("evf").addEventListener("submit", e => e.preventDefault());
   const repDays = () => { if (!$("ev-rep") || !$("ev-rep").checked) return [$("ev-day").value];
@@ -3655,7 +3660,7 @@ function openEvent(id, defaults) {
     const err = $("save-err"), fail = msg => { err.hidden = false; err.textContent = msg; shake($("ev-save")); };
     const row = { title: $("ev-title").value.trim(), kind: $("ev-kind").value, start_time: $("ev-start").value || null, end_time: $("ev-end").value || null,
       site_id: $("ev-site").value ? +$("ev-site").value : null, instructor: $("ev-inst").value.trim() || null, program: $("ev-prog").value || null,
-      cohort_id: $("ev-co").value ? +$("ev-co").value : null, notes: $("ev-notes").value.trim() || null };
+      cohort_id: $("ev-co").value ? +$("ev-co").value : null, notes: $("ev-notes").value.trim() || null, ...(window.CalaceShifts ? CalaceShifts.breaksRow() : {}) };
     if (!row.title) return fail("Give it a title, like \"Theory: Module 3\" or \"Clinical at Canyon Springs\".");
     if (!$("ev-day").value) return fail("Choose a date.");
     if (row.start_time && row.end_time && row.end_time <= row.start_time) return fail("The end time is before the start time.");
@@ -9807,7 +9812,9 @@ async function start(session) {
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
   if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
   try {
-    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); startChat(); startInbox(); if (window.CalaceTime) CalaceTime.start();
+    await loadAll();
+    if (/^#(timeclock|schedule)$/.test(location.hash)) { const p = location.hash.slice(1); if (pageAllowed(p)) { S.page = p; if (p === "schedule") S.cal.view = "shifts"; } history.replaceState(null, "", location.pathname); }   // links in shift messages
+    render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); startChat(); startInbox(); if (window.CalaceTime) CalaceTime.start(); if (window.CalaceShifts) CalaceShifts.start();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
