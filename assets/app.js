@@ -28,10 +28,14 @@ const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final e
 const OASYS = ["", "Not started", "Submitted", "Approved"];
 const DOCS = [["live_scan", "Live Scan"], ["283b_signed", "Signed 283B"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
 const COVID_DOC = ["covid_card", "Covid vaccination card"];   // only for students at the Covid sites (or who already have one on file)
-function docsFor(s) { return isSac(s) || currentDoc(s.id, "covid_card") ? DOCS.concat([COVID_DOC]) : DOCS; }
+const OASYS_DOC = ["oasys_proof", "OASYS screenshot"];   // part of the Requirements update (Staff & permissions > New features)
+function reqUpdate() { return ((S.settings || {}).features || {}).requirements || "off"; }
+function docsFor(s) { return DOCS.concat(isSac(s) || currentDoc(s.id, "covid_card") ? [COVID_DOC] : [], reqUpdate() !== "off" || currentDoc(s.id, "oasys_proof") ? [OASYS_DOC] : []); }
 const FOLDER_KINDS = DOCS.concat([["receipt", "Payment receipts"], ["rna_hha", "RNA/HHA/BLS documents"]]);   // Drive folders to choose: the documents plus receipts students upload
-const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_card: "covid_vaccine" };   // the database ticks these on upload
-const REVIEW_KINDS = ["live_scan", "tb_test", "physical_exam"];   // student uploads of these wait for staff to approve them (the kind is also the requirement's name)
+const DOC_REQ = { live_scan: "live_scan", "283b_signed": "form_283b", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_card: "covid_vaccine", oasys_proof: "oasys" };   // the requirement each document belongs to
+// Student uploads of the first three always wait for staff to approve them. With the Requirements update on, every document here does.
+const REVIEW_ALWAYS = ["live_scan", "tb_test", "physical_exam"], REVIEW_KINDS = Object.keys(DOC_REQ);
+const REQ_DOC = Object.fromEntries(Object.entries(DOC_REQ).map(([doc, req]) => [req, doc]));
 const DRIVE_FN = CFG.supabaseUrl + "/functions/v1/drive/";
 const DOC_MAX_BYTES = 10 * 1024 * 1024;
 const DOC_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
@@ -436,7 +440,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "students" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.students, p.old.id); else upsertLocal(S.students, p.new);
       clearTimeout(seatReqTimer); seatReqTimer = setTimeout(() => loadSeatReqs().then(render), 1500);   // a portal seat choice moves the student
-      render(); if (draftId === (p.new && p.new.id)) { renderHistory(); refresh283b(); }
+      render(); if (draftId === (p.new && p.new.id)) { syncReqBoxes(p.new); renderHistory(); refresh283b(); }
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "payments" }, p => {
       if (p.eventType === "DELETE") removeLocal(S.payAll, p.old.id); else upsertLocal(S.payAll, p.new); syncPays(); if (p.eventType === "INSERT") ntToast("pay", p.new); if (S.page === "billing" && !$("layer").innerHTML) renderBilling();
@@ -8773,7 +8777,7 @@ function blankStudent() {
 function openDrawer(id, focus) {
   const s = id ? S.students.find(x => x.id === id) : blankStudent();
   if (!s) return;
-  draftId = id || null; drawerTab = focus === "history" ? "history" : focus === "comms" && pageAllowed("comms") ? "comms" : focus === "billing" && pageAllowed("billing") ? "billing" : "profile";
+  draftId = id || null; seeReqs(S.students.find(x => x.id === id) || {}); drawerTab = focus === "history" ? "history" : focus === "comms" && pageAllowed("comms") ? "comms" : focus === "billing" && pageAllowed("billing") ? "billing" : "profile";
   const isNew = !id, a = id ? assess(s) : null, c = id ? cohortOf(s) : null;
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
@@ -8814,7 +8818,7 @@ function openDrawer(id, focus) {
 
       ${isNew || !(can("templates") || can("leads", 2)) ? "" : `<section id="sec-mail" class="tone-files"><h3>Emails <small>Opens the email filled in for this student so you can check it, then send</small></h3><div class="pe-row" id="pe-box"></div></section>`}
 
-      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. Your uploads tick the requirement. Live Scan, TB test and Physical exam from students need your approval first.</small></h3><div id="docs-box"></div></section>`}
+      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. ${reqUpdate() === "off" ? "Your uploads tick the requirement. Live Scan, TB test and Physical exam from students need your approval first." : `Your uploads tick the requirement, except the 283B form. What students upload${reqUpdate() === "admins" ? " (test accounts only for now)" : ""}, and every 283B form, needs your approval first.`}</small></h3><div id="docs-box"></div></section>`}
 
       ${isNew ? "" : `<section id="sec-283b" class="tone-files"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
@@ -8963,18 +8967,32 @@ function ready283b(s) {
     ["Attendance", !att, att ? att + " not ticked" : ""], ["Skills checklist", !!s.skills_checklist, ""], ["Payments", m.balance <= 0.005, m.balance > 0.005 ? money(m.balance) + " balance" : ""]];
   return { items, ready: !s.withdrawn && !s.dropped && items.every(i => i[1]) };
 }
-// The student's Live Scan, TB test or Physical exam file that is waiting for staff review, if any.
-function reviewDoc(studentId, kind) { return REVIEW_KINDS.includes(kind) && pendingFiles().find(f => f.student_id === studentId && f.kind === kind) || null; }
+// The file waiting for staff review for a requirement (or document), if any.
+function reviewDoc(studentId, key) { const kind = REQ_DOC[key] || key; return REVIEW_KINDS.includes(kind) && pendingFiles().find(f => f.student_id === studentId && f.kind === kind) || null; }
+// An open profile keeps its document ticks in step when the database changes them (a student replaces a file, or a file is approved).
+// Otherwise Save would write the old tick back, and a tick approves the file that's waiting.
+function syncReqBoxes(s) {
+  REQ_SEEN.id === s.id && Object.values(DOC_REQ).forEach(k => { const cb = $("r-" + k); if (cb && REQ_SEEN[k] !== !!s[k]) cb.checked = !!s[k]; });
+  const st = $("f-oasys"), no = $("f-oasysnum");
+  if (REQ_SEEN.id === s.id && st && REQ_SEEN.oasys_status !== (s.oasys_status || "")) st.value = s.oasys_status || "";
+  if (REQ_SEEN.id === s.id && no && REQ_SEEN.oasys_number !== (s.oasys_number || "")) no.value = s.oasys_number || "";
+  seeReqs(s);
+}
+let REQ_SEEN = {};
+function seeReqs(s) { REQ_SEEN = { id: s.id, oasys_status: s.oasys_status || "", oasys_number: s.oasys_number || "" }; Object.values(DOC_REQ).forEach(k => { REQ_SEEN[k] = !!s[k]; }); }
 let pendingMemo = null;   // worked out once per redraw: the list asks for every student
 function pendingFiles() { if (!pendingMemo) { pendingMemo = (S.files || []).filter(f => f.review_status === "pending"); queueMicrotask(() => { pendingMemo = null; }); } return pendingMemo; }
 function reviewHtml(f) {
-  if (!f || !REVIEW_KINDS.includes(f.kind) || !/^Student:/i.test(f.uploaded_by || "")) return "";
-  const st = f.review_status || "approved", edit = can("cna", 2), by = f.reviewed_by ? ` by ${esc(f.reviewed_by)} on ${esc(fmtDate(String(f.reviewed_at).slice(0, 10)))}` : "";
+  if (!f || !REVIEW_KINDS.includes(f.kind)) return "";
+  const st = f.review_status || "approved", mine = /^Student:/i.test(f.uploaded_by || "");
+  if (st === "approved" && !f.reviewed_by && !(mine && (REVIEW_ALWAYS.includes(f.kind) || reqUpdate() !== "off"))) return "";   // staff uploads, and documents that don't need a review
+  const edit = can("cna", 2), by = f.reviewed_by ? ` by ${esc(f.reviewed_by)} on ${esc(fmtDate(String(f.reviewed_at).slice(0, 10)))}` : "";
   const ok = `<button type="button" class="primary doc__btn" data-docok="${f.id}">Approve</button>`, no = `<button type="button" class="ghost doc__btn" data-docno="${f.id}">Ask for a new copy</button>`;
-  if (st === "pending") return `<div class="doc__rev pending"><span><b>Waiting for review.</b> Open the file, then approve it or ask for a new copy.</span>${edit ? `<span class="doc__revb">${ok}${no}</span>` : ""}</div>`;
+  if (st === "pending") return `<div class="doc__rev pending"><span><b>Waiting for review.</b> Open the file, then approve it or ask for a new copy.${f.kind === "oasys_proof" ? ` ${oasysNo(f)}` : ""}</span>${edit ? `<span class="doc__revb">${ok}${no}</span>` : ""}</div>`;
   if (st === "rejected") return `<div class="doc__rev rejected"><span><b>New copy requested</b>${by}: ${esc(f.review_note || "")}</span>${edit ? `<span class="doc__revb">${ok}</span>` : ""}</div>`;
-  return f.drive_file_id ? `<span class="doc__meta doc__okd">✓ ${f.reviewed_by ? "Approved" + by : "Ticked on upload, before reviews started"}${edit ? ` <button type="button" class="linkish-ink" data-docno="${f.id}">Ask for a new copy</button>` : ""}</span>` : "";
+  return f.drive_file_id ? `<span class="doc__meta doc__okd">✓ ${f.reviewed_by ? "Approved" + by : (REVIEW_ALWAYS.includes(f.kind) ? "Ticked on upload, before reviews started" : "Ticked on upload, without a review")}${edit ? ` <button type="button" class="linkish-ink" data-docno="${f.id}">Ask for a new copy</button>` : ""}</span>` : "";
 }
+function oasysNo(f) { const s = S.students.find(x => x.id === f.student_id) || {}; return s.oasys_number ? `Application number: <b>${esc(s.oasys_number)}</b>. Check that the screenshot shows the same one.` : "No application number on file yet."; }
 // Approving ticks the requirement and asking for a new copy unticks it: the database does both, this mirrors it on screen.
 // "Ask for a new copy" also emails the student, with the reason. Returns why it can't be emailed, or "" if it can.
 function newCopyBlock(s) {
@@ -9000,7 +9018,9 @@ async function reviewFile(id, status) {
     const { data, error } = await sb.from("student_files").update({ review_status: status, review_note: note }).eq("id", id).select().maybeSingle();
     if (error) throw error;
     if (!data) throw new Error("the student has replaced or removed this file. Reload to see the latest one.");
-    upsertLocal(S.files, data); s[f.kind] = status === "approved"; const cb = $("r-" + f.kind); if (cb) cb.checked = s[f.kind];
+    upsertLocal(S.files, data); const now = S.students.find(x => x.id === s.id) || s, req = DOC_REQ[f.kind]; now[req] = status === "approved";
+    if (req === "oasys") now.oasys_status = now.oasys ? (["Submitted", "Approved"].includes(now.oasys_status) ? now.oasys_status : "Submitted") : ["Submitted", "Approved"].includes(now.oasys_status) ? "Not started" : now.oasys_status;   // the database does the same
+    if (draftId === s.id) syncReqBoxes(now);
     render(); refreshNotif();
     if (status === "approved") toast(`${label} approved for ${s.first_name} ${s.last_name}. The requirement is now ticked.`);
     else if (block) toast(`${s.first_name} ${s.last_name} will see in the portal that a new ${label} is needed. Not emailed: ${block}.`);
@@ -9013,7 +9033,7 @@ async function reviewFile(id, status) {
   delete docBusy[s.id + "|" + f.kind]; refreshDocs();
   if (err) docError(err);   // last, because redrawing the documents clears the message
 }
-function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS.concat([COVID_DOC]), kind); }
+function docLabel(kind) { return kind === "283b_final" ? "Final 283B" : lab(DOCS.concat([COVID_DOC, OASYS_DOC]), kind); }
 function refresh283b() {
   const box = $("c283-box"); if (!box || !draftId) return;
   const s = S.students.find(x => x.id === draftId); if (!s) return;
@@ -9059,7 +9079,7 @@ function refreshDocs() {
   box.innerHTML = note + docsFor(s).map(([kind, label]) => {
     const f = currentDoc(s.id, kind);
     const busy = docBusy[s.id + "|" + kind];
-    const fk = kind === "covid_card" && !(folders.covid_card && folders.covid_card.id) ? "tb_test" : kind;   // the Covid cards folder is made inside the TB test folder on first upload
+    const made = folders[kind] && folders[kind].id, fk = made ? kind : kind === "covid_card" ? "tb_test" : kind === "oasys_proof" ? "283b_signed" : kind;   // these two folders are made inside another one on first upload
     const hasFolder = !!(folders[fk] && folders[fk].id), ok = ready && hasFolder;
     const empty = hasFolder || !ready ? "No file yet"
       : S.me.role === "admin" ? `No Drive folder chosen yet. <button type="button" class="linkish-ink" data-page="drive">Choose one</button>` : "No Drive folder chosen yet. Ask an admin.";
@@ -9107,9 +9127,10 @@ async function uploadDoc(s, kind, file) {
     S.files = S.files.filter(f => !(f.student_id === s.id && f.kind === kind));
     upsertLocal(S.files, out.file);
     // Mirror the database's auto-tick so the grid and card update without waiting for the live feed.
-    const req = DOC_REQ[kind], ticked = req && !s[req];
-    if (ticked) { S.localTouch[s.id] = Date.now(); s[req] = true; const cb = $("r-" + req); if (cb) cb.checked = true; render(); }
-    toast(`${label} ${had ? "replaced" : "saved to Google Drive"} for ${s.first_name} ${s.last_name}${ticked ? `. ${lab(GRID_REQS, req)} is now ticked.` : "."}`);
+    // A filled-in 283B waits for approval while the Requirements update is on, so the server's answer decides.
+    const req = DOC_REQ[kind], wait = out.file.review_status === "pending", now = S.students.find(x => x.id === s.id) || s, ticked = req && !wait && !now[req];
+    if (ticked || (wait && now[req])) { S.localTouch[s.id] = Date.now(); now[req] = !wait; if (req === "oasys" && !wait && !["Submitted", "Approved"].includes(now.oasys_status)) now.oasys_status = "Submitted"; if (draftId === s.id) syncReqBoxes(now); render(); }
+    toast(`${label} ${had ? "replaced" : "saved to Google Drive"} for ${s.first_name} ${s.last_name}${ticked ? `. ${lab(GRID_REQS, req)} is now ticked.` : wait ? ". It's waiting for review: open it and approve it." : "."}`);
   } catch (e) { docError(`Couldn't upload the ${label}: ${e.message}`); }
   finally { delete docBusy[s.id + "|" + kind]; refreshDocs(); }
 }
@@ -9535,6 +9556,8 @@ async function saveDraft() {
       const s = S.students.find(x => x.id === draftId);
       const patch = {};
       Object.keys(o).forEach(k => { if ((s[k] ?? null) !== (o[k] ?? null)) patch[k] = o[k]; });
+      // A document tick (or the OASYS fields) that staff didn't touch here is never written back: the student may have sent a new file meanwhile.
+      if (REQ_SEEN.id === s.id) [...Object.values(DOC_REQ), "oasys_status", "oasys_number"].forEach(k => { if (k in patch && (o[k] || "") === (REQ_SEEN[k] || "")) delete patch[k]; });
       if ("notes" in patch) patch.notes_by = S.me.email;
       if (!Object.keys(patch).length) { closeDrawer(); toast("No changes to save"); return; }
       await updateStudent(draftId, patch);

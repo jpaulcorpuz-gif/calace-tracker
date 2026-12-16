@@ -10,6 +10,7 @@
 //   POST receipt  multipart: file, amount, method, paid_on, note   a payment receipt into the Payment receipts folder
 //   POST checkin              check in to today's online class (theory or make-up) and get the Zoom link
 //   POST material { id }      open a program material: a one-hour link to an uploaded file, or its web link
+//   POST my_file              open your own latest upload for a requirement (only while the Requirements update is on)
 //   POST cert_283b            download the school-signed 283B (only after an admin released it in the tracker)
 //   POST quiz_start { id }    start (or continue) a quiz attempt: its questions without the answers
 //   POST quiz_save { attempt, answers }     save answers while working (the page saves as the student goes)
@@ -62,7 +63,7 @@ const REQS: [string, string, string][] = [
   ["onboarding", "Onboarding letter", "Read and sign every page of the Detailed Student Onboarding document."],
   ["valid_id", "Valid photo ID", "Driver's license, state ID or passport."],
 ];
-const DOCS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card" };
+const DOCS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card", oasys_proof: "OASYS screenshot" };
 // Covid vaccination: only students at the Sacramento sites American River Center and Cedarwood (same rule as the tracker).
 const COVID_REQ: [string, string, string] = ["covid_vaccine", "Covid vaccination card", "Your Covid-19 vaccination card or record. Required at your clinical site."];
 const covidSite = (site: { name?: string | null; short_name?: string | null } | null) => !!site && /american river|cedarwood/i.test(`${site.name ?? ""} ${site.short_name ?? ""}`);
@@ -144,7 +145,7 @@ async function dashboard(req: Request) {
     s.cohort_id ? db.from("cohorts").select("id, program, start_date, weekday_end, weekend_end, calendar_title, calendar_note").eq("id", s.cohort_id).maybeSingle() : Promise.resolve({ data: null }),
     s.site_id ? db.from("sites").select("name, short_name, city, address, kind").eq("id", s.site_id).maybeSingle() : Promise.resolve({ data: null }),
     db.from("payments").select("stage, amount, method, paid_on, created_at").eq("student_id", s.id).eq("status", "confirmed").order("paid_on"),
-    db.from("student_files").select("kind, file_name, uploaded_at, review_status, review_note").eq("student_id", s.id).order("uploaded_at", { ascending: false }),
+    db.from("student_files").select("kind, file_name, uploaded_at, review_status, review_note, drive_file_id").eq("student_id", s.id).order("uploaded_at", { ascending: false }),
     db.from("settings").select("value").eq("key", "pay_plans").maybeSingle(),
     db.from("announcements").select("id, title, body, pinned, starts_on, created_at, program, cohort_id").lte("starts_on", t).order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(40),
   ]);
@@ -204,7 +205,10 @@ async function dashboard(req: Request) {
   const checkedIn = todayOnline?.status === "present";
 
   // Live Scan, TB test and Physical exam files the student uploaded wait for staff review (student_files.review_status).
-  const fileOf = (k: string) => (files ?? []).find(f => f.kind === REQ_TO_KIND[k]);
+  // With the Requirements update on (settings.features.requirements) that goes for every upload, and OASYS needs a number and a screenshot.
+  const strict = await reqsOn(s.id);
+  const fileOf = (k: string) => (files ?? []).find(f => f.kind === (k === "oasys" ? "oasys_proof" : REQ_TO_KIND[k]));
+  const schoolCopy = (files ?? []).some(f => f.kind === "283b_final");
   const reviewOf = (k: string) => { const f = fileOf(k); return f?.review_status === "pending" ? "pending" : f?.review_status === "rejected" && !s[k] ? "rejected" : null; };
   const annList = (ann ?? []).filter(a => (!a.program || a.program === s.program) && (!a.cohort_id || a.cohort_id === s.cohort_id) && (!endsOf.get(a.id) || endsOf.get(a.id)! >= t))
     .map(a => ({ id: a.id, title: a.title, body: a.body, pinned: a.pinned, date: a.starts_on }));
@@ -218,7 +222,11 @@ async function dashboard(req: Request) {
     classroom: room && (room.link || room.code) ? room : null,
     days: days ?? [], track,
     requirements: (covidSite(site) ? [...REQS, COVID_REQ] : REQS).map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: fileOf(k)?.file_name ?? null,
-      review: reviewOf(k), review_note: reviewOf(k) === "rejected" ? fileOf(k)?.review_note ?? null : null })),
+      review: reviewOf(k), review_note: reviewOf(k) === "rejected" ? fileOf(k)?.review_note ?? null : null,
+      ...(strict ? { view: !!fileOf(k)?.drive_file_id, ...(k === "form_283b" && s[k] && schoolCopy ? { upload: false } : {}) } : {}) })),
+    // Only sent while the Requirements update is on: the dashboard then shows Not submitted / Pending review / Cleared.
+    req_update: strict ? { oasys: { done: !!s.oasys && reviewOf("oasys") !== "pending", review: reviewOf("oasys"), review_note: reviewOf("oasys") === "rejected" ? fileOf("oasys")?.review_note ?? null : null,
+      file: fileOf("oasys")?.file_name ?? null, view: !!fileOf("oasys")?.drive_file_id } } : null,
     progress: { theory: !!s.theory_attendance, clinical: !!s.clinical_attendance, quizzes: !!s.quizzes, final_exam: !!s.final_exam, skills: !!s.skills_checklist },
     payments: { stages, total, paid: paidTotal, balance, history: (pays ?? []).map(p => ({ stage: p.stage, amount: Number(p.amount), method: p.method, date: p.paid_on || String(p.created_at).slice(0, 10) })),
       options: opts.map(o => ({ ...o, card_fee: cardFee(o.amount), link: withEmail(o.link) })),
@@ -268,6 +276,27 @@ async function cert283b(req: Request) {
     "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.file_name ?? "283B.pdf")}`, "Access-Control-Expose-Headers": "content-disposition", "Cache-Control": "private, no-store" } });
 }
 
+// ---------------------------------------------------------------- the Requirements update (Dec 14 handoff): off unless an admin turned it on
+async function reqsOn(id: string): Promise<boolean> {
+  const { data, error } = await db.rpc("student_reqs_on", { p_student: id });
+  if (error) console.error("student_reqs_on", error.message);
+  return data === true;
+}
+// The student's own latest file for one requirement, streamed from Google Drive.
+async function myFile(req: Request) {
+  const s = await me(req);
+  if (!await reqsOn(s.id)) throw new HttpError(403, "Opening your files here isn't available yet.");
+  const d = await req.json().catch(() => ({})), k = String(d.requirement ?? ""), kind = k === "oasys" ? "oasys_proof" : Object.hasOwn(REQ_TO_KIND, k) ? REQ_TO_KIND[k] : null;
+  if (!kind) throw new HttpError(400, "Choose a document to open.");
+  const { data: f } = await db.from("student_files").select("drive_file_id, file_name").eq("student_id", s.id).eq("kind", kind).order("uploaded_at", { ascending: false }).limit(1).maybeSingle();
+  if (!f) throw new HttpError(404, "There's no file for this yet.");
+  if (!f.drive_file_id) throw new HttpError(404, "This copy is kept at the office. Text us at (408) 256-1347 if you need it.");
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.drive_file_id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${await driveToken()}` } });
+  if (!r.ok) { console.error("my_file", r.status); throw new HttpError(502, "We couldn't open your file right now. Please try again in a few minutes."); }
+  return new Response(r.body, { headers: { ...cors(req), "Content-Type": r.headers.get("content-type") ?? "application/octet-stream",
+    "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(f.file_name ?? "document")}`, "Access-Control-Expose-Headers": "content-disposition", "Cache-Control": "private, no-store" } });
+}
+
 // ---------------------------------------------------------------- requirement uploads
 // Same as a staff upload from the tracker: the file goes into that document's Google Drive folder as
 // "{First Last} - {Start Date}.ext", the database ticks the requirement (Live Scan, TB test and
@@ -275,15 +304,17 @@ async function cert283b(req: Request) {
 const UPLOAD_KINDS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card" };
 const REQ_TO_KIND: Record<string, string> = { live_scan: "live_scan", form_283b: "283b_signed", physical_exam: "physical_exam", tb_test: "tb_test", valid_id: "valid_id", covid_vaccine: "covid_card" };
 // Covid cards go into a "Covid vaccination cards" folder made inside the TB test folder the first time (the tracker does the same).
-async function covidFolder(folders: Record<string, { id: string; name: string }>): Promise<{ id: string; name: string } | null> {
-  if (folders.covid_card?.id) return folders.covid_card;
-  if (!folders.tb_test?.id) return null;
+// OASYS screenshots get an "OASYS screenshots" folder inside the Signed 283B folder, the same way.
+async function subFolder(folders: Record<string, { id: string; name: string }>, key: "covid_card" | "oasys_proof"): Promise<{ id: string; name: string } | null> {
+  const [inside, title] = key === "covid_card" ? ["tb_test", "Covid vaccination cards"] : ["283b_signed", "OASYS screenshots"];
+  if (folders[key]?.id) return folders[key];
+  if (!folders[inside]?.id) return null;
   const r = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name", { method: "POST", headers: { Authorization: `Bearer ${await driveToken()}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name: "Covid vaccination cards", mimeType: "application/vnd.google-apps.folder", parents: [folders.tb_test.id] }) });
-  if (!r.ok) { console.error("covid folder", r.status, await r.text().catch(() => "")); return null; }
-  const g = await r.json(), made = { id: String(g.id), name: String(g.name || "Covid vaccination cards") };
+    body: JSON.stringify({ name: title, mimeType: "application/vnd.google-apps.folder", parents: [folders[inside].id] }) });
+  if (!r.ok) { console.error("folder", key, r.status, await r.text().catch(() => "")); return null; }
+  const g = await r.json(), made = { id: String(g.id), name: String(g.name || title) };
   const { data: now } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
-  await db.from("settings").upsert({ key: "drive_folders", value: { ...((now?.value ?? {}) as Record<string, unknown>), covid_card: made } });
+  await db.from("settings").upsert({ key: "drive_folders", value: { ...((now?.value ?? {}) as Record<string, unknown>), [key]: made } });
   return made;
 }
 const UP_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
@@ -301,23 +332,15 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const long = (iso: string | null) => { if (!iso) return "No start date"; const [y, m, d] = iso.split("-").map(Number); return `${MONTHS[m - 1]} ${d}, ${y}`; };
 const extOf = (name: string, type: string) => { const m = name.match(/\.([A-Za-z0-9]{1,5})$/); return m ? "." + m[1].toLowerCase() : ({ "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/heif": ".heif", "image/webp": ".webp" } as Record<string, string>)[type] ?? ""; };
 async function trash(token: string, id: string | null) { if (id) await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true`, { method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }) }).catch(() => null); }
-async function upload(req: Request) {
-  const s = await me(req);
-  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
-  const form = await req.formData();
-  const kind = REQ_TO_KIND[String(form.get("requirement") ?? "")], file = form.get("file");
-  if (!kind) throw new HttpError(400, "This requirement can't be uploaded here.");
-  if (kind === "covid_card") {
-    const { data: st } = s.site_id ? await db.from("sites").select("name, short_name").eq("id", s.site_id).maybeSingle() : { data: null };
-    if (!covidSite(st)) throw new HttpError(400, "Your clinical site doesn't need a Covid vaccination card.");
-  }
+// Checks the file and saves it in that document's Drive folder. Returns Drive's answer (id, name, link, size).
+async function toDrive(s: Row, kind: string, file: FormDataEntryValue | null) {
   if (!(file instanceof File) || !file.size) throw new HttpError(400, "Choose a file to upload.");
   if (file.size > 10 * 1024 * 1024) throw new HttpError(413, "Files can be up to 10 MB. Try a smaller photo or a PDF.");
   if (file.type && !UP_TYPES.includes(file.type)) throw new HttpError(415, "Upload a PDF or a photo (JPG, PNG or HEIC).");
   const { data: fs } = await db.from("settings").select("value").eq("key", "drive_folders").maybeSingle();
   const all = (fs?.value ?? {}) as Record<string, { id: string; name: string }>;
-  const folder = kind === "covid_card" ? await covidFolder(all) : all[kind];
-  if (!folder?.id) throw new HttpError(503, `Uploads for ${UPLOAD_KINDS[kind]} aren't set up yet. Email it to docs@cna.school instead.`);
+  const folder = kind === "covid_card" || kind === "oasys_proof" ? await subFolder(all, kind) : all[kind];
+  if (!folder?.id) throw new HttpError(503, `Uploads for ${DOCS[kind]} aren't set up yet. Email it to docs@cna.school instead.`);
   const { data: c } = s.cohort_id ? await db.from("cohorts").select("start_date").eq("id", s.cohort_id).maybeSingle() : { data: null };
   const full = `${s.first_name} ${s.last_name}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
   const name = `${full} - ${long(c?.start_date ?? null)}${extOf(file.name, file.type)}`, type = file.type || "application/octet-stream";
@@ -328,8 +351,26 @@ async function upload(req: Request) {
     body: new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`, file, `\r\n--${boundary}--`]) });
   if (!up.ok) { console.error("drive upload", up.status, await up.text().catch(() => "")); throw new HttpError(502, "We couldn't save your file just now. Try again in a minute, or email it to docs@cna.school."); }
   const g = await up.json();
+  return { id: String(g.id), name: String(g.name), link: g.webViewLink as string, size: Number(g.size ?? file.size) };
+}
+async function upload(req: Request) {
+  const s = await me(req);
+  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
+  const form = await req.formData();
+  const kind = REQ_TO_KIND[String(form.get("requirement") ?? "")], file = form.get("file");
+  if (!kind) throw new HttpError(400, "This requirement can't be uploaded here.");
+  if (kind === "covid_card") {
+    const { data: st } = s.site_id ? await db.from("sites").select("name, short_name").eq("id", s.site_id).maybeSingle() : { data: null };
+    if (!covidSite(st)) throw new HttpError(400, "Your clinical site doesn't need a Covid vaccination card.");
+  }
+  if (kind === "283b_signed" && s.form_283b && await reqsOn(s.id)) {
+    const { data: fin } = await db.from("student_files").select("id").eq("student_id", s.id).eq("kind", "283b_final").limit(1);
+    if (fin?.length) throw new HttpError(403, "The school has already signed your 283B, so it can't be replaced. Text us at (408) 256-1347 if something is wrong.");
+  }
+  const g = await toDrive(s, kind, file);
   const { data: old } = await db.from("student_files").select("id, drive_file_id").eq("student_id", s.id).eq("kind", kind);
-  const { error } = await db.from("student_files").insert({ student_id: s.id, kind, url: g.webViewLink, file_name: g.name, size_bytes: Number(g.size ?? file.size), drive_file_id: g.id, uploaded_by: `Student: ${s.email}` });
+  const { error } = await db.from("student_files").insert({ student_id: s.id, kind, url: g.link, file_name: g.name, size_bytes: g.size, drive_file_id: g.id, uploaded_by: `Student: ${s.email}` });
+  const token = await driveToken();
   if (error) { await trash(token, g.id); console.error(error); throw new HttpError(500, "We couldn't save your file just now. Please try again."); }
   for (const o of old ?? []) { await trash(token, o.drive_file_id); await db.from("student_files").delete().eq("id", o.id); }
   await db.from("activity_log").insert({ user_email: String(s.email), action: "Student uploaded a document", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: `${UPLOAD_KINDS[kind]} from the student dashboard: ${g.name}` });
@@ -667,8 +708,11 @@ async function profile(req: Request) {
 }
 
 // The student's OASYS application number (Requirements). Saving one marks OASYS as Submitted (database trigger).
+// With the Requirements update on, it comes with a screenshot and waits for staff to approve it.
 async function oasys(req: Request) {
   const s = await me(req);
+  if (await reqsOn(s.id)) return await oasysProof(req, s);
+  if (!/json/i.test(req.headers.get("content-type") ?? "json")) throw new HttpError(409, "This page is out of date. Reload it and try again.");
   const d = await req.json().catch(() => ({}));
   const num = clean(d.number, 40);
   if (!/^[A-Za-z0-9][A-Za-z0-9 -]{2,39}$/.test(num)) throw new HttpError(400, "Enter your OASYS application number (letters and numbers only).");
@@ -678,6 +722,20 @@ async function oasys(req: Request) {
   if (error) throw new HttpError(500, "We couldn't save your number. Please try again.");
   await db.from("activity_log").insert({ user_email: String(s.email), action: "Student updated their details", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: "From the student dashboard: OASYS application number" });
   return json(req, { ok: true, changed: 1 });
+}
+
+async function oasysProof(req: Request, s: Row) {
+  if (!/multipart/i.test(req.headers.get("content-type") ?? "")) throw new HttpError(409, "We now need a screenshot with your application number. Reload the page and try again.");
+  const form = await req.formData(), num = clean(form.get("number"), 40), file = form.get("file"), has = file instanceof File && file.size > 0;
+  if (!/^[A-Za-z0-9][A-Za-z0-9 -]{2,39}$/.test(num)) throw new HttpError(400, "Enter your OASYS application number (letters and numbers only).");
+  if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
+  if (s.oasys_status === "Approved") throw new HttpError(400, "Your OASYS application is already approved. Text us at (408) 256-1347 if something needs to change.");
+  const g = has ? await toDrive(s, "oasys_proof", file) : null;
+  const { data, error } = await db.rpc("student_oasys_save", { p_student: s.id, p_number: num, p_file: g ? { url: g.link, file_name: g.name, size_bytes: g.size, drive_file_id: g.id } : null });
+  if (error) { if (g) await trash(await driveToken(), g.id); if (error.code === "P0001") throw new HttpError(400, error.message); console.error("student_oasys_save", error.message); throw new HttpError(500, "We couldn't save your OASYS details. Please try again."); }
+  const old = (data?.old ?? []) as string[]; if (old.length) { const token = await driveToken(); for (const id of old) await trash(token, id); }
+  if (data?.changed) await db.from("activity_log").insert({ user_email: String(s.email), action: g ? "Student uploaded a document" : "Student updated their details", student_id: s.id, student_name: `${s.last_name}, ${s.first_name}`, details: g ? `OASYS application number and screenshot from the student dashboard: ${g.name}` : "From the student dashboard: OASYS application number" });
+  return json(req, { ok: true, changed: data?.changed ? 1 : 0 });
 }
 
 // ---------------------------------------------------------------- LMS v2: the student's classroom (Part 7)
@@ -900,6 +958,7 @@ Deno.serve(async (req) => {
     if (route === "receipt" && req.method === "POST") return await receipt(req);
     if (route === "checkin" && req.method === "POST") return await checkin(req);
     if (route === "material" && req.method === "POST") return await material(req);
+    if (route === "my_file" && req.method === "POST") return await myFile(req);
     if (route === "cert_283b" && req.method === "POST") return await cert283b(req);
     if (route === "quiz_start" && req.method === "POST") return await quizStart(req);
     if (route === "quiz_save" && req.method === "POST") return await quizSave(req);

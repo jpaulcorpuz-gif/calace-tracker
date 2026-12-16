@@ -81,3 +81,19 @@ Not planned: voice and video calls (needs a paid calling service; the demo's cal
 - The Schedule entry form warns while typing an instructor (`avail_check`). It never blocks saving.
 - Messages use `shift_notices` and the `shifts` function: the office email hears about requests and cancelled approvals, the person hears the answer.
 - Screens: `assets/availability.js`.
+
+## Requirements: how it was built (part 6)
+
+- Own switch, `settings.features.requirements` ("Requirements review"). Ships Off. Admins only = only student records whose email belongs
+  to an active admin, so it can be tried without touching real students.
+- Rules are in `supabase/migrations/20261216000004_requirements.sql`. On: every student upload waits for review, and so does a filled-in 283B
+  staff attach. A replacement unticks the requirement until staff approve it. What was already cleared stays cleared.
+  Project1 links (no Drive file) are never sent to review.
+- OASYS: number and screenshot are saved together (`student_oasys_save`, called only by the `student` function). Document kind `oasys_proof`,
+  kept in an "OASYS screenshots" folder inside the Signed 283B folder. Approving it ticks OASYS and sets the status to Submitted.
+- Student Portal: Not submitted / Pending review / New copy needed / Cleared; View file (`my_file`, own files only); a locked row for the
+  school-signed 283B. Once the school-signed copy is uploaded and the student's 283B is cleared, the student can't replace theirs.
+- Tracker: same Approve / Ask for a new copy buttons on every document. Saving an open profile never writes back a document tick that staff
+  didn't change, because the student may have sent a new file meanwhile.
+- Reminder emails (`mail`) don't call a 283B "missing" while it waits for review.
+- Not built, waiting on CAL ACE: the Requirements follow-up count and removing the duplicate Requirements tab. pdfFiller check is part 10.

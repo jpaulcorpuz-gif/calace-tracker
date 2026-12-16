@@ -35,6 +35,7 @@ const KINDS: Record<string, string> = {
   live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID",
   receipt: "Payment receipt",   // proof of payment: every one is kept (never replaced)
   "283b_final": "Final 283B (school-signed)",   // released to the student by an admin once they finish (see release)
+  oasys_proof: "OASYS screenshot",   // the folder is made inside the Signed 283B folder
   covid_card: "Covid vaccination card",   // American River Center and Cedarwood students; the folder is made inside the TB test folder
 };
 const FINAL_283B_FOLDER = "Final 283B (school-signed)";
@@ -249,7 +250,7 @@ async function upload(req: Request) {
   const { data: s, error: sErr } = await admin.from("students").select("id, first_name, last_name, student_code, cohort:cohorts!students_cohort_id_fkey(start_date)").eq("id", studentId).maybeSingle();
   if (sErr) { console.error("upload student lookup", sErr.message); throw new HttpError(500, "Couldn't look up this student. Nothing was uploaded."); }
   if (!s) throw new HttpError(404, "That student no longer exists.");
-  const folder = kind === "283b_final" ? await finalFolder() : kind === "covid_card" ? await covidFolder() : (await folders())[kind];
+  const folder = kind === "283b_final" ? await finalFolder() : kind === "covid_card" || kind === "oasys_proof" ? await subFolder(kind) : (await folders())[kind];
   if (!folder?.id) throw new HttpError(409, `No Drive folder is set for ${KINDS[kind]}.`);
 
   // "{Student full name} - {Start Date}.ext", e.g. "Ava Testa - December 7, 2026.pdf"
@@ -352,19 +353,20 @@ async function finalFolder(): Promise<{ id: string; name: string }> {
 }
 
 // Covid vaccination cards go into a "Covid vaccination cards" folder made inside the TB test folder, the same way.
-async function covidFolder(): Promise<{ id: string; name: string }> {
+// OASYS screenshots go into an "OASYS screenshots" folder made inside the Signed 283B folder.
+async function subFolder(key: "covid_card" | "oasys_proof"): Promise<{ id: string; name: string }> {
   const all = await folders();
-  if (all.covid_card?.id) return all.covid_card;
-  const parent = all.tb_test;
-  if (!parent?.id) throw new HttpError(409, "Choose the TB test folder on the Google Cloud page first. The Covid vaccination cards folder is made inside it.");
+  if (all[key]?.id) return all[key];
+  const [parent, inside, title] = key === "covid_card" ? [all.tb_test, "TB test", COVID_FOLDER] : [all["283b_signed"], "Signed 283B", "OASYS screenshots"];
+  if (!parent?.id) throw new HttpError(409, `Choose the ${inside} folder on the Google Cloud page first. The ${title} folder is made inside it.`);
   const r = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name", {
     method: "POST", headers: { Authorization: `Bearer ${await driveToken()}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name: COVID_FOLDER, mimeType: "application/vnd.google-apps.folder", parents: [parent.id] }),
+    body: JSON.stringify({ name: title, mimeType: "application/vnd.google-apps.folder", parents: [parent.id] }),
   });
-  if (!r.ok) throw new HttpError(409, `Google Drive couldn't make the ${COVID_FOLDER} folder (${r.status}). An admin may need to give access to the TB test folder again on the Google Cloud page.`);
+  if (!r.ok) throw new HttpError(409, `Google Drive couldn't make the ${title} folder (${r.status}). An admin may need to give access to the ${inside} folder again on the Google Cloud page.`);
   const g = await r.json();
-  const made = { id: g.id as string, name: (g.name as string) || COVID_FOLDER };
-  const { error } = await admin.from("settings").upsert({ key: "drive_folders", value: { ...(await folders()), covid_card: made } });
+  const made = { id: g.id as string, name: (g.name as string) || title };
+  const { error } = await admin.from("settings").upsert({ key: "drive_folders", value: { ...(await folders()), [key]: made } });
   if (error) throw new HttpError(500, error.message);
   return made;
 }

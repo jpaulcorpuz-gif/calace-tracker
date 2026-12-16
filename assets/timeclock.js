@@ -281,9 +281,23 @@ function placeEditor(p) {
 const STATES = [["off", "Off"], ["admins", "Admins only"], ["on", "On"]];
 function switches() {
   return `<section class="ov-sec" id="feat"><h2>New features</h2><div class="tc-rules"><div class="tc-rule"><div><b>Time Clock</b><small>Staff and instructors clock in and out, and see their own hours. While it's off, the page says "Coming Soon" and nothing can be recorded.</small></div>
-    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}</div></section>`;
+    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}${reqRow()}</div></section>`;
+}
+// Requirements: the rules are in the database and the student function; the screens are in app.js and student.js.
+const reqNow = () => (C.S.settings.features || {}).requirements || "off";
+const reqRow = () => `<div class="tc-rule"><div><b>Requirements review</b><small>Every document a student sends waits for your approval, OASYS needs a number and a screenshot, and students can open their own files. Admins only: just students whose email belongs to an admin, so you can try it.</small></div>
+    <div class="tabs" role="group" aria-label="Requirements review">${STATES.map(([k, l]) => `<button type="button" data-reqfeat="${k}" aria-pressed="${reqNow() === k}">${l}</button>`).join("")}</div></div>`;
+function wireReqSwitch() {
+  document.querySelectorAll("#feat [data-reqfeat]").forEach(b => b.onclick = async () => {
+    const k = b.dataset.reqfeat; if (k === reqNow()) return;
+    if (k === "on" && !(await C.askConfirm({ title: "Turn on Requirements review for all students?", text: "From now on, every document students upload waits for staff approval before it counts. What's already cleared stays cleared. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" }))) return;
+    if (k === "off" && !(await C.askConfirm({ title: "Turn off Requirements review?", text: "The Student Portal goes back to how it was. Files already waiting still need your approval.", ok: "Turn off" }))) return;
+    try { C.S.settings.features = await rpc("set_feature", { p_key: "requirements", p_state: k }); C.toast("Requirements review: " + STATES.find(s => s[0] === k)[1] + "."); } catch (e) { C.toast(e.message); }
+    C.render();
+  });
 }
 function wireSwitches() {
+  wireReqSwitch();
   if (window.CalaceShifts) CalaceShifts.wireSwitch(); if (window.CalaceAvail) CalaceAvail.wireSwitch();
   document.querySelectorAll("#feat [data-feat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.feat; if (k === state()) return;

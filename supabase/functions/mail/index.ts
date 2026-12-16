@@ -272,7 +272,7 @@ async function auto(req: Request) {
   ]);
   // Documents a student uploaded that staff haven't reviewed yet: don't ask the student for them again.
   const waiting = await everyRow("student_files", "id, student_id, kind", q => q.eq("review_status", "pending"));
-  const inReview = new Set(waiting.map(f => f.student_id + "|" + f.kind));
+  const inReview = new Set(waiting.map(f => f.student_id + "|" + (f.kind === "283b_signed" ? "form_283b" : f.kind)));
   const missingOf = (s: Student) => REQS.filter(([k]) => !s[k] && !inReview.has(s.id + "|" + k));
   const onboarding = String((onb?.value as { url?: string } | null)?.url ?? "");
   const plans = (settings?.value ?? {}) as Record<string, Record<string, number>>;

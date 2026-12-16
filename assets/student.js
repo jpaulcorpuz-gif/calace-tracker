@@ -285,12 +285,16 @@
     else if (c.end && today > c.end) status = `<span class="pill ok">Class completed</span>`;
     else status = `<span class="pill ok">In class${total ? ` · day ${n} of ${total}` : ""}</span>`;
     const missing = reqs.filter(r => !r.done && r.review !== "pending"), redo = reqs.filter(r => r.review === "rejected"), inReview = reqs.filter(r => r.review === "pending");
+    // The Requirements update (when it's on): OASYS is reviewed too, so it's listed with the others.
+    const ru = DATA.req_update, oaWait = !!ru && ru.oasys.review === "pending", oaTodo = ru ? !ru.oasys.done && !oaWait : !s.oasys_status || s.oasys_status === "Not started";
+    if (oaWait) inReview.push({ label: "OASYS" });
     const steps = [
       DATA.cert_283b && DATA.cert_283b.released ? ["Your 283B is ready", "Download your school-signed 283B", "requirements", "check"] : null,
       p.balance > 0 ? [`${money(p.balance)} tuition balance`, p.options.length ? `Next: ${p.options[0].label}, ${money(p.options[0].amount)}` : "See your payments", "payments", "pay"] : null,
       redo.length ? ["New copy needed: " + redo.map(r => r.label).join(", "), redo[0].review_note || "The office couldn't accept the file you sent", "requirements", "up"] : null,
       missing.length ? [`${missing.length} ${missing.length === 1 ? "requirement" : "requirements"} to finish`, missing.slice(0, 3).map(r => r.label).join(", ") + (missing.length > 3 ? "…" : ""), "requirements", "req"] : null,
-      !s.oasys_status || s.oasys_status === "Not started" ? ["OASYS Application number", "Apply on OASYS and send us your application number", "requirements", "req"] : null,
+      oaTodo ? (ru && ru.oasys.review === "rejected" ? ["New OASYS screenshot needed", ru.oasys.review_note || "The office couldn't accept the one you sent", "requirements", "up"]
+        : ["OASYS Application number", ru ? "Apply on OASYS, then send your application number and a screenshot" : "Apply on OASYS and send us your application number", "requirements", "req"]) : null,
       inReview.length ? ["Under review: " + inReview.map(r => r.label).join(", "), "Our staff is checking what you uploaded. Nothing to do for now.", "requirements", "clock"] : null,
     ].filter(Boolean);
     const pct = total ? Math.round(n / total * 100) : 0;
@@ -600,12 +604,78 @@
         <input id="oa-num" type="text" inputmode="text" autocomplete="off" maxlength="40" placeholder="Application number" value="${esc(num)}">
         <button type="submit" class="btn ${num ? "ghost" : "primary"} sm">${num ? "Update" : "Save"}</button></form><small class="oa-err" id="oa-err" hidden></small>`}</span></div>`;
   }
+  // ---- The Requirements update: shown only when the server says it's on for this student (DATA.req_update)
+  // Not submitted -> Pending review -> Cleared. Only what staff cleared gets the check and counts as done.
+  const reqState = r => r.review === "pending" ? "pending" : r.review === "rejected" ? "rejected" : r.done ? "cleared" : "none";
+  const REQ_PILL = { none: ["", "Not submitted"], pending: ["warn", "Pending review"], rejected: ["bad", "New copy needed"], cleared: ["ok", "Cleared"] };
+  function reqRow(st, title, body, acts) {
+    const cls = { none: "", pending: " review", rejected: " redo", cleared: " done" }[st], p = REQ_PILL[st];
+    return `<div class="req${cls}"><span class="st-ic">${st === "pending" ? svg("clock") : st === "rejected" ? "!" : st === "cleared" ? svg("check") : ""}</span><span class="req-b"><b>${esc(title)} <span class="pill ${p[0]}">${p[1]}</span></b>${body}</span>${acts ? `<div class="req-acts">${acts}</div>` : ""}</div>`;
+  }
+  const viewBtn = (key, label) => `<button type="button" class="btn ghost sm" data-view="${key}" aria-label="View file: ${esc(label)}">View file</button>`;
+  function newReqRow(r, links) {
+    const st = reqState(r), link = links[r.key];
+    const note = st === "pending" ? "We received it. Our staff is reviewing it." : st === "rejected" ? "Please upload a new copy. " + (r.review_note || "") : st === "cleared" ? (r.file ? "On file: " + r.file + "." : "Nothing more to do here.") + (r.upload ? " A new copy goes back to review." : "") : r.help;
+    return reqRow(st, r.label, `<small>${esc(note)}</small>${(st === "none" || st === "rejected") && link ? `<a href="${link[1]}" target="_blank" rel="noopener">${esc(link[0])} ›</a>` : ""}`,
+      (r.view ? viewBtn(r.key, r.label) : "") + (r.upload ? `<label class="btn ${st === "none" || st === "rejected" ? "primary" : "ghost"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""));
+  }
+  // The copy the school signs: the student can never replace it. It opens with the "Your 283B" card once it's released.
+  function schoolRow(cb) {
+    if (!cb) return "";
+    return `<div class="req locked"><span class="st-ic">${svg("lock")}</span><span class="req-b"><b>School-signed 283B <span class="pill ${cb.released ? "ok" : ""}">${cb.released ? "Ready" : "Locked"}</span></b><small>${cb.released ? "Provided by the school. Download it from “Your 283B is ready” at the top of this page." : "Provided by the school after you finish the program. You don't upload this one, and it can't be replaced."}</small></span></div>`;
+  }
+  function newOasysRow(s, o) {
+    const st = reqState(o), num = s.oasys_number || "", approved = s.oasys_status === "Approved", keep = !!o.file && o.review !== "rejected";
+    const note = (num ? "Application number " + num + ". " : "") + (st === "pending" ? "We received your number and screenshot. Our staff is reviewing them." : st === "rejected" ? "Please send a new screenshot. " + (o.review_note || "") : st === "cleared" ? "Nothing more to do here." : "Apply on OASYS, then send your application number and a screenshot that shows your submitted application with that number.");
+    const form = `<form class="oa-two" id="oa-form" novalidate><label for="oa-num">Application number</label><input id="oa-num" type="text" autocomplete="off" maxlength="40" value="${esc(num)}">
+        <label for="oa-file">Screenshot${keep ? " (only if you want to change it)" : ""}</label><input id="oa-file" type="file" accept="application/pdf,image/*">
+        <button type="submit" class="btn primary sm">Send for review</button></form><small class="oa-err" id="oa-err" role="alert" hidden></small>`;
+    return reqRow(st, "OASYS application", `<small>${esc(note)}</small>${st === "none" ? `<a href="https://calacenursingacademy.com/oasys" target="_blank" rel="noopener">How to apply on OASYS ›</a>` : ""}
+      ${approved ? "" : st === "none" || st === "rejected" ? form : `<details class="oa-more"><summary>Change the number or screenshot</summary>${st === "cleared" ? `<small>Changes go back to review.</small>` : ""}${form}</details>`}`, o.view ? viewBtn("oasys", "OASYS screenshot") : "");
+  }
+  // A file from the student function, with this student's sign-in. Throws the server's own message.
+  async function fetchFile(route, body) {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(API + route, { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token), ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }) }, body: body instanceof FormData ? body : JSON.stringify(body || {}) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "That didn't work. Please try again."); }
+    return r;
+  }
+  function wireReqUpdate() {
+    document.querySelectorAll("[data-view]").forEach(b => b.onclick = async () => {
+      const win = window.open("", "_blank");   // opened inside the click so pop-up blockers allow it
+      if (win) win.document.write("<p style='font:15px system-ui;padding:24px'>Opening your file…</p>");
+      b.disabled = true; b.textContent = "Opening…";
+      try {
+        const r = await fetchFile("my_file", { requirement: b.dataset.view }), blob = await r.blob(), url = URL.createObjectURL(blob);
+        const name = decodeURIComponent(((r.headers.get("content-disposition") || "").match(/filename\*=UTF-8''([^;]+)/) || [0, "document"])[1]);
+        const shows = /^(application\/pdf|image\/(jpeg|png|webp|gif))/.test(blob.type);   // browsers can't show every phone photo (HEIC): those download instead
+        if (win && shows) { win.opener = null; win.location = url; }
+        else { if (win) win.close(); const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (e) { if (win) win.close(); toast(e.message); }
+      b.disabled = false; b.textContent = "View file";
+    });
+    const oa = document.getElementById("oa-form"); if (!oa) return;
+    oa.onsubmit = async e => {
+      e.preventDefault();
+      const o = DATA.req_update.oasys, inp = document.getElementById("oa-num"), fi = document.getElementById("oa-file"), err = document.getElementById("oa-err"), btn = oa.querySelector("button"), num = inp.value.trim(), f = fi.files[0];
+      const fail = (m, at) => { err.hidden = false; err.textContent = m; if (at) at.focus(); }; err.hidden = true;
+      if (!/^[A-Za-z0-9][A-Za-z0-9 -]{2,39}$/.test(num)) return fail("Enter your OASYS application number (letters and numbers only).", inp);
+      if (!f && !(o.file && o.review !== "rejected")) return fail("Add a screenshot that shows your submitted application and its number.", fi);
+      if (f && f.size > 10 * 1024 * 1024) return fail("That file is over 10 MB. Try a smaller photo or a PDF.", fi);
+      if (f && f.type && !/^(application\/pdf|image\/)/.test(f.type)) return fail("Upload a PDF or a photo.", fi);
+      if (!f && num === String(DATA.student.oasys_number || "")) return fail("Nothing changed yet. Edit the number or choose a new screenshot.", inp);
+      btn.disabled = true; btn.textContent = "Sending…";
+      try { const fd = new FormData(); fd.append("number", num); if (f) fd.append("file", f, f.name || "screenshot"); await fetchFile("oasys", fd); DATA = await api("me"); requirements(); toast("Sent. Our staff will review your OASYS details."); }
+      catch (x) { fail(x.message); btn.disabled = false; btn.textContent = "Send for review"; }
+    };
+  }
   const REVIEWED = ["live_scan", "tb_test", "physical_exam"];   // staff approve these after the student uploads them
   const upWord = r => r.review === "rejected" ? "Upload new copy" : r.done || r.review === "pending" ? "Replace" : "Upload";
   function requirements() {
     const { requirements: reqs, documents, student: s } = DATA;
     // The OASYS row is listed with the others, so it counts toward "x of y done" too.
-    const oasysDone = !!(s.oasys_status && s.oasys_status !== "Not started"), done = reqs.filter(r => r.done).length + (oasysDone ? 1 : 0);
+    const ru = DATA.req_update, oasysDone = ru ? ru.oasys.done : !!(s.oasys_status && s.oasys_status !== "Not started"), done = reqs.filter(r => ru ? reqState(r) === "cleared" : r.done).length + (oasysDone ? 1 : 0);
     const links = { form_283b: ["Fill in the 283B form", "https://pdf.ac/mWRl_3np"], live_scan: ["Live Scan form", "https://calacenursingacademy.com/forms/"], tb_test: ["Forms and instructions", "https://calacenursingacademy.com/forms/"], physical_exam: ["Physical exam form", "https://calacenursingacademy.com/forms/"] };
     // Your 283B: the school-signed copy, once everything is done and the office releases it.
     const cb = DATA.cert_283b;
@@ -616,13 +686,12 @@
           <p class="muted">When everything below is done, the office signs your CDPH 283B and you can download it here. We'll email you when it's ready.</p>
           <div class="reqs">${cb.items.map(i => `<div class="req${i.done ? " done" : ""}"><span class="st-ic">${i.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(i.label)}</b>${i.detail ? `<small>${esc(i.detail)}</small>` : ""}</span></div>`).join("")}</div>
           ${cb.complete ? `<p class="small muted">You've finished everything. The office is preparing your signed 283B.</p>` : ""}</div>`;
-    pane((cb && cb.released ? certCard : "") + `<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} done</small></h2>
-        <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.</p>
-        <div class="reqs">${reqs.map(r => `<div class="req${r.review === "pending" ? " review" : r.review === "rejected" ? " redo" : r.done ? " done" : ""}"><span class="st-ic">${r.review === "pending" ? svg("clock") : r.review === "rejected" ? "!" : r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}${r.review === "pending" ? ` <span class="pill warn">Under review</span>` : r.review === "rejected" ? ` <span class="pill bad">New copy needed</span>` : ""}</b>
+    pane((cb && cb.released ? certCard : "") + `<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} ${ru ? "cleared" : "done"}</small></h2>
+        <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.${ru ? " Each item is cleared after our staff checks it." : ""}</p>
+        <div class="reqs">${ru ? reqs.map(r => newReqRow(r, links) + (r.key === "form_283b" ? schoolRow(cb) : "")).join("") + newOasysRow(s, ru.oasys) : reqs.map(r => `<div class="req${r.review === "pending" ? " review" : r.review === "rejected" ? " redo" : r.done ? " done" : ""}"><span class="st-ic">${r.review === "pending" ? svg("clock") : r.review === "rejected" ? "!" : r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}${r.review === "pending" ? ` <span class="pill warn">Under review</span>` : r.review === "rejected" ? ` <span class="pill bad">New copy needed</span>` : ""}</b>
           <small>${esc(r.review === "pending" ? "We received your file. Our staff is reviewing it." : r.review === "rejected" ? "Please upload a new copy. " + (r.review_note || "") : r.done ? (REVIEWED.includes(r.key) ? "Approved" : "Received") + (r.file ? ": " + r.file : "") : r.help)}</small>
           ${!r.done && r.review !== "pending" && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
-          ${r.upload ? `<label class="btn ${r.done || r.review === "pending" ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("")}
-          ${oasysRow(s, oasysDone)}</div></div>
+          ${r.upload ? `<label class="btn ${r.done || r.review === "pending" ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("") + oasysRow(s, oasysDone)}</div></div>
       <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg(d.review === "pending" ? "clock" : d.review === "rejected" ? "up" : "check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}${d.review === "pending" ? " · Under review" : d.review === "rejected" ? " · New copy needed" : ""}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
         <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`
       + (cb && !cb.released ? certCard : ""));
@@ -639,8 +708,9 @@
       } catch (e) { toast(e.message); }
       dl.disabled = false; dl.querySelector("span").textContent = "Download your 283B";
     };
+    if (ru) wireReqUpdate();
     const oa = document.getElementById("oa-form");
-    if (oa) oa.onsubmit = async e => {
+    if (oa && !ru) oa.onsubmit = async e => {
       e.preventDefault();
       const inp = document.getElementById("oa-num"), err = document.getElementById("oa-err"), btn = oa.querySelector("button"), num = inp.value.trim();
       err.hidden = true;
@@ -661,7 +731,7 @@
         const { data } = await sb.auth.getSession();
         const r = await fetch(API + "upload", { method: "POST", headers: { apikey: CFG.supabaseKey, Authorization: "Bearer " + (data.session && data.session.access_token) }, body: fd });
         const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "The upload didn't go through. Please try again.");
-        DATA = await api("me"); requirements(); toast((DATA.requirements.find(r => r.key === key) || {}).review === "pending" ? `${label} uploaded. It's now under review by our staff.` : `${label} uploaded. Thank you!`);
+        DATA = await api("me"); requirements(); toast((DATA.requirements.find(r => r.key === key) || {}).review === "pending" ? `${label} uploaded. It's now ${DATA.req_update ? "pending" : "under"} review by our staff.` : `${label} uploaded. Thank you!`);
       } catch (e) { toast(e.message); document.querySelectorAll("[data-up]").forEach(b => b.classList.remove("busy")); lab.querySelector("span").textContent = upWord(reqs.find(r => r.key === key) || {}); }
     });
   }
