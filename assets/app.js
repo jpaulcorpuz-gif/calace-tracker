@@ -62,13 +62,14 @@ const AREAS = [
   ["schedule", "Schedule", "Calendar of classes, clinicals and events"],
   ["templates", "Email templates", "Compose emails, edit templates, turn automatic emails on or off"],
   ["inbox", "School inbox", "Read the shared school mailbox in Inbox; edit also sends, archives and keeps drafts"],
+  ["timepay", "Time & Pay", "Everyone's clocked hours, corrections and time clock setup. People always see their own"],
   ["staff", "Staff & permissions", "This page: add staff and change their access"]
 ];
 const ROLES = [["admin", "Admin"], ["office", "Office staff"], ["instructor", "Instructor"], ["viewer", "View only"]];
 const ROLE_PRESETS = {
-  office: { cna: 2, training: 2, payments: 2, programs: 2, leads: 2, overview: 0, logs: 1, templates: 2, inbox: 2, schedule: 2, staff: 0, delete: false, export: true, verify_payments: true },
-  instructor: { cna: 1, training: 2, payments: 0, programs: 1, leads: 0, overview: 0, logs: 0, templates: 0, inbox: 0, schedule: 1, staff: 0, delete: false, export: false },
-  viewer: { cna: 1, training: 1, payments: 1, programs: 1, leads: 1, overview: 1, logs: 1, templates: 1, inbox: 1, schedule: 1, staff: 0, delete: false, export: false }
+  office: { cna: 2, training: 2, payments: 2, programs: 2, leads: 2, overview: 0, logs: 1, templates: 2, inbox: 2, schedule: 2, timepay: 0, staff: 0, delete: false, export: true, verify_payments: true },
+  instructor: { cna: 1, training: 2, payments: 0, programs: 1, leads: 0, overview: 0, logs: 0, templates: 0, inbox: 0, schedule: 1, timepay: 0, staff: 0, delete: false, export: false },
+  viewer: { cna: 1, training: 1, payments: 1, programs: 1, leads: 1, overview: 1, logs: 1, templates: 1, inbox: 1, schedule: 1, timepay: 0, staff: 0, delete: false, export: false }
 };
 const TRAINING_KEYS = ["theory_attendance", "clinical_attendance", "quizzes", "final_exam", "skills_checklist", "evaluation"];
 function isAdmin() { return !!(S.me && S.me.role === "admin"); }
@@ -96,6 +97,7 @@ function pageAllowed(p) {
   if (p === "grades") return can("training");
   if (p === "members") return can("training");
   if (p === "library" || p === "classrooms" || p === "classroom" || p === "lprogram") return isAdmin();   // LMS v2: admins only until it is released
+  if (p === "timeclock") return !!S.me;   // everyone's own clock; shows "Coming Soon" until an admin turns it on
   if (p === "chat") return !!S.me;   // every staff member can message
   if (p === "inbox") return !!S.me;  // the school mailbox needs the inbox permission; anyone can read their own work email
   if (p === "drive") return isAdmin();
@@ -169,7 +171,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram", "timeclock"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -212,6 +214,7 @@ const ICONS = {
   sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   people: '<circle cx="9" cy="9" r="3"/><path d="M4 18c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/><circle cx="16.5" cy="9.5" r="2.4"/><path d="M15.5 14.2c2.2.1 3.9 1.5 4.5 3.8"/>',
   card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   attend: '<path d="M9 4h6M9 2.5h6a1 1 0 0 1 1 1V5H8V3.5a1 1 0 0 1 1-1z"/><path d="M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/>'
 };
 function icon(n, cls) { return `<svg class="${cls || "ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`; }
@@ -562,6 +565,7 @@ function renderRail() {
   $("add-student").textContent = S.page === "other" ? "+ Add " + OTHER[S.other].label + " sign-up" : "+ Add student";
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
+  $("nav-time").setAttribute("aria-current", S.page === "timeclock"); $("nav-time-li").hidden = !pageAllowed("timeclock"); if (window.CalaceTime) CalaceTime.badge();
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
   $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram"); $("nav-lms-li").hidden = !pageAllowed("lms");
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
@@ -623,6 +627,7 @@ function renderHeader() {
     lprogram: ["Program", "LMS v2 preview (admins only). The Library program's Learning Hub: the template every new classroom copies."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
+    timeclock: ["Time Clock", "Clock in and out, and see your hours. All times are California time."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
@@ -3157,6 +3162,7 @@ function renderStaff() {
         <td>${edit && (m.role !== "admin" || isAdmin()) ? `<button class="doc__name" type="button" data-staff="${esc(m.email)}">Change access</button>` : ""}</td></tr>`).join("")}
       </tbody></table></div>
       <p class="small-note">Google Cloud setup and the Project1 import are for admins only. Export CSV only hides the button; anyone who can view a page can still copy what's on it.</p></section>
+    ${isAdmin() && S.loaded && window.CalaceTime ? CalaceTime.switches() : ""}
     ${isAdmin() ? `<section class="ov-sec"><h2>Student dashboard master password</h2>
       <div class="cc-cal"><div class="cc-cal-h"><span>${icon("shield")}<span><b>Master password</b><small id="mp-stat">Checking…</small></span></span></div>
         <div class="cc-pin"><input type="password" id="mp-new" placeholder="New master password (10+ characters)" autocomplete="new-password" aria-label="New master password"><button class="ghost" type="button" id="mp-set">Set password</button><button class="lnk" type="button" id="mp-off" hidden>Turn off</button></div>
@@ -3164,6 +3170,7 @@ function renderStaff() {
   </div>`;
   if ($("staff-add")) $("staff-add").addEventListener("submit", addStaff);
   if ($("mp-set")) wireMasterPassword();
+  if ($("feat")) CalaceTime.wireSwitches();
 }
 async function wireMasterPassword() {
   const stat = on => { if (!$("mp-stat")) return; $("mp-stat").textContent = on ? "Set. Staff can open student dashboards with it." : "Not set: no one can use a master password."; $("mp-off").hidden = !on; };
@@ -8587,11 +8594,11 @@ function renderChat() {
 function renderMain() {
   if (dock) dock.show(S.page !== "chat");   // the full page replaces the corner box
   if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   refreshNotif();
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
-    const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export"].find(pageAllowed);
+    const first = ["home", "students", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export", "timeclock"].find(pageAllowed);
     if (first) S.page = first; else { $("wrap").innerHTML = `<div class="empty"><h3>No pages to show yet</h3><p>Your account doesn't have access to any part of the tracker. Ask an admin to set your permissions.</p></div>`; renderRail(); return; }
   }
   const ctx = S.page + ":" + (S.page === "students" ? S.program : S.page === "other" ? S.other : "");
@@ -9591,7 +9598,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "timeclock" || t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
@@ -9800,7 +9807,7 @@ async function start(session) {
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
   if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
   try {
-    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); startChat(); startInbox();
+    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); startChat(); startInbox(); if (window.CalaceTime) CalaceTime.start();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
@@ -9812,6 +9819,8 @@ async function start(session) {
 }
 // Local testing only: lets a developer render sample rows without signing in. Writes still need a real session.
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
+
+if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, roleName: r => lab(ROLES, r) });
 
 let started = false, appStarted = false;
 sb.auth.onAuthStateChange((event, session) => {

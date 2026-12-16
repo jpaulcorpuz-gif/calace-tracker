@@ -1,0 +1,59 @@
+# December 14 handoff: what is already built and what to add
+
+Sources: `CAL-ACE-CRM-Developer-Handoff-Updated.pdf` (6 pages), `HANDOFF.md` (time clock, scheduling, payroll), `Demo.html`.
+Compared with the live tracker on 2026-12-16. Parts 1 (for the time clock) and 2 were built that day; the rest is not built yet.
+
+## Ground rules
+- Every new feature ships **off**, with an admin-only on/off switch. Students and instructors see "Coming Soon". The server refuses
+  it too, not only the page. Switch on only after CAL ACE confirms CDPH approval (PDF page 1).
+- Built inside strmera on the existing database, not as separate Google Apps Script apps with a Google Sheet (the handoff's way).
+- Student attendance, check-in and Zoom verification are not touched by the staff time clock.
+
+## Already built (skip)
+- Attendance grid: Theory, Clinicals, Make-up, Zoom sync, exceptions, verification; student check-in
+- Gradebook: filters, attempts, deadlines, reminders, exports; correcting a saved score (old and new value logged)
+- Program Library and Classrooms, classroom members, clinical groups (admins only until released)
+- E276C records; Final 283B release with the student's list of what is missing
+- Live Scan, TB test and Physical exam: upload, Pending, staff approve or ask for a new copy
+- OASYS application number; My Grades; Announcements; program schedules
+- Inbox (own work email, and the school mailbox only with permission); student Inbox with Write to CAL ACE
+- Chat: direct messages, groups, emoji, search; floating Chat bubble for staff and students
+- Schedule month/week/day with instructors and events; Locations (sites); Logs; staff roles and permissions; Leads; all Billing
+
+## To add
+1. **Release switches.** Settings page for admins, Coming Soon screens, checks in the database and Edge Functions.
+2. **Time clock.** Clock in and out, breaks, location check (a radius for each site), clock-in limits, automatic clock-out,
+   timesheets, staff corrections with a reason. Staff see only their own; authorized admins see everyone.
+3. **Shifts.** Confirm or dispute, post open shifts, claim, drop, admin override (the original is never deleted), planned breaks,
+   email and text notices, dropped-shift badge.
+4. **Availability and time off.** Weekly hours, day changes, requests, admin approval, blocked days in the shift picker.
+5. **Pay.** Rates (hourly, flat, per student) copied onto each summary, summaries on the 15th and 30th, adjustments, disputes,
+   early payment, approve, mark paid, PDF, CSV, audit. Pay always uses actual clocked hours.
+6. **Requirements.** View own files; 283B Not Submitted / Pending Review / Cleared; valid ID and every upload wait for review;
+   OASYS number plus screenshot; only cleared items get the green check; lock on the school-signed 283B.
+7. **Academic Records.** Program Completion Certificate (with or without border, award date), release, student page with locks;
+   admins can type a score into a blank grade cell (M1-M17, Final).
+8. **Roles.** Instructors limited to their assigned start dates; Program Library read-only for them; CDPH reviewer role
+   (read-only: assigned classrooms and released records); Student Management for admins, without the duplicate Members tab;
+   classroom Zoom card under Attendance > Theory.
+9. **Look and messages.** Student sidebar on computers and menu drawer on phones; notification bell for students; chat and email
+   alerts for staff; Inbox and Chat side by side with minimize and maximize; photos and files in Chat.
+10. **pdfFiller check.** Find out how signed 283B, onboarding and consent forms reach the student record. Needs a test form.
+
+Not planned: voice and video calls (needs a paid calling service; the demo's calls are pretend).
+
+## Waiting on CAL ACE
+- Merchant fee: the PDF says keep the student surcharge off until CAL ACE confirms the rules, and then credit cards only.
+  It is on now for credit and debit cards.
+- The approved completion certificate template (with and without border).
+- Who is paid as an employee and who as a contractor. The demo has no overtime, meal-break or tax rules.
+- Requirements follow-up count, and removing the duplicate Requirements tab (the PDF says still undecided).
+- `API_CONTRACT.md` and the other files HANDOFF.md names were not sent.
+
+## Time clock: how it was built (parts 1 and 2)
+- Switch: Staff & permissions > New features (Off / Admins only / On), kept in `settings.features`. Migration `20261216000001_time_clock.sql`.
+- Page: `assets/timeclock.js` and `.css`. The time tables have no client access; every rule is in the `time_*` database functions.
+- People use their own strmera sign-in, not the handoff's private link. Instructors need an account, then their Schedule name is linked in Setup.
+- Nobody can approve or change their own hours. Old times and reasons are kept.
+- Location is read once at clock-in and clock-out; only the distance is saved. A web page can't watch for someone leaving the site.
+- Seeing everyone's hours needs the Time & Pay permission (admins have it; nobody else by default).

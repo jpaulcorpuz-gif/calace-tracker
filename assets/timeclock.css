@@ -1,0 +1,67 @@
+/* Time Clock page. Colors come from the tracker's theme, so dark mode follows along. */
+.tc{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);padding:8px 0 40px;max-width:1180px}
+.tc .ov-sec{padding:8px 0 0;border:0}
+.tc .ov-sec h2{margin:0 0 8px}
+.tc small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.tc-clock{background:var(--sheet);border:1px solid var(--line);border-radius:18px;box-shadow:var(--card-shadow);padding:24px;display:grid;gap:12px;justify-items:center;text-align:center;width:100%;max-width:560px}
+.tc-clock p{margin:0}
+.tc-clock.in{border-color:var(--teal)}
+.tc-clock.brk{border-color:var(--due)}
+.tc-k{font-weight:700;color:var(--ink)}
+.tc-big{font-size:48px;font-weight:800;line-height:1.1;color:var(--navy);font-variant-numeric:tabular-nums}
+.tc-sub{color:var(--muted)}
+.tc-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tc-clock .tc-acts{justify-content:center}
+.tc-clock .tc-acts button{height:44px;padding:0 22px}
+.tc-pick{border:0;padding:0;margin:0;display:grid;gap:8px;width:100%;text-align:left}
+.tc-pick legend{font-size:12px;color:var(--muted);font-weight:500;padding:0;margin-bottom:6px}
+.tc-pick label{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.tc-pick label:has(:checked){border-color:var(--teal);background:var(--mint)}
+.tc-place{width:100%;text-align:left}
+.tc-place select{height:44px}
+.tc-err{margin:0;background:var(--hold-soft);color:var(--ink);border-radius:12px;padding:10px 14px;font-weight:600}
+.tc-head{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin-bottom:10px}
+.tc .tc-head h2,.tc-head .small-note{margin:0}
+.tc-tools{display:flex;flex-wrap:wrap;gap:8px}
+.tc-tools select,.tc .bill-wrap select{height:36px;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--sheet);color:var(--ink);font:inherit;max-width:240px}
+.tc-list{background:var(--sheet);border:1px solid var(--line);border-radius:12px}
+.tc-row{display:grid;grid-template-columns:190px minmax(0,1fr) auto auto;gap:4px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line-soft)}
+.tc-row:last-child{border-bottom:0}
+.tc-mid{overflow-wrap:anywhere}
+.tc-h{justify-self:end;white-space:nowrap}
+.tc-flags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.tc .nw{white-space:nowrap}
+.tc-entries{margin-top:12px}
+.tc-void td{opacity:.6}
+.tc-reqs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.tc-req > b{font-size:16px}
+.tc-req dl{margin:4px 0 8px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px}
+.tc-req dt{color:var(--muted)}
+.tc-req dd{margin:0;overflow-wrap:anywhere}
+.tc-req dd b{font-size:inherit;color:inherit}
+.tc-rules{background:var(--sheet);border:1px solid var(--line);border-radius:12px}
+.tc-rule{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 16px;border-bottom:1px solid var(--line-soft)}
+.tc-rule:last-child{border-bottom:0}
+.tc-rule small{display:block;color:var(--muted);font-size:12px;max-width:62ch}
+.tc-rule input{width:84px;height:36px;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--field);color:var(--ink);font:inherit;text-align:right}
+.tc-rule .tabs,.tc-rule .switch{flex:none}
+.tc-soon .ic{width:40px;height:40px;color:var(--accent-ink)}
+@media (max-width:720px){
+  .tc{padding:4px 0 88px}
+  .tc-row{grid-template-columns:minmax(0,1fr) auto}
+  .tc-row > .tc-mid{grid-column:1 / -1;order:3}
+  .tc-row > .ghost,.tc-row > .pill{order:4;justify-self:start}
+  .tc .bill-cards{grid-template-columns:1fr}
+  .tc-reqs{grid-template-columns:1fr}
+  .tc-tools{width:100%}
+  .tc-tools select{flex:1 1 140px;max-width:none}
+  #feat .tc-rule{flex-direction:column;align-items:flex-start}
+}
+.tc .ledger-table th,.tc .ledger-table td{padding:9px 12px}
+.tc .ledger-table th.num{text-align:right}
+.tc .ledger-table{margin:0}
+.tc a{color:var(--accent-ink);font-weight:600}
+.tc .ov-sec > .small-note{margin:0 0 10px}
+.tc .ov-sec > .bill-wrap + .small-note{margin:10px 0 0}
+#tc-form .fg + .f,#tc-form .fg + .fg,#tc-form .small-note + .f,#tc-form .tc-acts + .f{margin-top:12px}
+#tc-form .chk{margin-top:12px}
