@@ -928,8 +928,8 @@ async function master(req: Request) {
   if (!validEmail(email)) throw new HttpError(400, "Enter the student's email.");
   if (!validEmail(staffEmail)) throw new HttpError(400, "Enter your staff email.");
   for (const k of [email, "*"]) { const g = await guard(k); if (g?.locked_until && Date.parse(g.locked_until) > Date.now()) throw new HttpError(429, `Too many wrong tries. Master sign-in is locked until ${new Date(g.locked_until).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}.`); }
-  const [{ data: ok }, { data: st }] = await Promise.all([db.rpc("student_master_ok", { p_password: password }), db.from("staff").select("email, full_name, active").eq("email", staffEmail).maybeSingle()]);
-  if (!ok || !st?.active) {
+  const [{ data: ok }, { data: st }] = await Promise.all([db.rpc("student_master_ok", { p_password: password }), db.from("staff").select("email, full_name, role, active").eq("email", staffEmail).maybeSingle()]);
+  if (!ok || !st?.active || st.role === "instructor") {   // instructors see only their own classes, never a student's dashboard
     await bump(email, 3); await bump("*", 10);
     await db.from("activity_log").insert({ user_email: staffEmail, action: "Student dashboard master sign-in failed", details: `For ${email}` });
     throw new HttpError(401, "That staff email and master password don't match.");

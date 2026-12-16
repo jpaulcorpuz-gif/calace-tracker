@@ -141,3 +141,18 @@
   .av-wd span{padding:8px 4px;text-align:center}
   .av-bar{margin-right:0;bottom:8px;gap:6px;padding:10px 12px}
 }
+
+/* Instructors and CDPH reviewers (roles.js) */
+.doc__plain{font-weight:600}
+.rv-pick{display:grid;gap:2px;margin-top:8px}
+.rv-old{margin-top:10px}
+.rv-old summary{cursor:pointer;color:var(--muted);min-height:32px}
+.rv{min-height:100%;background:var(--paper,var(--sheet));color:var(--ink)}
+.rv-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 24px;background:var(--sheet);border-bottom:1px solid var(--line)}
+.rv-top small{display:block;color:var(--muted);font-size:12px}
+.rv-who{text-align:right;font-size:14px}
+.rv-main{max-width:1080px;margin:0 auto;padding:24px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.rv-main h1{margin:0;font-size:24px}
+.rv-sub{margin:-8px 0 0;color:var(--muted)}
+@media (max-width:720px){.rv-top{padding:12px 16px}.rv-main{padding:16px}}
+.rv-top .sm-name{font-size:22px}

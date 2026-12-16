@@ -60,7 +60,7 @@
 
   // ---------------------------------------------------------------- start
   async function init(o) {
-    C.sb = o.sb; C.onUnread = o.onUnread || null; C.readOnly = o.readOnly || "";
+    C.sb = o.sb; C.onUnread = o.onUnread || null; C.readOnly = o.readOnly || ""; C.teacher = !!o.teacher;   // teacher: an instructor, who only has their own class groups and direct messages
     if (C.readOnly || C.started) { render(); return; }
     C.started = true;
     try { C.me = await rpc("chat_hello"); C.staff = C.me.kind === "staff"; }
@@ -77,7 +77,7 @@
     // A message from the other side (student or staff) that didn't arrive live: a first message to School Support, or one sent while disconnected.
     if (C.ready && C.inbox.some(c => !c.muted && fromOther(c) && !watching(c.id) && (+c.unread || 0) > (+(before.find(x => x.id === c.id) || {}).unread || 0))) chime();
     if (C.open) { const c = C.inbox.find(x => x.id === C.open.id); if (c) C.open = { ...C.open, title: c.title, locked: c.locked, muted: c.muted }; }
-    if (C.staff) await loadReports();
+    if (C.staff && !C.teacher) await loadReports();
     badge(); renderList(); if (C.view === "reports") renderMain(); else { renderHead(); renderCompose(true); }
   }
   async function loadReports() {
@@ -96,7 +96,7 @@
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_messages" }, p => onMessage(p.new, false))
       .on("postgres_changes", { event: "*", schema: "public", table: "chat_conversations" }, () => soon("inbox", () => loadInbox().catch(() => {}), 700))
       .on("postgres_changes", { event: "*", schema: "public", table: "chat_members" }, p => onMember(p.new));
-    if (C.staff) ch.on("postgres_changes", { event: "*", schema: "public", table: "chat_reports" }, () => soon("reports", async () => { await loadReports(); badge(); renderList(); if (C.view === "reports") renderMain(); }, 500));
+    if (C.staff && !C.teacher) ch.on("postgres_changes", { event: "*", schema: "public", table: "chat_reports" }, () => soon("reports", async () => { await loadReports(); badge(); renderList(); if (C.view === "reports") renderMain(); }, 500));
     ch.subscribe(st => { if (st === "SUBSCRIBED" && C.ready) soon("inbox", () => loadInbox().catch(() => {}), 300); });
     C.live = ch;
   }
@@ -187,7 +187,7 @@
     if (C.readOnly) { el.innerHTML = `<div class="chx-off">${ic("help", "chx-big")}<h3>Chat</h3><p>${esc(C.readOnly)}</p></div>`; return; }
     if (C.err) { el.innerHTML = `<div class="chx-off">${ic("help", "chx-big")}<h3>Chat isn't available</h3><p>${esc(C.err)}</p></div>`; return; }
     if (!C.ready) { el.innerHTML = `<div class="chx-off"><p>Loading Chat…</p></div>`; return; }
-    const views = [["all", "All"], ["groups", "Groups"], ["direct", "Direct"]].concat(C.staff ? [["support", "Support"], ["reports", "Reports"]] : []);
+    const views = [["all", "All"], ["groups", "Groups"], ["direct", "Direct"]].concat(C.staff && !C.teacher ? [["support", "Support"], ["reports", "Reports"]] : []);
     el.innerHTML = `<div class="chx${C.open && C.view !== "reports" ? " has-open" : ""}${C.view === "reports" ? " has-open" : ""}${C.info && C.open && C.view !== "reports" ? " has-info" : ""}" id="chx">
       <aside class="chx-side" aria-label="Conversations">
         <div class="chx-sh"><h2>Chat</h2><button type="button" class="chx-ib" data-x="new" title="New message" aria-label="New message">${ic("pen")}</button></div>
@@ -204,7 +204,7 @@
   function renderList() {
     const ul = $("chx-convs"); if (!ul || !C.el) return;
     const q = C.q.trim().toLowerCase();
-    const list = C.inbox.filter(c => (C.view === "all" || C.view === "reports" ? (!C.staff || c.kind === "dm" || c.has_messages || c.joined) : kindOf(c) === C.view) && (!q || String(c.title || "").toLowerCase().includes(q)));
+    const list = C.inbox.filter(c => (C.view === "all" || C.view === "reports" ? (!C.staff || C.teacher || c.kind === "dm" || c.has_messages || c.joined) : kindOf(c) === C.view) && (!q || String(c.title || "").toLowerCase().includes(q)));
     ul.innerHTML = list.map(c => {
       const av = c.kind === "dm" ? `<span class="chx-av" style="--h:${hue((c.other && c.other.id) || c.id)}">${esc(ini(c.title))}</span>` : `<span class="chx-av grp">${ic(c.kind === "support" ? "help" : "group")}</span>`;
       const last = c.last_text ? `${c.kind !== "dm" && c.last_sender ? esc(c.last_sender === C.me.name ? "You" : String(c.last_sender).split(" ")[0]) + ": " : ""}${esc(c.last_text)}` : c.kind === "support" ? "Questions for the CAL ACE office" : c.kind === "dm" ? "No messages yet" : "Group chat";
@@ -316,7 +316,7 @@
     el.innerHTML = `<div class="chx-ih"><b>Details</b><button type="button" class="chx-ib" data-x="info" aria-label="Close details">${ic("x")}</button></div>
       <div class="chx-ib2"><p class="chx-note2">${esc(who)}</p>
         <label class="chx-tog"><input type="checkbox" id="chx-mute"${o.muted ? " checked" : ""}> Mute notifications</label>
-        ${C.staff && grp ? `<label class="chx-tog"><input type="checkbox" id="chx-lock"${o.locked ? " checked" : ""}> Only staff can post</label>` : ""}
+        ${C.staff && !C.teacher && grp ? `<label class="chx-tog"><input type="checkbox" id="chx-lock"${o.locked ? " checked" : ""}> Only staff can post</label>` : ""}
         <div class="chx-isec"><b>Search this chat</b><input type="search" id="chx-find" placeholder="Words in a message" value="${esc(C.find)}"><div id="chx-found">${foundHtml()}</div></div>
         ${pins.length ? `<div class="chx-isec"><b>Pinned</b>${pins.map(m => `<button type="button" class="chx-hit" data-jump="${m.id}"><small>${esc(nameOf(m.sender_id))} · ${esc(when(m.created_at))}</small>${esc(preview(m).slice(0, 140))}</button>`).join("")}</div>` : ""}
         <div class="chx-isec"><b>${grp ? `People · ${ppl.length}` : "People"}</b><ul class="chx-ppl">${ppl.map(p => `<li><span class="chx-av" style="--h:${hue(p.id || 7)}">${esc(ini(p.name))}</span><span>${esc(p.name)}${p.id === C.me.id ? " (you)" : ""}${p.kind === "staff" ? ` <em>Staff</em>` : ""}</span>${p.id && C.online.has(p.id) ? `<i class="chx-on" title="Online"></i>` : ""}</li>`).join("")}</ul></div>

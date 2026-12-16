@@ -43,6 +43,7 @@ async function staff(req: Request, admin = false) {
   const email = data?.user?.email?.toLowerCase(); if (!email) throw new HttpError(401, "Please sign in again.");
   const { data: st } = await db.from("staff").select("email, full_name, role, active").eq("email", email).maybeSingle();
   if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
+  if (st.role === "instructor") throw new HttpError(403, "Instructor accounts can't use this.");
   if (admin && st.role !== "admin") throw new HttpError(403, "Only admins can do this.");
   return { email, name: (st.full_name as string) || email, admin: st.role === "admin" };
 }

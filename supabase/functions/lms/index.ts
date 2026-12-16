@@ -41,7 +41,7 @@ async function staffMe(req: Request) {
   const { data: st } = await db.from("staff").select("email, full_name, role, active, permissions").eq("email", email).maybeSingle();
   if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
   if (st.role !== "admin" && Number((st.permissions ?? {}).training ?? 0) < 2) throw new HttpError(403, "You need edit access to Attendance & exams to send reminders.");
-  return { email, name: st.full_name || email };
+  return { email, name: st.full_name || email, instructor: st.role === "instructor" };
 }
 
 // ---------------------------------------------------------------- settings and quiz rules (same as the tracker and Student Portal)
@@ -208,6 +208,8 @@ async function remind(req: Request) {
   const channel = ["sms", "both"].includes(d.channel) ? String(d.channel) : "email", wantMail = channel !== "sms", wantText = channel !== "email";
   const room = Number(d.classroom_id) || null;
   if (!ids.length) throw new HttpError(400, "Choose at least one student.");
+  // Instructors only write to students on the start dates assigned to them.
+  if (me.instructor) { const { data: mine } = await db.rpc("class_students_ok", { p_email: me.email, p_ids: ids }); if (mine !== true) throw new HttpError(403, "You can only send reminders to students in your own classes."); }
   if (wantMail && !subject) throw new HttpError(400, "Add a subject.");
   if (!message && !d.summary) throw new HttpError(400, "Write a message or include the quiz summary.");
   if (wantText && !QUO_KEY) throw new HttpError(400, "Texting isn't connected (Quo). Send by email instead.");
@@ -250,7 +252,7 @@ async function run(req: Request) {
   const tok = req.headers.get("x-job-token"), d = await req.json().catch(() => ({}));
   let send = true, by = "Automatic reminders";
   if (tok) { const { data: ok } = await db.rpc("lms_job_ok", { p_token: tok }); if (!ok) throw new HttpError(401, "Not allowed."); }
-  else { const me = await staffMe(req); send = d.send === true; by = me.email; }
+  else { const me = await staffMe(req); if (me.instructor) throw new HttpError(403, "Only the office can run the automatic reminders."); send = d.send === true; by = me.email; }
   const { cfg, list } = await quizState(), R = cfg.reminders;
   if (tok && !R.enabled) return json(req, { skipped: "Automatic quiz reminders are turned off." });
   const since = new Date(Date.now() - 120 * 864e5).toISOString();

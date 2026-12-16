@@ -41,7 +41,8 @@ function ptISO(day: string, hm: string) {
 }
 
 // ---------------------------------------------------------------- who is asking
-async function staffMe(req: Request, level: number) {
+// d: the class asked for. Instructors can only use the start dates assigned to them; without one, they're refused.
+async function staffMe(req: Request, level: number, d: Record<string, any> | null = null) {
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!jwt) throw new HttpError(401, "Please sign in.");
   const { data } = await db.auth.getUser(jwt);
@@ -49,6 +50,11 @@ async function staffMe(req: Request, level: number) {
   const { data: st } = await db.from("staff").select("email, role, active, permissions").eq("email", email).maybeSingle();
   if (!st?.active) throw new HttpError(403, "This account isn't on the staff list.");
   if (st.role !== "admin" && Number((st.permissions ?? {}).training ?? 0) < level) throw new HttpError(403, "You need Attendance & exams access for this.");
+  if (st.role === "instructor") {
+    if (!d) throw new HttpError(403, "Only the office can set up Zoom.");
+    const { data: mine } = Number(d.cohort_id) ? await db.rpc("class_access_ok", { p_email: email, p_cohort: Number(d.cohort_id), p_track: String(d.track ?? "") || null }) : { data: false };
+    if (mine !== true) throw new HttpError(403, "This class isn't assigned to you.");
+  }
   return email;
 }
 async function zoomCfg() {
@@ -178,7 +184,7 @@ async function registerAll(cohortId: number, track: string) {
   return { registered: added, failed: [...new Set(failed)] };
 }
 async function register(req: Request) {
-  await staffMe(req, 2); const d = await req.json().catch(() => ({}));
+  const d = await req.json().catch(() => ({})); await staffMe(req, 2, d);
   // Also check each meeting still has exactly the class days (Class Configuration may have changed, or a day was missed).
   const { data: meetings } = await db.from("zoom_meetings").select("*").eq("cohort_id", Number(d.cohort_id)).eq("track", String(d.track)).eq("status", "active");
   let daysAdded = 0, daysRemoved = 0;
@@ -266,7 +272,7 @@ async function sync(req: Request) {
   const tok = req.headers.get("x-job-token"), d = await req.json().catch(() => ({}));
   let by = "Zoom sync";
   if (tok) { const { data: ok } = await db.rpc("zoom_job_ok", { p_token: tok }); if (!ok) throw new HttpError(401, "Not allowed."); }
-  else by = await staffMe(req, 2);
+  else by = await staffMe(req, 2, d);
   const cfg = await zoomCfg();
   if (tok && (!cfg.enabled || !ZOOM_CLIENT_ID)) return json(req, { skipped: "Zoom attendance is turned off." });
   let q = db.from("zoom_meetings").select("*").eq("status", "active");
@@ -285,7 +291,7 @@ async function sync(req: Request) {
   return json(req, { meetings: (meetings ?? []).length, updated, errors });
 }
 async function recompute(req: Request) {
-  await staffMe(req, 2); const d = await req.json().catch(() => ({}));
+  const d = await req.json().catch(() => ({})); await staffMe(req, 2, d);
   return json(req, await credit(Number(d.cohort_id), String(d.track), String(d.day)));
 }
 async function test(req: Request) {

@@ -97,3 +97,16 @@ Not planned: voice and video calls (needs a paid calling service; the demo's cal
   didn't change, because the student may have sent a new file meanwhile.
 - Reminder emails (`mail`) don't call a 283B "missing" while it waits for review.
 - Not built, waiting on CAL ACE: the Requirements follow-up count and removing the duplicate Requirements tab. pdfFiller check is part 10.
+
+## Roles: how it was built (part 8)
+
+Switch: Staff & permissions > New features > **Instructors & CDPH reviewers** (Off / On). While Off, instructors and reviewers see "Coming Soon" and the database gives them no class data.
+
+- **Database** (`20261216000005_roles.sql`): `class_access` holds which start date + schedule each instructor or reviewer has. Every public table has an extra "not for instructors" rule; only the tables an instructor needs are opened, and only for assigned classes. Admin, office and view-only access is unchanged. A saved instructor always gets the fixed access `training 2, schedule 1` (trigger `staff_role_rules`).
+- **Instructors** can: mark and verify attendance, sync and match Zoom, set quiz deadlines, email reminders, sign E276C, chat in their class groups, use their own work email. They can't: change scores, members, materials or settings, or open profiles, payments, documents, notes, Student Management. Student details come from `class_roster()` (name, ID, email, schedule, facility).
+- **CDPH reviewers** are in `reviewers`, never in `staff`. They have no table access; everything comes from `reviewer_me()` / `reviewer_class()`: published Program Schedule, published materials, and E276C records an admin released (`e276c_release`). Unlocking a record hides it until it's released again. They don't see attendance or grades.
+- **Server functions**: `comms`, `ceu`, `student` (master sign-in) refuse instructors; `lms` and `zoom` check the class; `staff-auth` signs reviewers in with the same 3-try lock.
+- **Screens**: `assets/roles.js` (assignments, reviewers list, reviewer page, switch), the rest in `app.js` (`isInstructor()`, `rolesOn()`, `canManage()`).
+- **Members**: with the switch On, the Members card leaves Student Management; Attendance has a link to add or remove a class member by hand.
+- **Zoom card**: classroom (LMS v2, still hidden) > Attendance > Theory opens Attendance on that class and clinical group.
+- **Left open**: office staff still have Student Management (the handoff says admin-only); office staff can still correct grades until part 7 (Academic Records).
