@@ -39,13 +39,13 @@
     try { DATA = await call("roster", { date: DATE }); render(); } catch (e) { $("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
   function render() {
-    const st = DATA.students, inn = st.filter(s => s.attended), cash = st.filter(s => s.cash).reduce((a, s) => a + num(s.amount), 0), due = inn.filter(s => !s.cash).reduce((a, s) => a + num(s.amount), 0);
+    const st = DATA.students, inn = st.filter(s => s.attended), cash = st.filter(s => s.cash).reduce((a, s) => a + num(s.amount), 0), due = inn.filter(s => !s.cash && !s.online).reduce((a, s) => a + num(s.amount), 0);
     $("s-in").textContent = `${inn.length}/${st.length}`; $("s-cash").textContent = money(cash); $("s-due").textContent = money(due);
     $("topics").innerHTML = DATA.classes.length ? `<b>${esc(DATA.label)}:</b> ${DATA.classes.map(c => esc(c.topic)).join(" · ")}` : `<b>${esc(DATA.label)}:</b> no CEU class on this date.`;
     $("list").innerHTML = st.length ? st.map(s => `<div class="ck-row${s.attended ? " in" : ""}" data-code="${esc(s.code)}">
-      <div class="nm"><b>${esc(s.name)}${s.walkin ? ` <span class="pill mute">Walk-in</span>` : ""}</b><small>${esc(s.topics)} · ${esc(s.amount || "")}</small>
+      <div class="nm"><b>${esc(s.name)}${s.walkin ? ` <span class="pill mute">Walk-in</span>` : ""}${s.online && !s.attended ? ` <span class="pill ok">Paid online</span>` : ""}</b><small>${esc(s.topics)} · ${esc(s.amount || "")}</small>
         ${s.attended ? `<small>✓ ${esc(s.attended)}${s.by ? " · " + esc(s.by) : ""} <button class="undo" type="button" data-undo>Undo</button></small>` : ""}</div>
-      ${s.attended ? `<button class="btn cashbtn" type="button" data-cash aria-pressed="${!!s.cash}">${s.cash ? "Paid " + esc(s.amount || "") : "Cash " + esc(s.amount || "")}</button>` : `<button class="btn teal" type="button" data-in>Check in</button>`}</div>`).join("")
+      ${s.attended && s.online ? `<span class="pill ok">Paid online ${esc(s.online)}</span>` : s.attended ? `<button class="btn cashbtn" type="button" data-cash aria-pressed="${!!s.cash}">${s.cash ? "Paid " + esc(s.amount || "") : "Cash " + esc(s.amount || "")}</button>` : `<button class="btn teal" type="button" data-in>Check in</button>`}</div>`).join("")
       : `<div class="empty">Nobody is registered for this date yet.</div>`;
   }
   $("list").addEventListener("click", async e => {
@@ -76,9 +76,9 @@
     stopScanLoop();
     $("layer").innerHTML = `<div class="scrim" data-x></div><div class="result ${kind}" role="dialog" aria-live="assertive"><h3>${esc(title)}${s ? ": " + esc(s.name) : ""}</h3>
       ${s ? `<p>${esc(s.topics)}</p>` : ""}${msg ? `<p>${esc(msg)}</p>` : ""}
-      ${s && kind === "ok" && !s.cash ? `<div class="money">Collect ${esc(s.amount || "")}</div>` : ""}
+      ${s && s.online ? `<div class="money" style="color:var(--teal-deep)">Paid online ${esc(s.online)}. Nothing to collect.</div>` : s && kind === "ok" && !s.cash ? `<div class="money">Collect ${esc(s.amount || "")}</div>` : ""}
       <div class="row">${confirm ? `<button class="btn primary" type="button" data-yes>Check in anyway</button>` : ""}
-        ${s && s.attended && !s.cash ? `<button class="btn primary" type="button" data-paid>Cash received</button>` : ""}
+        ${s && s.attended && !s.cash && !s.online ? `<button class="btn primary" type="button" data-paid>Cash received</button>` : ""}
         <button class="btn ghost" type="button" data-x>${scanning ? "Scan next" : "Close"}</button></div></div>`;
     const close = () => { $("layer").innerHTML = ""; if (scanning) scanLoop(); };
     $("layer").querySelectorAll("[data-x]").forEach(b => b.onclick = close);

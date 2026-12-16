@@ -1212,3 +1212,5 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .doc__rev.rejected{background:var(--hold-soft)}
 .doc__revb{display:flex;flex-wrap:wrap;gap:8px}
 .doc__okd{color:var(--ok)}
+
+.ceu-bill .cb-tick{width:36px}.ceu-bill .cb-tick input{width:18px;height:18px;accent-color:var(--teal)}

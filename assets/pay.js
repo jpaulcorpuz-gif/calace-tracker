@@ -14,12 +14,18 @@
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Something went wrong. Please try again."); return j;
   }
   const card = html => { app.innerHTML = `<section class="auth"><div class="auth-card card">${html}</div></section>`; };
-  async function start() {
+  const CEU_DONE = `<p class="note ok">Payment received. Thank you! Your receipt is on its way by email. You won't need to bring cash: just bring your QR code and your Form 283A.</p>`;
+  async function start(back) {
     if (!t) return card(`<h1>Payment link</h1><p class="note">This link is incomplete. Open it again from the email or text CAL ACE sent you.</p>`);
     let info, cfg;
     try { [info, cfg] = await Promise.all([call("link?t=" + encodeURIComponent(t)), call("config")]); } catch (e) { return card(`<h1>Payment link</h1><p class="note">${esc(e.message)}</p>`); }
     const head = `<h1>Pay CAL ACE Nursing Academy</h1><p class="muted">${info.first_name ? "For " + esc(info.first_name) + (info.code ? " · " + esc(info.code) : "") : ""}</p>
       <div class="paylink"><span>${esc(info.description)}${info.due_date ? `<small>Due ${esc(day(info.due_date))}</small>` : ""}</span><b>${money(info.amount)}</b></div>`;
+    const ceu = info.kind === "ceu";   // a CEU class: these students have no Student Portal account
+    if (ceu && back) return card(head + CEU_DONE);
+    if (ceu && info.status === "paid") return card(head + `<p class="note ok">This class is paid. Thank you! Bring your QR code and your Form 283A to class.</p>`);
+    if (ceu && info.status !== "open") return card(head + `<p class="note">This payment link ${info.status === "expired" ? "has expired" : "was cancelled"}. Text (408) 256-1347 for a new one.</p>`);
+    if (ceu && (!cfg.card || !cfg.publishable_key)) return card(head + `<p class="note">Card payments aren't available right now. Please bring cash to class.</p>`);
     if (info.status === "paid") return card(head + `<p class="note ok">This payment was received. Thank you! Your Official Receipt is in your Student Portal.</p>`);
     if (info.status !== "open") return card(head + `<p class="note">This payment link ${info.status === "expired" ? "has expired" : "was cancelled"}. Ask CAL ACE for a new one, or pay in your <a href="../">Student Portal</a>.</p>`);
     if (!cfg.card || !cfg.publishable_key) return card(head + `<p class="note">Card payments aren't available right now. Pay by Zelle or at the office, or sign in to your <a href="../">Student Portal</a>.</p>`);
@@ -43,7 +49,7 @@
     const label = () => "Pay " + money(total());
     card(head + `<div id="paysum" aria-live="polite">${sum()}</div><p class="small muted">Secure checkout by Stripe. Your card details go straight to Stripe; CAL ACE never sees them.</p>
       <div id="pe" class="stripe-el"></div><p class="err" id="err" hidden></p><button class="btn primary big" type="button" id="go">${label()}</button>
-      <p class="small muted">Prefer Zelle, cash or check? Sign in to your <a href="../">Student Portal</a> for instructions.</p>`);
+      <p class="small muted">${ceu ? "Prefer cash? You can still pay at class, with no fee." : `Prefer Zelle, cash or check? Sign in to your <a href="../">Student Portal</a> for instructions.`}</p>`);
     const redraw = () => { $("paysum").innerHTML = sum(); if (!$("go").disabled) $("go").textContent = label(); };
     await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://js.stripe.com/v3/"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
     const stripe = window.Stripe(cfg.publishable_key);
@@ -64,11 +70,14 @@
       let intent; try { intent = await call("link-intent", { t, payment_method: paymentMethod.id, expect_total: q.total }); } catch (e) { return fail(e.message); }
       const { error, paymentIntent } = await stripe.confirmPayment({ clientSecret: intent.client_secret, confirmParams: { payment_method: paymentMethod.id, return_url: location.href }, redirect: "if_required" });
       if (error) return fail(error.message);
-      if (paymentIntent && paymentIntent.status === "succeeded") card(head + `<p class="note ok">Payment received. Thank you! ${money(intent.total)} was paid${intent.fee > 0 ? ` (${money(intent.amount)} toward your balance + ${money(intent.fee)} merchant fee)` : ""}. We've emailed you a confirmation, and your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
+      if (ceu && paymentIntent && paymentIntent.status === "succeeded") card(head + CEU_DONE);
+      else if (paymentIntent && paymentIntent.status === "succeeded") card(head + `<p class="note ok">Payment received. Thank you! ${money(intent.total)} was paid${intent.fee > 0 ? ` (${money(intent.amount)} toward your balance + ${money(intent.fee)} merchant fee)` : ""}. We've emailed you a confirmation, and your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
       else fail("The payment is still processing. Check back in a few minutes.");
     };
   }
   // Returning from a bank redirect (some payment methods): Stripe adds payment_intent to the URL.
-  if (new URLSearchParams(location.search).get("redirect_status") === "succeeded") card(`<h1>Payment received</h1><p class="note ok">Thank you! Your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
-  else start();
+  if (new URLSearchParams(location.search).get("redirect_status") === "succeeded") {
+    card(`<h1>Payment received</h1><p class="note ok">Thank you! Your Official Receipt will be in your <a href="../">Student Portal</a>.</p>`);
+    call("link?t=" + encodeURIComponent(t)).then(i => { if (i.kind === "ceu") start(true); }).catch(() => {});
+  } else start();
 })();

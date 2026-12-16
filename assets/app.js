@@ -470,7 +470,11 @@ function subscribe() {
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "rna_hha_registrations" }, p => onRecordChange("rna_hha_registrations", p))
     .on("postgres_changes", { event: "*", schema: "public", table: "bls_registrations" }, p => onRecordChange("bls_registrations", p))
-    .on("postgres_changes", { event: "*", schema: "public", table: "ceu_registrations" }, p => onRecordChange("ceu_registrations", p))
+    .on("postgres_changes", { event: "*", schema: "public", table: "ceu_registrations" }, p => { onRecordChange("ceu_registrations", p); ceuBillRefresh(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "ceu_payment_links" }, p => {
+      if (p.eventType === "DELETE") removeLocal(S.ceuLinks, p.old.id); else upsertLocal(S.ceuLinks, p.new);
+      ceuBillRefresh(); if (S.page === "other" && S.other === "ceu" && !$("layer").innerHTML) renderOther();
+    })
     .on("postgres_changes", { event: "*", schema: "public", table: "comm_events" }, p => {
       if (!S.comm) return;
       if (p.eventType === "DELETE") removeLocal(S.comm, p.old.id); else { upsertLocal(S.comm, p.new); S.comm.sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at))); }
@@ -1071,7 +1075,7 @@ const OTHER = {
       ["Check-in", [["Attended At", "Attended on (M/D/YYYY)", "text"], ["Attended Time", "Time", "text"], ["Checked In By", "Checked in by", "text"], ["Cash Received", "Cash received", "text"], ["Walk-in", "Walk-in", "ro"], ["Cancelled", "Cancelled (any text here cancels it)", "text", "w"]]]
     ],
     views: [["all", "All", () => true], ["in", "Checked in", r => !!r.data["Attended At"]], ["notin", "Not checked in", r => !r.data["Attended At"]],
-      ["nocash", "Cash not received", r => !!r.data["Attended At"] && !!r.data["Registration ID"] && !r.data["Cash Received"]]]
+      ["nocash", "Cash not received", r => !!r.data["Attended At"] && !!r.data["Registration ID"] && !r.data["Cash Received"] && !ceuOnline(r.id)]]
   }
 };
 const OTHER_KEYS = Object.keys(OTHER);
@@ -7046,8 +7050,8 @@ function billMatch(s, q) { if (!q) return true; const c = cohortOf(s); return [s
 
 function renderBilling() {
   const w = $("wrap"); if (!w || S.page !== "billing") return;
-  const tabs = [["payments", "Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"], ["promotions", "Promotions"], ["settings", "Settings"]];
-  const body = BILL.tab === "payments" ? billPayments() : BILL.tab === "settings" ? billSettings() : BILL.tab === "promotions" ? billPromos() : billDocsTab(BILL.tab);
+  const tabs = [["payments", "Payments"], ["invoices", "Invoices"], ["receipts", "Receipts"], ["promotions", "Promotions"], ...(can("programs") ? [["ceu", "CEU"]] : []), ["settings", "Settings"]];
+  const body = BILL.tab === "ceu" && can("programs") ? billCeu() : BILL.tab === "payments" ? billPayments() : BILL.tab === "settings" ? billSettings() : BILL.tab === "promotions" ? billPromos() : billDocsTab(BILL.tab);
   w.innerHTML = `<div class="bill-page"><div class="bill-tabs" role="tablist" aria-label="Billing sections">${tabs.map(([k, l]) => `<button type="button" role="tab" data-btab="${k}" aria-selected="${BILL.tab === k}">${l}</button>`).join("")}</div>${body}</div>`;
   wireBilling();
 }
@@ -7116,6 +7120,7 @@ async function setPayStatus(id, status, note) {
 }
 function wireBilling() {
   const w = $("wrap");
+  if (BILL.tab === "ceu") wireBillCeu(w);
   w.querySelectorAll("[data-btab]").forEach(b => b.onclick = () => { BILL.tab = b.dataset.btab; renderBilling(); });
   w.querySelectorAll("[data-bview]").forEach(b => b.onclick = () => { BILL.view = b.dataset.bview; renderBilling(); });
   w.querySelectorAll("[data-bstu]").forEach(r => { const go = () => openDrawer(r.dataset.bstu, "billing"); r.onclick = e => { if (!e.target.closest("select,a")) go(); }; if (r.tagName === "TR") r.onkeydown = e => { if (e.key === "Enter") go(); }; });
@@ -8438,6 +8443,100 @@ function wireRequests(root) {
     try { await billCall("cancel-request", { id: +b.dataset.rqx }); const r = S.requests.find(x => x.id === +b.dataset.rqx); if (r) r.status = "cancelled"; refreshBillTab(); toast("Payment link cancelled."); } catch (e) { toast(e.message); } });
 }
 
+/* ---------------- CEU billing (Billing & Payments → CEU) ----------------
+   CEU sign-ups aren't CNA students, so their payment links live in ceu_payment_links (written only by the billing function).
+   One link pays for one class date. Paid links show on the instructors' check-in page, so nobody collects cash twice. */
+S.ceuLinks = [];
+const CB = { day: "", q: "", show: "all", sel: new Set() };
+async function loadCeuLinks() { if (!can("programs")) return; const { data, error } = await allRows("ceu_payment_links"); S.ceuLinks = error ? [] : data; S.ceuLinksMissing = !!error; ceuBillRefresh(); }
+function ceuBillRefresh() { if (S.page === "billing" && BILL.tab === "ceu" && !$("layer").innerHTML) renderBilling(); }
+function ceuOnline(id) { return (S.ceuLinks || []).find(l => l.registration_id === id && l.status === "paid") || null; }
+function ceuAmt(r) { const m = String(r.data["Topics and Dates you will attend?"] || "").match(/ — (.*) \((\d+) units, \$([\d,]+(?:\.\d+)?)\)/); return m ? { topics: m[1], units: +m[2], amount: num(m[3].replace(/,/g, "")) } : null; }
+function ceuPay(r) {
+  const mine = S.ceuLinks.filter(l => l.registration_id === r.id), paid = mine.filter(l => l.status === "paid"), open = mine.find(l => l.status === "open"), a = ceuAmt(r);
+  const st = paid.length ? "online" : r.data["Cash Received"] ? "cash" : open ? (new Date(open.expires_at) < new Date() ? "expired" : open.sent_at ? "sent" : "made") : "none";
+  return { st, paid, open, a, can: !paid.length && !r.data["Cash Received"] && !!a };
+}
+const CB_TONE = { online: ["ok", "Paid online"], cash: ["ok", "Cash received"], sent: ["due", "Link sent"], made: ["due", "Link made"], expired: ["off", "Link expired"], none: ["off", "No payment recorded"] };
+function ceuDays() {
+  const d = new Date(TODAY); d.setDate(d.getDate() - 45); const from = iso(d), days = new Set();
+  (OT.rows.ceu_registrations || []).forEach(r => { if (r.class_day && r.class_day >= from && !r.data.Cancelled) days.add(r.class_day); });
+  (S.progClasses || []).forEach(c => { if (c.program === "ceu" && !c.archived && c.day >= ISO_TODAY && c.day <= iso(new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() + 30))) days.add(c.day); });
+  return [...days].sort();
+}
+function ceuBillRows() {
+  const q = CB.q.trim().toLowerCase(), all = (OT.rows.ceu_registrations || []).filter(r => !r.data.Cancelled);
+  const list = q ? all.filter(r => [recName(OTHER.ceu, r), r.email, r.phone, r.code].filter(Boolean).join(" ").toLowerCase().includes(q)) : all.filter(r => r.class_day === CB.day);
+  return list.map(r => ({ r, p: ceuPay(r) })).sort((x, y) => (q ? String(y.r.class_day || "").localeCompare(String(x.r.class_day || "")) : 0) || recName(OTHER.ceu, x.r).localeCompare(recName(OTHER.ceu, y.r)));
+}
+function billCeu() {
+  if (S.ceuLinksMissing) return `<div class="empty bill-empty"><h3>CEU payment links couldn't load</h3><p>Refresh the page. If it keeps happening, the CEU billing update isn't finished.</p></div>`;
+  if (!OT.rows.ceu_registrations) { loadOtherTable("ceu_registrations").then(ceuBillRefresh); return `<div class="empty bill-empty"><p>Loading CEU sign-ups…</p></div>`; }
+  const days = ceuDays(); if (!CB.day || !days.includes(CB.day)) CB.day = days.find(d => d >= ISO_TODAY) || days[days.length - 1] || "";
+  const rows = ceuBillRows(), edit = can("payments", 2), sum = f => rows.filter(f).reduce((t, x) => t + (x.p.paid.length ? x.p.paid.reduce((a, l) => a + num(l.amount), 0) : x.p.a ? x.p.a.amount : 0), 0), cnt = f => rows.filter(f).length;
+  const on = x => x.p.st === "online", cash = x => x.p.st === "cash", open = x => !on(x) && !cash(x), many = (n, w) => `${n} ${n === 1 ? w : w + "s"}`;
+  const shown = rows.filter(x => CB.show === "all" || (CB.show === "paid" ? !open(x) : CB.show === "sent" ? x.p.st === "sent" : open(x))), list = shown.slice(0, 300);
+  const pick = list.filter(x => x.p.can && x.r.email); CB.sel = new Set([...CB.sel].filter(id => pick.some(x => x.r.id === id)));
+  return `<div class="bill-cards">
+      <div class="bill-card"><span>Paid online</span><b class="num">${money2(sum(on))}</b><small>${many(cnt(on), "student")}</small></div>
+      <div class="bill-card"><span>Cash received</span><b class="num">${money2(sum(cash))}</b><small>${many(cnt(cash), "student")} marked at check-in</small></div>
+      <div class="bill-card"><span>No payment recorded</span><b class="num">${money2(sum(open))}</b><small>${many(cnt(open), "student")} · ${cnt(x => x.p.st === "sent")} with a link sent</small></div></div>
+    <div class="bill-tools"><div class="cm-search">${icon("search")}<input id="cb-q" type="search" placeholder="Search all CEU sign-ups by name, email, phone or ID" value="${esc(CB.q)}" aria-label="Search CEU sign-ups"></div>
+      <select id="cb-day" aria-label="Class date"${CB.q.trim() ? " disabled" : ""}>${days.map(d => `<option value="${d}"${d === CB.day ? " selected" : ""}>${d === ISO_TODAY ? "Today, " : ""}${esc(new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}</option>`).join("")}</select>
+      <select id="cb-show" aria-label="Payment">${[["all", "Everyone"], ["open", "No payment recorded"], ["sent", "Link sent"], ["paid", "Paid"]].map(([k, l]) => `<option value="${k}"${CB.show === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+      ${edit ? `<button class="primary" type="button" id="cb-send"${CB.sel.size ? "" : " disabled"}>${CB.sel.size ? `Email payment link to ${CB.sel.size}` : "Email payment link"}</button>` : ""}</div>
+    <div class="ov-tablewrap bill-wrap">${list.length ? `<table class="ledger-table bill-table ceu-bill"><thead><tr>${edit ? `<th class="cb-tick"><input type="checkbox" id="cb-all" aria-label="Tick everyone who can get a link"${pick.length && CB.sel.size === pick.length ? " checked" : ""}${pick.length ? "" : " disabled"}></th>` : ""}<th>Student</th>${CB.q.trim() ? "<th>Class date</th>" : ""}<th>Topics</th><th class="num">Amount</th><th>Payment</th><th></th></tr></thead><tbody>
+      ${list.map(({ r, p }) => { const n = recName(OTHER.ceu, r), dup = p.paid.length > 1, l = p.open;
+        const note = p.paid.length ? `${fmtDate(iso(new Date(p.paid[0].paid_at)), false)}${num(p.paid[0].card_fee) ? ` · + ${money2(p.paid[0].card_fee)} card fee` : ""}${dup ? " · paid " + p.paid.length + " times" : ""}${r.data["Cash Received"] ? " · cash also marked" : ""}` : p.st === "sent" ? "Emailed " + fmtDate(iso(new Date(l.sent_at)), false) : !r.email ? "No email address" : !p.a ? "No amount on this sign-up" : "";
+        return `<tr>${edit ? `<td class="cb-tick"><input type="checkbox" data-cbsel="${r.id}" aria-label="Choose ${esc(n)}"${CB.sel.has(r.id) ? " checked" : ""}${p.can && r.email ? "" : " disabled"}></td>` : ""}
+        <td><b>${esc(n)}</b><small>${esc(r.email || "")}</small></td>${CB.q.trim() ? `<td>${esc(r.class_day ? fmtDate(r.class_day) : "—")}</td>` : ""}<td>${esc(p.a ? p.a.topics : r.data["Topics and Dates you will attend?"] || "")}${r.data["Attended At"] ? `<small>Checked in</small>` : ""}</td><td class="num">${p.a ? money2(p.a.amount) : "—"}</td>
+        <td><span class="pill ${dup ? "hold" : CB_TONE[p.st][0]}">${CB_TONE[p.st][1]}</span>${note ? `<small>${esc(note)}</small>` : ""}</td>
+        <td>${edit && p.can ? `<span class="doc-acts"><button class="ghost sm" type="button" data-cbcopy="${r.id}">Copy link</button>${l ? `<button class="ghost sm" type="button" data-cbx="${l.id}">Cancel link</button>` : ""}</span>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<div class="empty bill-empty"><h3>Nobody here</h3><p>${CB.q.trim() ? "Nothing matches your search." : "No CEU sign-ups match this date and filter."}</p></div>`}</div>
+    ${shown.length > list.length ? `<p class="small-note">Showing the first ${list.length} of ${shown.length}. Search for a name to narrow it down.</p>` : ""}
+    <p class="small-note">Each link pays for one class date and works for 30 days. It stops working once cash is marked received or the sign-up is cancelled. Refunds are made in Stripe and don't show here.</p>`;
+}
+function ceuMail(l) {
+  const f = cardFeeCfg(), c = cfSurcharge(num(l.amount), f), fee = c > 0 ? ` Paying by ${f.cards === "all" ? "card" : "credit card"} adds a ${money2(c)} merchant fee; Cash App Pay has no fee.` : "";
+  return { to: l.email, kind: "manual", subject: `Pay for your CEU class: ${money2(l.amount)} - CAL ACE Nursing Academy`,
+    html: `<p>Hi ${esc(l.first_name)},</p><p>You can pay for your CEU class online:</p><p><b>${esc(l.description)}</b><br>Amount: <b>${money2(l.amount)}</b></p><p><a href="${esc(l.url)}" style="display:inline-block;background:#0D9488;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Pay ${money2(l.amount)} securely</a></p><p>You'll enter your card details on a secure Stripe form.${esc(fee)} If you'd rather pay cash, bring it to class as usual, with no fee.</p><p>Please bring your QR code and your Form 283A to class.</p><p>CAL ACE Nursing Academy<br>Text (408) 256-1347</p>` };
+}
+async function ceuMake(ids) { const x = await billCall("ceu-request", { ids }); x.links.forEach(l => { S.ceuLinks.filter(o => o.registration_id === l.registration_id && o.status === "open" && o.id !== l.id).forEach(o => { o.status = "cancelled"; }); upsertLocal(S.ceuLinks, l); }); return x; }
+async function ceuSend(ids) {
+  const rows = ids.map(id => OT.rows.ceu_registrations.find(r => r.id === id)).filter(Boolean), again = rows.filter(r => ceuPay(r).st === "sent").length, past = rows.filter(r => r.class_day && r.class_day < ISO_TODAY || r.data["Attended At"]).length;
+  const names = rows.slice(0, 5).map(r => recName(OTHER.ceu, r)).join(", ") + (rows.length > 5 ? ` and ${rows.length - 5} more` : "");
+  if (!(await askConfirm({ title: `Email a payment link to ${rows.length} ${rows.length === 1 ? "student" : "students"}?`, text: names + "." + (again ? ` ${again} already got a link and will get it again.` : "") + (past ? ` ${past} already came to class or the class has passed, and may have paid cash that wasn't marked.` : ""), ok: "Send", cancel: "Cancel" }))) return;
+  const b = $("cb-send"); if (b) { b.disabled = true; b.textContent = "Sending…"; }
+  try {
+    const x = await ceuMake(ids), go = x.links.filter(l => l.email), skip = x.skipped.map(s => `${s.name}: ${s.why}`);
+    let sent = [];
+    if (go.length) {
+      const r = await mailCall("send", { messages: go.map(ceuMail) }), bad = new Set((r.failed || []).map(f => String(f.to).toLowerCase()));
+      sent = go.filter(l => !bad.has(String(l.email).toLowerCase())); go.filter(l => !sent.includes(l)).forEach(l => skip.push(`${l.student_name}: the email didn't go through`));
+      if (sent.length) { try { (await billCall("ceu-sent", { links: sent.map(l => ({ id: l.id, to: l.email })) })).links.forEach(l => upsertLocal(S.ceuLinks, l)); } catch (e) { skip.push("The emails went out, but the list may not show them as sent"); } }
+    }
+    CB.sel.clear(); toast(`Payment link emailed to ${sent.length} ${sent.length === 1 ? "student" : "students"}.${skip.length ? " Not sent: " + skip.join("; ") + "." : ""}`);
+  } catch (e) { toast(e.message); }
+  ceuBillRefresh();
+}
+function wireBillCeu(w) {
+  const q = $("cb-q"); if (q) q.oninput = () => { CB.q = q.value; CB.sel.clear(); const pos = q.selectionStart; renderBilling(); const n = $("cb-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
+  if ($("cb-day")) $("cb-day").onchange = e => { CB.day = e.target.value; CB.sel.clear(); renderBilling(); };
+  if ($("cb-show")) $("cb-show").onchange = e => { CB.show = e.target.value; CB.sel.clear(); renderBilling(); };
+  if ($("cb-all")) $("cb-all").onchange = e => { CB.sel.clear(); if (e.target.checked) w.querySelectorAll("[data-cbsel]:not(:disabled)").forEach(c => CB.sel.add(+c.dataset.cbsel)); renderBilling(); };
+  w.querySelectorAll("[data-cbsel]").forEach(c => c.onchange = () => { const id = +c.dataset.cbsel; if (c.checked) CB.sel.add(id); else CB.sel.delete(id); const keep = [w.scrollTop, (w.querySelector(".bill-wrap") || {}).scrollTop, (w.querySelector(".bill-wrap") || {}).scrollLeft]; renderBilling();
+    const n = w.querySelector(`[data-cbsel="${id}"]`), box = w.querySelector(".bill-wrap"); if (n) n.focus({ preventScroll: true }); w.scrollTop = keep[0]; if (box) { box.scrollTop = keep[1]; box.scrollLeft = keep[2]; } });   // stay where the list was
+  if ($("cb-send")) $("cb-send").onclick = () => ceuSend([...CB.sel].slice(0, 100));
+  w.querySelectorAll("[data-cbcopy]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const x = await ceuMake([+b.dataset.cbcopy]), l = x.links[0]; if (!l) throw new Error((x.skipped[0] || {}).why || "The link couldn't be created.");
+      try { await navigator.clipboard.writeText(l.url); toast("Payment link copied. It works for 30 days."); } catch (e) { await askText({ title: "Copy this payment link", label: "Payment link", value: l.url, rows: 2, required: false, ok: "Done", cancel: "Close" }); } }
+    catch (e) { toast(e.message); }
+    ceuBillRefresh(); b.disabled = false; });
+  w.querySelectorAll("[data-cbx]").forEach(b => b.onclick = async () => { if (!(await askConfirm({ title: "Cancel this payment link?", text: "The student won't be able to pay with it.", ok: "Cancel link", cancel: "Keep it", danger: true }))) return;
+    try { const { link } = await billCall("ceu-cancel", { id: +b.dataset.cbx }); upsertLocal(S.ceuLinks, link); toast("Payment link cancelled."); } catch (e) { toast(e.message); } ceuBillRefresh(); });
+}
+
+
 /* ---------------- Chat (LMS Part 8; the UI lives in assets/chat.js, shared with the Student Portal) ---------------- */
 const BASE_TITLE = document.title;
 function startChat() {
@@ -9029,11 +9128,11 @@ async function removeDoc(id) {
 // Documents: requirement files students upload from their Student Portal. "Seen" is remembered per staff member on this browser.
 const NT = { open: null };
 // RNA / HHA / CEU payments live on the sign-up (no payments rows): the activity log's field changes say when they happened.
-const NT_FIELDS = ["RNA: Registration $50", "HHA: Registration $50", "RNA: Paid in Full", "HHA: Paid in Full", "RNA: Payment Proof File", "HHA: Payment Proof File", "CEU: Cash Received"];
+const NT_FIELDS = ["RNA: Registration $50", "HHA: Registration $50", "RNA: Paid in Full", "HHA: Paid in Full", "RNA: Payment Proof File", "HHA: Payment Proof File", "CEU: Cash Received", "CEU: Paid Online"];
 function ntLogRow(r) { return r && r.action === "Field changed" && NT_FIELDS.includes(r.field) && r.new_value && !/^(false|no)$/i.test(String(r.new_value).trim()); }
 function ntProgItem(r) {
   const [prog, key] = String(r.field).split(": "), who = String(r.user_email || ""), staff = who.includes("@") ? " · recorded by " + who.split("@")[0] : "";
-  const title = key === "Registration $50" ? prog + " registration $50 paid" : key === "Paid in Full" ? prog + " paid in full" : key === "Payment Proof File" ? prog + " payment receipt uploaded" : "CEU cash received" + (/^\$/.test(r.new_value) ? " " + r.new_value : "");
+  const title = key === "Registration $50" ? prog + " registration $50 paid" : key === "Paid in Full" ? prog + " paid in full" : key === "Payment Proof File" ? prog + " payment receipt uploaded" : key === "Paid Online" ? "CEU paid online " + r.new_value : "CEU cash received" + (/^\$/.test(r.new_value) ? " " + r.new_value : "");
   const sub = key === "Payment Proof File" ? "Uploaded by the student" : key === "Cash Received" ? (staff ? staff.slice(3) : "Marked at CEU check-in") : (staff ? staff.slice(3) : "Paid online");
   return { id: "l" + r.id, at: r.at, name: r.student_name || "Sign-up", oprog: prog.toLowerCase(), title, sub: sub.charAt(0).toUpperCase() + sub.slice(1), warn: key === "Payment Proof File" };
 }
@@ -9701,7 +9800,7 @@ async function start(session) {
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
   if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
   try {
-    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadBenefits(); startChat(); startInbox();
+    await loadAll(); render(); subscribe(); loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); startChat(); startInbox();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }

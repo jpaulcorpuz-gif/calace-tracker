@@ -259,11 +259,19 @@ async function instructorOf(d: Record<string, unknown>) {
   return data.instructor as string;
 }
 type Row = { id: number; code: string | null; full_name: string | null; email: string | null; phone: string | null; class_day: string | null; data: Record<string, string>; source: string };
-const pub = (r: Row) => {
+// Paid with a payment link (strmera → Billing → CEU): nothing to collect at class. If this can't be read, stop rather than ask for cash twice.
+async function onlinePaid(ids: number[]) {
+  const m = new Map<number, string>(); if (!ids.length) return m;
+  const { data, error } = await db.from("ceu_payment_links").select("registration_id, amount").eq("status", "paid").in("registration_id", ids);
+  if (error) { console.error("ceu links", error.message); throw new HttpError(503, "Check-in couldn't see who paid online. Please try again."); }
+  (data ?? []).forEach(x => m.set(x.registration_id, money(Number(x.amount))));
+  return m;
+}
+const pub = (r: Row, online = "") => {
   const t = String(r.data[TOPIC_KEY] ?? ""), m = t.match(/ — (.*) \((\d+) units, (\$[\d.,]+)\)/);
   return { code: r.code, name: r.full_name || `${r.data["First Name"] ?? ""} ${r.data["Last Name"] ?? ""}`.trim() || "(no name)", phone: r.phone, day: r.class_day,
     topics: m ? m[1] : t, units: m ? Number(m[2]) : null, amount: m ? m[3] : null, attended: r.data["Attended At"] ? `${r.data["Attended At"]}${r.data["Attended Time"] ? " " + r.data["Attended Time"] : ""}` : "",
-    by: r.data["Checked In By"] || "", cash: r.data["Cash Received"] || "", walkin: r.source === "walk-in", cancelled: !!r.data.Cancelled };
+    by: r.data["Checked In By"] || "", cash: r.data["Cash Received"] || "", online, walkin: r.source === "walk-in", cancelled: !!r.data.Cancelled };
 };
 const ROW = "id, code, full_name, email, phone, class_day, data, source";
 async function roster(req: Request) {
@@ -271,7 +279,8 @@ async function roster(req: Request) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(d.date ?? "")) ? String(d.date) : today();
   const [{ data }, list] = await Promise.all([db.from("ceu_registrations").select(ROW).eq("class_day", date).not("code", "is", null), classes(date, date)]);
   const s = await settings();
-  const students = ((data ?? []) as Row[]).map(pub).filter(x => !x.cancelled).sort((a, b) => a.name.localeCompare(b.name));
+  const online = await onlinePaid(((data ?? []) as Row[]).map(r => r.id));
+  const students = ((data ?? []) as Row[]).map(r => pub(r, online.get(r.id))).filter(x => !x.cancelled).sort((a, b) => a.name.localeCompare(b.name));
   return json(req, { date, label: dayLabel(date), classes: list.filter(c => !c.archived).map(c => ({ id: c.id, topic: c.title, units: c.units || s.units_per_topic })), students });
 }
 async function findCode(raw: unknown) {
@@ -283,28 +292,29 @@ async function findCode(raw: unknown) {
 }
 async function checkin(req: Request) {
   const d = await req.json().catch(() => ({})); const who = await instructorOf(d);
-  const r = await findCode(d.code);
+  const r = await findCode(d.code), online = (await onlinePaid([r.id])).get(r.id);
   if (r.data.Cancelled) throw new HttpError(409, `${pub(r).name}'s registration was cancelled.`);
-  if (r.data["Attended At"]) return json(req, { already: true, student: pub(r) });
-  if (d.date && r.class_day && r.class_day !== d.date && !d.force) throw new HttpError(409, `${pub(r).name} is registered for ${dayLabel(r.class_day)}, not this date.`, { confirm: true, student: pub(r) });
+  if (r.data["Attended At"]) return json(req, { already: true, student: pub(r, online) });
+  if (d.date && r.class_day && r.class_day !== d.date && !d.force) throw new HttpError(409, `${pub(r).name} is registered for ${dayLabel(r.class_day)}, not this date.`, { confirm: true, student: pub(r, online) });
   const patch: Record<string, string> = { ...r.data, "Attended At": mdy(), "Attended Time": clock(), "Checked In By": who };
-  if (d.cash) patch["Cash Received"] = pub(r).amount || "Yes";
+  if (d.cash && !online) patch["Cash Received"] = pub(r).amount || "Yes";
   await db.from("ceu_registrations").update({ data: patch }).eq("id", r.id);
-  return json(req, { ok: true, student: pub({ ...r, data: patch }) });
+  return json(req, { ok: true, student: pub({ ...r, data: patch }, online) });
 }
 async function cash(req: Request) {
   const d = await req.json().catch(() => ({})); await instructorOf(d);
-  const r = await findCode(d.code), patch = { ...r.data };
+  const r = await findCode(d.code), patch = { ...r.data }, online = (await onlinePaid([r.id])).get(r.id);
+  if (d.paid && online) throw new HttpError(409, `${pub(r).name} already paid ${online} online. Don't collect cash.`);
   if (d.paid) patch["Cash Received"] = pub(r).amount || "Yes"; else delete patch["Cash Received"];
   await db.from("ceu_registrations").update({ data: patch }).eq("id", r.id);
-  return json(req, { ok: true, student: pub({ ...r, data: patch }) });
+  return json(req, { ok: true, student: pub({ ...r, data: patch }, online) });
 }
 async function undo(req: Request) {
   const d = await req.json().catch(() => ({})); await instructorOf(d);
-  const r = await findCode(d.code), patch = { ...r.data };
+  const r = await findCode(d.code), patch = { ...r.data }, online = (await onlinePaid([r.id])).get(r.id);
   ["Attended At", "Attended Time", "Checked In By", "Cash Received"].forEach(k => delete patch[k]);
   await db.from("ceu_registrations").update({ data: patch }).eq("id", r.id);
-  return json(req, { ok: true, student: pub({ ...r, data: patch }) });
+  return json(req, { ok: true, student: pub({ ...r, data: patch }, online) });
 }
 async function walkin(req: Request) {
   const d = await req.json().catch(() => ({})); const who = await instructorOf(d);

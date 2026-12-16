@@ -14,6 +14,8 @@
 // Staff
 //   POST request { student_id, amount, description, stages, due_date, invoice_id }  create a payment link
 //   POST cancel-request { id }
+//   POST ceu-request { ids }         payment links for CEU sign-ups (one per class date; an open link is reused)
+//   POST ceu-sent { links: [{ id, to }] }   note that those links were emailed;  POST ceu-cancel { id }
 //   POST refund-stripe { refund_id, payment_id }   send an approved refund back to the original card (approvers only)
 //   POST terminal-charge { student_id, amount, description, stages }   send an amount to the office Stripe Terminal reader
 //   GET  terminal-status?pi=  POST terminal-cancel { pi }  POST terminal-test  POST terminal-simulate (Sandbox)
@@ -276,6 +278,7 @@ async function intent(req: Request) {
 async function linkInfo(req: Request) {
   const t = new URL(req.url).searchParams.get("t") ?? "";
   const { data: r } = await db.from("payment_requests").select("*").eq("token", t).maybeSingle();
+  if (!r) { const c = await ceuLink(t); if (c) return await ceuInfo(req, c); }
   if (!r) throw new HttpError(404, "This payment link isn't valid. Ask CAL ACE for a new one.");
   const { data: s } = await db.from("students").select("first_name, last_name, student_code").eq("id", r.student_id).maybeSingle();
   const { billing } = await settings(), f = feeCfg(billing);
@@ -286,6 +289,7 @@ async function linkInfo(req: Request) {
 async function linkIntent(req: Request) {
   const d = await req.json().catch(() => ({}));
   const { data: r } = await db.from("payment_requests").select("*").eq("token", String(d.t ?? "")).maybeSingle();
+  if (!r) { const c = await ceuLink(String(d.t ?? "")); if (c) return await ceuIntent(req, c, d); }
   if (!r) throw new HttpError(404, "This payment link isn't valid. Ask CAL ACE for a new one.");
   if (r.status === "paid") throw new HttpError(409, "This link has already been paid. Thank you!");
   if (r.status !== "open" || new Date(r.expires_at) < new Date()) throw new HttpError(409, "This payment link has expired. Ask CAL ACE for a new one.");
@@ -322,6 +326,113 @@ async function cancelRequest(req: Request) {
   return json(req, { ok: true });
 }
 
+// ---------------------------------------------------------------- CEU payment links
+// CEU sign-ups aren't CNA students: each link pays for one class date and is kept in ceu_payment_links, not the tuition ledger.
+const CEU_TOPIC = "Topics and Dates you will attend?";
+const ceuName = (r: Record<string, any>) => r.full_name || `${r.data?.["First Name"] ?? ""} ${r.data?.["Last Name"] ?? ""}`.trim() || "(no name)";
+function ceuAmount(r: Record<string, any>) { const m = String(r.data?.[CEU_TOPIC] ?? "").match(/ — (.*) \((\d+) units, \$([\d,]+(?:\.\d+)?)\)/); return m ? { topics: m[1], units: Number(m[2]), amount: Math.round(Number(m[3].replace(/,/g, "")) * 100) / 100 } : null; }
+async function ceuLink(t: string) {
+  if (!/^[0-9a-f]{36}$/.test(t)) return null;
+  const { data, error } = await db.from("ceu_payment_links").select("*").eq("token", t).maybeSingle();
+  if (error) throw new HttpError(503, "We couldn't open this payment link. Please try again in a minute.");
+  return data as Record<string, any> | null;
+}
+// Can this link still be paid? Cash already taken at class, a cancelled sign-up or another paid link closes it.
+async function ceuState(c: Record<string, any>) {
+  if (c.status !== "open") return { state: String(c.status), reg: null };
+  const [{ data: reg, error: e1 }, { data: paid, error: e2 }] = await Promise.all([db.from("ceu_registrations").select("*").eq("id", c.registration_id ?? 0).maybeSingle(),
+    db.from("ceu_payment_links").select("id").eq("registration_id", c.registration_id ?? 0).eq("status", "paid").limit(1)]);
+  if (e1 || e2) throw new HttpError(503, "We couldn't open this payment link. Please try again in a minute.");
+  if (paid?.length || reg?.data?.["Cash Received"]) return { state: "paid", reg };
+  if (!reg || reg.data?.Cancelled) return { state: "cancelled", reg };
+  return { state: new Date(c.expires_at) < new Date() ? "expired" : "open", reg };
+}
+async function ceuInfo(req: Request, c: Record<string, any>) {
+  const [{ state }, { billing }] = await Promise.all([ceuState(c), settings()]), f = feeCfg(billing);
+  return json(req, { kind: "ceu", status: state, amount: Number(c.amount), description: c.description, due_date: null, first_name: String(c.student_name).split(" ")[0], code: "", paid_at: c.paid_at,
+    surcharge: f.on ? { rate: f.srate, fixed: f.sfixed, cap: 3, cards: f.cards } : null });
+}
+async function ceuIntent(req: Request, c: Record<string, any>, d: Record<string, any>) {
+  const { state, reg } = await ceuState(c);
+  if (state === "paid") throw new HttpError(409, "This class is already paid. Thank you!");
+  if (state !== "open") throw new HttpError(409, `This payment link ${state === "expired" ? "has expired" : "was cancelled"}. Ask CAL ACE for a new one.`);
+  const { billing } = await settings(), f = feeCfg(billing), amount = Number(c.amount);
+  if ((billing.methods ?? {}).stripe === false) throw new HttpError(409, "Card payments are turned off. Please bring cash to class.");
+  const pm = await payMethod(d.payment_method), fee = feeCents(cents(amount), pm?.funding ?? null, f), total = (cents(amount) + fee) / 100;
+  if (d.quote) return json(req, { amount, fee: fee / 100, total, method: pm?.label ?? null });
+  if (d.expect_total != null && cents(Number(d.expect_total)) !== cents(amount) + fee) throw new HttpError(409, "The total changed. Please check it and pay again.");
+  const email = String(reg?.email ?? "").trim();
+  const pi = await stripe("payment_intents", { amount: String(cents(amount) + fee), currency: "usd", "automatic_payment_methods[enabled]": "true",
+    description: `CAL ACE: ${c.description}${fee ? ` + ${feeName(f)}` : ""} (${c.student_name})`.slice(0, 500), ...(pm ? { payment_method: pm.id } : {}), ...(email ? { receipt_email: email } : {}),
+    "metadata[source]": "ceu", "metadata[ceu_link_id]": String(c.id), "metadata[student]": String(c.student_name).slice(0, 200), "metadata[code]": String(reg?.code ?? ""),
+    "metadata[fee_cents]": String(fee) }, `ceu-${c.id}-${cents(amount)}-${fee}-${pm?.id ?? "x"}`);
+  return json(req, { client_secret: pi.client_secret, id: pi.id, amount, fee: fee / 100, total });
+}
+async function ceuStaff(req: Request) {
+  const me = await staffMe(req);
+  if (!me.admin && Number(me.perms.programs ?? 0) < 1) throw new HttpError(403, "You can't see CEU sign-ups. Ask an admin for access.");
+  return me;
+}
+async function ceuRequest(req: Request) {
+  const me = await ceuStaff(req), d = await req.json().catch(() => ({}));
+  const ids = [...new Set((Array.isArray(d.ids) ? d.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0))] as number[];
+  if (!ids.length) throw new HttpError(400, "Choose at least one student."); if (ids.length > 100) throw new HttpError(400, "Choose up to 100 students at a time.");
+  const [{ data: regs, error: e1 }, { data: have, error: e2 }] = await Promise.all([db.from("ceu_registrations").select("*").in("id", ids), db.from("ceu_payment_links").select("*").in("registration_id", ids).in("status", ["open", "paid"])]);
+  if (e1 || e2) throw new HttpError(500, "The CEU sign-ups couldn't be read. Nothing was created.");
+  const links: Record<string, any>[] = [], skipped: { id: number; name: string; why: string }[] = [];
+  for (const id of ids) {
+    const r = (regs ?? []).find(x => x.id === id), mine = (have ?? []).filter(x => x.registration_id === id), a = r && ceuAmount(r), name = r ? ceuName(r) : "Sign-up " + id;
+    const why = !r ? "This sign-up was removed" : r.data?.Cancelled ? "Cancelled" : r.data?.["Cash Received"] ? "Cash already received" : mine.some(x => x.status === "paid") ? "Already paid online" : !a || !(a.amount > 0) ? "No amount on this sign-up" : "";
+    if (why) { skipped.push({ id, name, why }); continue; }
+    const when = String(r.data?.[CEU_TOPIC] ?? "").split(" — ")[0], desc = `CEU class ${when.replace(/ · .*$/, "")}: ${a!.topics} (${a!.units} units)`.slice(0, 300);
+    let l = mine.find(x => x.status === "open");
+    // Keep the same link when sending again. A changed amount or class, or a link close to running out, gets a new one.
+    if (l && (cents(Number(l.amount)) !== cents(a!.amount) || l.description !== desc || new Date(l.expires_at).getTime() < Date.now() + 3 * 864e5)) { await db.from("ceu_payment_links").update({ status: "cancelled" }).eq("id", l.id).eq("status", "open"); l = undefined; }
+    if (!l) {
+      const { data: made, error } = await db.from("ceu_payment_links").insert({ registration_id: id, student_name: name, class_day: r.class_day, description: desc, amount: a!.amount, created_by: me.email }).select().single();
+      if (error) { console.error("ceu link", error.message); skipped.push({ id, name, why: "The link couldn't be created. Try again" }); continue; }
+      l = made;
+    }
+    links.push({ ...l, url: PAY_PAGE + "?t=" + l!.token, email: r.email ?? null, first_name: r.data?.["First Name"] || name.split(" ")[0], when });
+  }
+  return json(req, { links, skipped });
+}
+async function ceuSent(req: Request) {
+  const me = await ceuStaff(req), d = await req.json().catch(() => ({})), out = [];
+  for (const x of (Array.isArray(d.links) ? d.links : []).slice(0, 100)) {
+    const { data: l } = await db.from("ceu_payment_links").update({ sent_at: new Date().toISOString(), sent_to: String(x.to ?? "").slice(0, 200) || null }).eq("id", Number(x.id)).select().maybeSingle();
+    if (l) { out.push(l); await db.from("activity_log").insert({ user_email: me.email, action: "CEU payment link sent", student_name: l.student_name, details: `${money(Number(l.amount))} · ${l.description}`.slice(0, 300) }); }
+  }
+  return json(req, { links: out });
+}
+async function ceuCancel(req: Request) {
+  const me = await ceuStaff(req), d = await req.json().catch(() => ({}));
+  const { data: l } = await db.from("ceu_payment_links").update({ status: "cancelled" }).eq("id", Number(d.id)).eq("status", "open").select().maybeSingle();
+  if (!l) throw new HttpError(409, "That link was already paid or cancelled.");
+  await db.from("activity_log").insert({ user_email: me.email, action: "CEU payment link cancelled", student_name: l.student_name, details: `${money(Number(l.amount))} · ${l.description}`.slice(0, 300) });
+  return json(req, { link: l });
+}
+// Stripe confirmed a CEU payment. The money arrived, so it's recorded even if the link was cancelled meanwhile; a second payment
+// for the same link gets its own row so staff can see it and refund it.
+async function ceuPaid(pi: Record<string, any>) {
+  const { data: done, error: e0 } = await db.from("ceu_payment_links").select("id").eq("stripe_pi", pi.id).limit(1);
+  if (e0) return new Response("error", { status: 500 });
+  if (done?.length) return new Response("already recorded");
+  const { data: l, error: e1 } = await db.from("ceu_payment_links").select("*").eq("id", Number(pi.metadata.ceu_link_id)).maybeSingle();
+  if (e1) return new Response("error", { status: 500 });   // Stripe tries again
+  if (!l) { console.error("ceu link missing", pi.id); return new Response("link missing"); }
+  const feeC = Math.max(0, Math.min(Number(pi.metadata?.fee_cents ?? 0) || 0, pi.amount_received)), amount = (pi.amount_received - feeC) / 100;
+  const paid = { status: "paid", paid_at: new Date().toISOString(), stripe_pi: pi.id, card_fee: feeC / 100, amount };
+  const { data: up, error: e2 } = await db.from("ceu_payment_links").update(paid).eq("id", l.id).neq("status", "paid").select();
+  if (e2) { console.error("ceu paid", e2.message); return new Response("error", { status: 500 }); }
+  if (!up?.length) {
+    const { error: e3 } = await db.from("ceu_payment_links").insert({ registration_id: l.registration_id, student_name: l.student_name, class_day: l.class_day, description: `Paid twice: ${l.description}`.slice(0, 300), created_by: "Stripe", ...paid });
+    if (e3) { if (/duplicate/i.test(e3.message)) return new Response("already recorded"); console.error("ceu paid twice", e3.message); return new Response("error", { status: 500 }); }
+  }
+  await db.from("activity_log").insert({ user_email: "Stripe", action: "Field changed", student_name: l.student_name, field: "CEU: Paid Online", new_value: money(amount) + (up?.length ? "" : " (paid twice)") });
+  return new Response("ok");
+}
+
 // ---------------------------------------------------------------- webhook
 async function verifyStripe(req: Request, raw: string) {
   const sig = req.headers.get("stripe-signature") ?? ""; if (!STRIPE_WHSEC || !sig) return false;
@@ -338,6 +449,7 @@ async function webhook(req: Request) {
   const ev = JSON.parse(raw);
   if (ev.type !== "payment_intent.succeeded") return new Response("ignored");
   const pi = ev.data.object, sid = pi.metadata?.student_id;
+  if (pi.metadata?.source === "ceu" && pi.metadata?.ceu_link_id) return await ceuPaid(pi);
   const { data: done } = await db.from("payments").select("id").like("stripe_event_id", pi.id + "%").limit(1);
   if (done && done.length) return new Response("already recorded");   // Stripe retries: never record twice
   // A card payment with no student attached (taken directly on the terminal or in Stripe): Unmatched Transactions.
@@ -718,6 +830,9 @@ Deno.serve(async (req) => {
       case "seat-choose": return await seatChoose(req);
       case "request": return await request(req);
       case "cancel-request": return await cancelRequest(req);
+      case "ceu-request": return await ceuRequest(req);
+      case "ceu-sent": return await ceuSent(req);
+      case "ceu-cancel": return await ceuCancel(req);
       case "refund-request": return await refundRequest(req);
       case "refund-stripe": return await refundStripe(req);
       case "terminal-charge": return await terminalCharge(req);
