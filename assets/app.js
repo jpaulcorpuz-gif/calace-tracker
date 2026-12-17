@@ -8875,6 +8875,13 @@ function siteOptions(program, cohortId, schedule, current) {
 // CNA Hybrid from the January 2027 classes on: clinicals can be with a later class (finished within 1 year of the theory
 // start) or chosen later. students.cohort_id stays the theory class; clinical_cohort_id / clinical_later say where clinicals are.
 const FLEX_FROM = "2027-01-01";
+// End date shown in the profile: the student's own saved end date while the class and schedule are unchanged, otherwise the class's end.
+function formEnd(s, cohortId, sched) {
+  if (s.end_date && cohortId === s.cohort_id && sched === (s.schedule || "weekday")) return fmtDate(s.end_date);
+  const c = S.cohorts.find(x => x.id === cohortId); if (!c) return "—";
+  const e = (sched === "weekend" && c.weekend_end) || c.weekday_end || "";
+  return e ? fmtDate(e) : "To be confirmed";
+}
 function clinOf(s) { return s.clinical_later ? null : S.cohorts.find(c => c.id === (s.clinical_cohort_id || s.cohort_id)) || null; }
 function clinSplit(s) { return s.program === "hybrid" && (s.clinical_later || (!!s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id)); }
 function clinVal(s) { return s.clinical_later ? "later" : String(s.clinical_cohort_id || s.cohort_id || ""); }
@@ -8926,6 +8933,7 @@ function openDrawer(id, focus) {
         ${sel("f-plan", "Pay plan", s.pay_plan, planOptions())}
         ${sel("c-cohort", s.program === "hybrid" ? "Theory start date" : "Start date", s.cohort_id || "", [["", "Choose a start date"]].concat(cohortOptions(s.program, s.cohort_id)))}
         ${sel("c-sched", "Schedule", s.schedule || "weekday", [["weekday", "Weekday"], ["weekend", "Weekend"]])}
+        <div class="f"><span class="lbl-ro">End date</span><span class="ro" id="c-end">${esc(formEnd(s, s.cohort_id, s.schedule || "weekday"))}</span></div>
         ${sel("c-clin", "Clinicals", clinVal(s), clinOptions(s.cohort_id, s.schedule || "weekday", clinVal(s)), "w")}
         ${sel("f-site", "Clinical site", s.site_id || "", s.clinical_later ? [["", "Not chosen yet"]] : siteOptions(s.program, (clinOf(s) || {}).id || s.cohort_id, s.schedule, s.site_id), "w")}
       </div>
@@ -8969,6 +8977,7 @@ function openDrawer(id, focus) {
   };
   const refreshSites = () => {
     refreshClin();
+    $("c-end").textContent = formEnd(s, +$("c-cohort").value || null, $("c-sched").value);
     const prog = $("f-program").value, cur = $("f-site").value, cv = prog === "hybrid" ? $("c-clin").value : "";
     const opts = cv === "later" ? [["", "Not chosen yet"]] : siteOptions(prog, cv || $("c-cohort").value, $("c-sched").value, cur);
     $("f-site").outerHTML = `<select id="f-site">${opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
