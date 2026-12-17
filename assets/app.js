@@ -9254,15 +9254,18 @@ async function uploadDoc(s, kind, file) {
 async function viewDoc(id) {
   const f = S.files.find(x => x.id === id); if (!f) return;
   // Files carried over from Project1 are plain Drive links the tracker can't read itself: open them in Drive.
-  if (!f.drive_file_id && f.url) { const w = window.open(f.url, "_blank", "noopener"); if (!w) location.assign(f.url); return; }
+  // Always a new tab: strmera itself never leaves the page. ("noopener" would make window.open return nothing,
+  // which used to look like a blocked pop-up and sent this tab to the file too.)
   const win = window.open("", "_blank");   // opened inside the click so pop-up blockers allow it
-  if (win) win.document.write("<p style='font:14px system-ui;padding:24px'>Opening " + esc(f.file_name || "file") + " from Google Drive…</p>");
+  if (!win) { docError("Your browser blocked the new tab. Allow pop-ups for strmera, then open the file again."); return; }
+  if (!f.drive_file_id && f.url) { win.opener = null; win.location = f.url; return; }
+  win.document.write("<p style='font:14px system-ui;padding:24px'>Opening " + esc(f.file_name || "file") + " from Google Drive…</p>");
   try {
     const blob = await (await driveCall("file?id=" + id)).blob();
     const url = URL.createObjectURL(blob);
-    if (win) { win.opener = null; win.location = url; } else location.assign(url);
+    win.opener = null; win.location = url;
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (e) { if (win) win.close(); docError("Couldn't open the file: " + e.message); }
+  } catch (e) { win.close(); docError("Couldn't open the file: " + e.message); }
 }
 async function removeDoc(id) {
   const f = S.files.find(x => x.id === id); if (!f) return;
