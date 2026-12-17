@@ -258,6 +258,8 @@ async function dashboard(req: Request) {
       const released = !!s.cert_283b_released_at && (files ?? []).some(f => f.kind === "283b_final");
       return { released, released_at: released ? s.cert_283b_released_at : null, items, complete: items.every(i => i.done) };
     })(),
+    // The new menu and bell (Look and messages): off unless an admin turned it on.
+    look: await lookOn(s.id),
     today: t,
   });
 }
@@ -280,6 +282,11 @@ async function cert283b(req: Request) {
 async function reqsOn(id: string): Promise<boolean> {
   const { data, error } = await db.rpc("student_reqs_on", { p_student: id });
   if (error) console.error("student_reqs_on", error.message);
+  return data === true;
+}
+async function lookOn(id: string): Promise<boolean> {
+  const { data, error } = await db.rpc("student_look", { p_student: id });
+  if (error) console.error("student_look", error.message);
   return data === true;
 }
 // The student's own latest file for one requirement, streamed from Google Drive.

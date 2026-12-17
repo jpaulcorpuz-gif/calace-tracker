@@ -281,12 +281,25 @@ function placeEditor(p) {
 const STATES = [["off", "Off"], ["admins", "Admins only"], ["on", "On"]];
 function switches() {
   return `<section class="ov-sec" id="feat"><h2>New features</h2><div class="tc-rules"><div class="tc-rule"><div><b>Time Clock</b><small>Staff and instructors clock in and out, and see their own hours. While it's off, the page says "Coming Soon" and nothing can be recorded.</small></div>
-    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}${reqRow()}${window.CalaceRoles ? CalaceRoles.switchRow() : ""}</div></section>`;
+    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}${reqRow()}${msgRow()}${window.CalaceRoles ? CalaceRoles.switchRow() : ""}</div></section>`;
 }
 // Requirements: the rules are in the database and the student function; the screens are in app.js and student.js.
 const reqNow = () => (C.S.settings.features || {}).requirements || "off";
 const reqRow = () => `<div class="tc-rule"><div><b>Requirements review</b><small>Every document a student sends waits for your approval, OASYS needs a number and a screenshot, and students can open their own files. Admins only: just students whose email belongs to an admin, so you can try it.</small></div>
     <div class="tabs" role="group" aria-label="Requirements review">${STATES.map(([k, l]) => `<button type="button" data-reqfeat="${k}" aria-pressed="${reqNow() === k}">${l}</button>`).join("")}</div></div>`;
+// Look and messages: the student menu and bell, photos and files in Chat, Inbox and Chat side by side, chat and email alerts.
+const msgNow = () => (C.S.settings.features || {}).messages || "off";
+const msgRow = () => `<div class="tc-rule"><div><b>Look and messages</b><small>Students get the new menu and notification bell. Staff get Inbox and Chat side by side, with chat and email alerts. Everyone can send photos and files in Chat. Admins only: just admins, and students whose email belongs to an admin.</small></div>
+    <div class="tabs" role="group" aria-label="Look and messages">${STATES.map(([k, l]) => `<button type="button" data-msgfeat="${k}" aria-pressed="${msgNow() === k}">${l}</button>`).join("")}</div></div>`;
+function wireMsgSwitch() {
+  document.querySelectorAll("#feat [data-msgfeat]").forEach(b => b.onclick = async () => {
+    const k = b.dataset.msgfeat; if (k === msgNow()) return;
+    if (k === "on" && !(await C.askConfirm({ title: "Turn on Look and messages for everyone?", text: "All students see the new menu and bell the next time they open their dashboard, and everyone can send photos and files in Chat. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" }))) return;
+    if (k === "off" && !(await C.askConfirm({ title: "Turn off Look and messages?", text: "The old menu and pages come back. Photos and files already sent stay saved, but nobody can open them until it's back on.", ok: "Turn off" }))) return;
+    try { C.S.settings.features = await rpc("set_feature", { p_key: "messages", p_state: k }); C.toast("Look and messages: " + STATES.find(s => s[0] === k)[1] + "."); } catch (e) { C.toast(e.message); }
+    C.render();
+  });
+}
 function wireReqSwitch() {
   document.querySelectorAll("#feat [data-reqfeat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.reqfeat; if (k === reqNow()) return;
@@ -297,7 +310,7 @@ function wireReqSwitch() {
   });
 }
 function wireSwitches() {
-  wireReqSwitch(); if (window.CalaceRoles) CalaceRoles.wireSwitch();
+  wireReqSwitch(); wireMsgSwitch(); if (window.CalaceRoles) CalaceRoles.wireSwitch();
   if (window.CalaceShifts) CalaceShifts.wireSwitch(); if (window.CalaceAvail) CalaceAvail.wireSwitch();
   document.querySelectorAll("#feat [data-feat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.feat; if (k === state()) return;

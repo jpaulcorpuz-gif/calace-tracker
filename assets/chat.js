@@ -6,7 +6,9 @@
      CalaceChat.mount(el) / CalaceChat.unmount()       show it in a page, and when the page goes away
      CalaceChat.dock(el, { toast, openFull })           the corner button and chat box; returns { show(on) } for pages without it
      CalaceChat.sound(on)                               read or set the new-message sound for this browser
-     CalaceChat.openSupport(studentId)                  staff: open a student's School Support thread */
+     CalaceChat.openSupport(studentId)                  staff: open a student's School Support thread
+     CalaceChat.openChat(id) / openDock(id) / list() / narrow(on)    for the bell and the side-by-side page
+   Photos and files: only when chat_hello says so (the "messages" switch). They live in the private "chat-files" bucket. */
 (function () {
   "use strict";
   const STICKERS = { future_cna: ["🩺", "Future CNA"], quiz_passed: ["✅", "Quiz Passed!"], great_job: ["⭐", "Great Job!"], calace_proud: ["💚", "CAL ACE Proud"], thank_you: ["🙏", "Thank you!"], see_you: ["👋", "See you in class!"] };
@@ -28,11 +30,13 @@
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     mute: '<path d="M5 9v6h3l5 4V5L8 9z"/><path d="M17 9l4 6M21 9l-4 6"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    clip: '<path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3L15 7"/>',
+    file: '<path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>' };
   const ic = (n, c) => `<svg class="${c || "chx-ic"}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ""}</svg>`;
   const C = { sb: null, me: null, staff: false, err: "", readOnly: "", started: false, ready: false, inbox: [], el: null, view: "all", q: "",
     open: null, msgs: [], more: false, people: new Map(), roster: [], reply: null, edit: null, drafts: new Map(), roomCh: null, online: new Set(),
-    typing: new Map(), info: false, find: "", found: null, reports: [], repNames: new Map(), onUnread: null, live: null, timers: {}, sel: null, lastTyping: 0, compact: false, unreadN: 0 };
+    typing: new Map(), info: false, find: "", found: null, reports: [], repNames: new Map(), onUnread: null, live: null, timers: {}, sel: null, lastTyping: 0, compact: false, unreadN: 0, att: [], urls: new Map(), busy: false };
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const soon = (k, fn, ms) => { clearTimeout(C.timers[k]); C.timers[k] = setTimeout(fn, ms); };
@@ -56,7 +60,10 @@
   // Text with links made clickable and line breaks kept.
   const linkify = t => esc(t).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g, "<br>");
   const sticker = k => { const s = STICKERS[k] || ["💬", "Sticker"]; return `<span class="chx-stk"><i>${s[0]}</i>${esc(s[1])}</span>`; };
-  const preview = m => m.deleted_at ? "Message unsent" : m.sticker ? "Sticker" : m.body;
+  const preview = m => m.deleted_at ? "Message unsent" : m.sticker ? "Sticker" : m.body || fileWord(m.files);
+  const isPic = f => /^image\//.test(f.type || "");
+  const fileWord = fs => !fs || !fs.length ? "" : fs.every(isPic) ? (fs.length === 1 ? "Photo" : fs.length + " photos") : fs.length === 1 ? fs[0].name : fs.length + " files";
+  const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 
   // ---------------------------------------------------------------- start
   async function init(o) {
@@ -135,7 +142,7 @@
     }
     if (!conv) { if (isNew) soon("inbox", () => loadInbox().catch(() => {}), 500); return; }
     if (isNew) {
-      conv.last_at = m.created_at; conv.last_text = m.sticker ? "Sticker" : m.body.slice(0, 140); conv.last_sender = m.sender_id === C.me.id ? C.me.name : nameOf(m.sender_id); conv.has_messages = true;
+      conv.last_at = m.created_at; conv.last_text = m.sticker ? "Sticker" : m.body.slice(0, 140) || fileWord(m.files); conv.last_sender = m.sender_id === C.me.id ? C.me.name : nameOf(m.sender_id); conv.has_messages = true;
       if (m.sender_id !== C.me.id && !(here && shown()) && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; }
       if (m.sender_id !== C.me.id) alertFor(m, conv, here && shown());
       C.inbox.sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
@@ -239,7 +246,7 @@
   function msgHtml(m, cont) {
     const mine = m.sender_id === C.me.id, p = C.people.get(m.sender_id) || { name: "Someone", kind: "student" }, del = !!m.deleted_at, grp = C.open.kind !== "dm";
     const rep = m.reply_to ? C.msgs.find(x => x.id === m.reply_to) : null;
-    const body = del ? `<i class="chx-gone">${m.deleted_by === "staff" ? "Message removed by staff" : "Message unsent"}</i>` : m.sticker ? sticker(m.sticker) : linkify(m.body);
+    const body = del ? `<i class="chx-gone">${m.deleted_by === "staff" ? "Message removed by staff" : "Message unsent"}</i>` : m.sticker ? sticker(m.sticker) : filesHtml(m.files) + linkify(m.body);
     const rx = Object.entries(m.reactions || {}).filter(([, ids]) => (ids || []).length).map(([e, ids]) => `<button type="button" class="chx-rx${ids.includes(C.me.id) ? " me" : ""}" data-rx="${m.id}" data-e="${esc(e)}" title="${esc(ids.map(nameOf).join(", "))}">${esc(e)} ${ids.length}</button>`).join("");
     return `<div class="chx-m${mine ? " mine" : ""}${cont ? " cont" : ""}${C.sel === m.id ? " sel" : ""}" id="chx-m-${m.id}" data-mid="${m.id}">
       ${mine ? "" : cont ? `<span class="chx-av sp"></span>` : `<span class="chx-av" style="--h:${hue(m.sender_id)}" title="${esc(p.name)}">${esc(ini(p.name))}</span>`}
@@ -256,6 +263,78 @@
       ${del ? "" : `<div class="chx-acts"><button type="button" data-act="react" data-mid="${m.id}" aria-label="React">${ic("smile")}</button>${C.open.locked && !C.staff ? "" : `<button type="button" data-act="reply" data-mid="${m.id}" aria-label="Reply">${ic("reply")}</button>`}<button type="button" data-act="more" data-mid="${m.id}" aria-label="More">${ic("more")}</button></div>`}
     </div>`;
   }
+  // ---------------------------------------------------------------- photos and files
+  const TYPES = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", txt: "text/plain",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation" };
+  const extOf = n => (String(n).match(/\.([a-z0-9]+)$/i) || [, ""])[1].toLowerCase(), MAXB = 10 * 1048576;
+  const urlOf = p => { const u = C.urls.get(p); return u && u.exp > Date.now() ? u.url : ""; };
+  function filesHtml(fs) {
+    if (!fs || !fs.length) return "";
+    if (!C.me.files) return `<span class="chx-file off">${ic("clip", "chx-ic sm")}<span>${esc(fileWord(fs))}<small>Can't be opened right now</small></span></span>`;
+    const pics = fs.filter(isPic), rest = fs.filter(f => !isPic(f));
+    return (pics.length ? `<span class="chx-pics n${Math.min(pics.length, 2)}">${pics.map(f => `<a class="chx-pic" data-path="${esc(f.path)}" href="${esc(urlOf(f.path) || "#")}" target="_blank" rel="noopener noreferrer">${urlOf(f.path) ? `<img src="${esc(urlOf(f.path))}" alt="${esc(f.name)}">` : `<span>Loading…</span>`}</a>`).join("")}</span>` : "")
+      + rest.map(f => `<a class="chx-file" data-path="${esc(f.path)}" data-name="${esc(f.name)}" href="${esc(dlUrl(f))}" target="_blank" rel="noopener noreferrer">${ic("file")}<span>${esc(f.name)}<small>${size(+f.size || 0)}</small></span></a>`).join("");
+  }
+  // PDFs open in the browser; other files download under their own name.
+  const dlUrl = f => { const u = urlOf(f.path); return !u ? "#" : f.type === "application/pdf" ? u : u + (u.includes("?") ? "&" : "?") + "download=" + encodeURIComponent(f.name); };
+  async function loadUrls(lists) {
+    const fs = lists.flatMap(x => x || []).filter(f => f && f.path && !urlOf(f.path)); if (!fs.length || !C.me.files) return false;
+    const { data } = await C.sb.storage.from("chat-files").createSignedUrls([...new Set(fs.map(f => f.path))], 3600);
+    (data || []).forEach(x => { if (x.signedUrl && !x.error) C.urls.set(x.path, { url: x.signedUrl, exp: Date.now() + 50 * 60e3 }); });
+    return true;
+  }
+  // Links last an hour: get them for what's on screen, then fill them in without redrawing the chat.
+  async function fillFiles(root, lists) {
+    try { if (!(await loadUrls(lists))) return; } catch (e) { return; }
+    if (!root || !root.isConnected) return;
+    const by = new Map(lists.flatMap(x => x || []).map(f => [f.path, f])), box = $("chx-msgs"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    root.querySelectorAll("a[data-path]").forEach(a => {
+      const f = by.get(a.dataset.path), u = f && urlOf(f.path); if (!f) return;
+      if (!isPic(f)) { a.href = dlUrl(f); return; }
+      if (!u) { a.innerHTML = "<span>Photo isn't available</span>"; a.removeAttribute("href"); return; }
+      a.href = u; const img = new Image(); img.alt = f.name; img.onload = () => { if (atEnd && box.isConnected) box.scrollTop = box.scrollHeight; }; img.src = u; a.replaceChildren(img);
+    });
+  }
+  // Photos are made smaller and saved again, which also removes the place and phone details stored inside them.
+  async function prep(file) {
+    let ext = extOf(file.name) || (Object.keys(TYPES).find(k => TYPES[k] === file.type) || "");
+    const pic = /^image\/(jpe?g|png|webp|hei[cf])$/i.test(file.type) || /^(jpe?g|png|webp|hei[cf])$/.test(ext);
+    if (pic) {
+      let bmp; try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); } catch (e) { throw new Error(`${file.name} can't be opened here. Save it as a JPG and try again.`); }
+      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), cv = document.createElement("canvas"); cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+      const png = /png/i.test(file.type) && file.size < 1.5 * 1048576, g = cv.getContext("2d"); if (!png) { g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); }
+      g.drawImage(bmp, 0, 0, cv.width, cv.height); if (bmp.close) bmp.close();
+      const blob = await new Promise(r => cv.toBlob(r, png ? "image/png" : "image/jpeg", 0.85)); if (!blob) throw new Error(`${file.name} couldn't be read.`);
+      ext = png ? "png" : "jpg"; return { blob, ext, type: png ? "image/png" : "image/jpeg", name: (file.name || "Photo").replace(/\.[^.]+$/, "") + "." + ext, url: URL.createObjectURL(blob) };
+    }
+    if (!TYPES[ext]) throw new Error(`${file.name}: send a photo, PDF, Word, Excel, PowerPoint or text file.`);
+    if (file.size > MAXB) throw new Error(`${file.name} is too big (10 MB at most).`);
+    if (!file.size) throw new Error(`${file.name} is empty.`);
+    return { blob: file, ext: ext === "jpeg" ? "jpg" : ext, type: TYPES[ext], name: file.name, url: TYPES[ext] === "image/gif" ? URL.createObjectURL(file) : "" };
+  }
+  async function attach(list) {
+    const files = [...(list || [])]; if (!files.length || !C.open || !C.me.files || (C.open.locked && !C.staff)) return;
+    const conv = C.open.id; if (C.edit) { C.edit = null; const t = $("chx-in"); if (t) t.value = C.drafts.get(conv) || ""; }
+    for (const f of files) {
+      if (C.att.length >= 5) { note("Send up to 5 files at a time."); break; }
+      try { const a = await prep(f); if (!C.open || C.open.id !== conv) { if (a.url) URL.revokeObjectURL(a.url); return; } C.att.push(a); } catch (e) { note(e.message); }
+    }
+    renderCompose(); const t = $("chx-in"); if (t) t.focus();
+  }
+  function dropAtt(i) { const l = i === undefined ? C.att.splice(0) : C.att.splice(i, 1); l.forEach(a => a.url && URL.revokeObjectURL(a.url)); }
+  const uuid = () => crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+  async function sendFiles(text) {
+    const conv = C.open.id, up = [], st = C.sb.storage.from("chat-files");
+    try {
+      for (const a of C.att) {
+        const path = `${conv}/${uuid()}.${a.ext}`, { error } = await st.upload(path, a.blob, { contentType: a.type, upsert: false });
+        if (error) throw new Error(`${a.name} didn't upload. Check your connection and try again.`);
+        up.push({ path, name: a.name });
+      }
+      return await rpc("chat_send_files", { p_conv: conv, p_body: text, p_files: up, p_reply: C.reply ? C.reply.id : null });
+    } catch (e) { if (up.length) st.remove(up.map(u => u.path)).catch(() => {}); throw e; }
+  }
+
   function renderThread(stick) {
     const box = $("chx-msgs"); if (!box || !C.open) return;
     const fromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
@@ -278,6 +357,7 @@
     box.innerHTML = h;
     box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - box.clientHeight - fromBottom;
     const s = $("chx-sub"); if (s) s.textContent = subLine();
+    fillFiles(box, C.msgs.filter(m => !m.deleted_at).map(m => m.files));
   }
   function renderPins() {
     const el = $("chx-pins"); if (!el) return;
@@ -298,10 +378,13 @@
     f.dataset.locked = C.open.locked ? "1" : "";
     const ctx = C.edit || C.reply;
     f.innerHTML = `${ctx ? `<div class="chx-ctx"><span>${C.edit ? "Editing your message" : "Replying to " + esc(nameOf(C.reply.sender_id))}<q>${esc(preview(ctx).slice(0, 140))}</q></span><button type="button" class="chx-ib" data-x="cancel" aria-label="Cancel">${ic("x")}</button></div>` : ""}
-      <div class="chx-row"><button type="button" class="chx-ib" data-x="emoji" title="Emoji" aria-label="Emoji">${ic("smile")}</button>${C.edit ? "" : `<button type="button" class="chx-ib" data-x="sticker" title="Stickers" aria-label="Stickers">${ic("star")}</button>`}
+      ${C.att.length && !C.edit ? `<div class="chx-tray">${C.att.map((a, i) => `<span class="chx-ta">${a.url ? `<img src="${a.url}" alt="">` : ic("file")}<span>${esc(a.name)}<small>${size(a.blob.size)}</small></span><button type="button" data-x="unattach" data-i="${i}" aria-label="Remove ${esc(a.name)}">${ic("x", "chx-ic sm")}</button></span>`).join("")}<p>No photos of patients or their records.</p></div>` : ""}
+      <div class="chx-row">${C.me.files && !C.edit ? `<button type="button" class="chx-ib" data-x="attach" title="Photo or file" aria-label="Add a photo or file">${ic("clip")}</button><input type="file" id="chx-pick" multiple hidden accept="image/*,.pdf,.docx,.xlsx,.pptx,.txt">` : ""}<button type="button" class="chx-ib" data-x="emoji" title="Emoji" aria-label="Emoji">${ic("smile")}</button>${C.edit ? "" : `<button type="button" class="chx-ib" data-x="sticker" title="Stickers" aria-label="Stickers">${ic("star")}</button>`}
         <textarea id="chx-in" rows="1" maxlength="4000" placeholder="Message… (no patient names or health details)" aria-label="Message"></textarea>
         <button type="button" class="chx-send" data-x="send" aria-label="${C.edit ? "Save" : "Send"}">${ic("send")}</button></div>`;
-    const ta = $("chx-in"); ta.value = C.edit && !keep ? C.edit.body : draft; grow(ta);
+    const pk = $("chx-pick"); if (pk) pk.onchange = () => { attach([...pk.files]); pk.value = ""; };
+    const ta = $("chx-in"); ta.onpaste = e => { const l = [...((e.clipboardData || {}).files || [])]; if (l.length && C.me.files) { e.preventDefault(); attach(l); } };
+    ta.value = C.edit && !keep ? C.edit.body : draft; grow(ta);
     ta.oninput = () => { grow(ta); if (!C.edit) C.drafts.set(C.open.id, ta.value); typingPing(); };
     ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape" && (C.reply || C.edit)) { e.preventDefault(); C.reply = C.edit = null; renderCompose(); } };
   }
@@ -339,9 +422,10 @@
     box.innerHTML = `<header class="chx-th"><button type="button" class="chx-ib chx-back" data-x="back" aria-label="Back to chats">${ic("back")}</button><div class="chx-tt"><b>Reported messages</b><small>Students and staff can report a message. Remove it or dismiss the report.</small></div></header>
       <div class="chx-msgs chx-reps">${C.reports.length ? C.reports.map(r => { const c = C.inbox.find(x => x.id === r.conversation_id);
         return `<div class="chx-rep"><p class="chx-rmeta">${ic("flag", "chx-ic sm")} <b>${esc((C.repNames.get(r.reporter_id) || {}).name || "Someone")}</b> reported a message from <b>${esc((C.repNames.get(r.sender_id) || {}).name || "Someone")}</b> · ${esc(c ? c.title : "a direct message")} · ${esc(when(r.created_at))}</p>
-          <blockquote>${linkify(r.body || "(no text)")}</blockquote><p><b>Reason:</b> ${esc(r.reason)}</p>
+          <blockquote>${filesHtml(r.files)}${linkify(r.body || (r.files ? "" : "(no text)"))}</blockquote><p><b>Reason:</b> ${esc(r.reason)}</p>
           <div class="chx-racts"><button type="button" class="chx-btn danger" data-rep="${r.id}" data-rm="1">Remove the message</button><button type="button" class="chx-btn" data-rep="${r.id}" data-rm="">Dismiss</button>${c ? `<button type="button" class="chx-btn" data-conv="${c.id}">Open chat</button>` : ""}</div></div>`; }).join("")
         : `<div class="chx-off"><h3>No open reports</h3><p>Reported messages show up here.</p></div>`}</div>`;
+    fillFiles(box, C.reports.map(r => r.files));
   }
 
   // ---------------------------------------------------------------- doing things
@@ -352,7 +436,7 @@
     const c = C.inbox.find(x => x.id === id) || {};
     C.open = { ...c, ...meta, title: c.title || "Conversation", muted: !!c.muted };
     setPeople(meta.people);
-    C.reply = C.edit = null; C.msgs = []; C.more = false; C.typing.clear(); C.online.clear(); C.find = ""; C.found = null; C.sel = null;
+    dropAtt(); C.reply = C.edit = null; C.msgs = []; C.more = false; C.typing.clear(); C.online.clear(); C.find = ""; C.found = null; C.sel = null;
     const { data } = await C.sb.from("chat_messages").select("*").eq("conversation_id", id).order("id", { ascending: false }).limit(50);
     C.msgs = (data || []).reverse(); C.more = (data || []).length === 50;
     if (c.id) { c.unread = 0; c.joined = true; }
@@ -387,17 +471,19 @@
   }
   function upsert(m) { if (!m || !C.open || m.conversation_id !== C.open.id) return; const i = C.msgs.findIndex(x => x.id === m.id); if (i >= 0) C.msgs[i] = m; else C.msgs.push(m); }
   async function send(stk) {
-    if (!C.open) return;
+    if (!C.open || C.busy) return;
     const ta = $("chx-in"), text = stk ? "" : (ta ? ta.value.trim() : "");
-    if (!stk && !text) return;
-    const btn = C.el.querySelector(".chx-send"); if (btn) btn.disabled = true;
+    const withFiles = !stk && !C.edit && C.att.length > 0;
+    if (!stk && !text && !withFiles) return;
+    C.busy = true; const btn = C.el.querySelector(".chx-send"), tray = C.el.querySelector(".chx-tray p"); if (btn) btn.disabled = true; if (withFiles && tray) tray.textContent = "Sending…";
     try {
       if (C.edit && !stk) { upsert(await rpc("chat_edit", { p_msg: C.edit.id, p_body: text })); C.edit = null; }
+      else if (withFiles) { upsert(await sendFiles(text)); C.reply = null; dropAtt(); }
       else { upsert(await rpc("chat_send", { p_conv: C.open.id, p_body: text, p_reply: C.reply ? C.reply.id : null, p_sticker: stk || null, p_forwarded: false })); C.reply = null; }
       if (!stk && ta) ta.value = ""; C.drafts.delete(C.open.id);
       renderCompose(); renderThread(true); const t2 = $("chx-in"); if (t2) t2.focus();
-    } catch (e) { note(e.message); }
-    if (btn && btn.isConnected) btn.disabled = false;
+    } catch (e) { note(e.message); if (withFiles && tray) tray.textContent = "Not sent."; }
+    C.busy = false; if (btn && btn.isConnected) btn.disabled = false;
   }
   function typingPing() {
     if (!C.roomCh || Date.now() - C.lastTyping < 2500) return; C.lastTyping = Date.now();
@@ -432,7 +518,8 @@
     const close = () => { setDock(false); $("cd-fab").focus(); };
     $("cd-fab").onclick = () => setDock(!dk.open);
     $("cd-x").onclick = close;
-    $("cd-full").onclick = () => { setDock(false); dk.o.openFull(); };
+    $("cd-full").onclick = () => { if (dk.o.openFull) { setDock(false); dk.o.openFull(); } else { const on = el.classList.toggle("big"), l = on ? "Make the chat smaller" : "Make the chat bigger"; $("cd-full").title = l; $("cd-full").setAttribute("aria-label", l); narrow(!on); } };
+    if (!dk.o.openFull) { $("cd-full").title = "Make the chat bigger"; $("cd-full").setAttribute("aria-label", "Make the chat bigger"); }
     $("cd-sound").onclick = () => { const on = !sound(); sound(on); dockSound(); if (on) { unlockSound(); chime(true); } if (dk.o.toast) dk.o.toast(on ? "Chat sound is on." : "Chat sound is off in this browser."); };
     $("cd-box").onkeydown = e => { if (e.key !== "Escape" || e.defaultPrevented) return; e.preventDefault(); e.stopPropagation(); close(); };
     dockSound(); dockBadge(); el.hidden = false;
@@ -452,9 +539,12 @@
   function setDock(on) {
     if (!dk || on === dk.open) return;
     dk.open = on; $("cd-box").hidden = !on; $("cd-fab").setAttribute("aria-expanded", String(on));
-    if (on) mount($("cd-host"), true); else { unmount(); $("cd-host").innerHTML = ""; }
+    if (on) mount($("cd-host"), !dk.el.classList.contains("big")); else { unmount(); $("cd-host").innerHTML = ""; }
     dockBadge();
   }
+
+  function narrow(on) { C.compact = !!on; }
+  async function openDock(id) { if (!dk) return; setDock(true); if (id) await openConv(id); }
 
   // ---------------------------------------------------------------- small pop-ups
   function closePop() { const p = document.querySelector(".chx-pop"); if (p) p.remove(); document.removeEventListener("mousedown", popAway, true); document.removeEventListener("keydown", popKey, true); }
@@ -493,7 +583,7 @@
     n.textContent = msg; n.hidden = false; clearTimeout(noteT); noteT = setTimeout(() => { n.hidden = true; }, 4200);
   }
   function newMessage(anchor) {
-    const p = pop(anchor, `<b class="chx-ph">New message</b><input type="search" id="chx-who" placeholder="Type a name" aria-label="Type a name"><div class="chx-whos" id="chx-whos"><p class="chx-note2">Staff and current students. Type at least 2 letters.</p></div>`, "wide");
+    const p = pop(anchor, `<b class="chx-ph">New message</b><input type="search" id="chx-who" placeholder="${C.me.files ? "Name or role, like instructor" : "Type a name"}" aria-label="${C.me.files ? "Type a name or role" : "Type a name"}"><div class="chx-whos" id="chx-whos"><p class="chx-note2">Staff and current students. Type at least 2 letters.</p></div>`, "wide");
     if (!p) return;
     const inp = p.querySelector("#chx-who"), out = p.querySelector("#chx-whos");
     inp.oninput = () => soon("who", async () => {
@@ -505,7 +595,7 @@
   }
   function msgMenu(anchor, m) {
     const mine = m.sender_id === C.me.id, grp = C.open.kind === "cohort" || C.open.kind === "clinical";
-    const items = [["copy", "Copy text", !m.sticker], ["fwd", "Forward", true], ["edit", "Edit", mine && !m.sticker && Date.now() - new Date(m.created_at) < 864e5],
+    const items = [["copy", "Copy text", !m.sticker && !!m.body], ["fwd", "Forward", true], ["edit", "Edit", mine && !m.sticker && Date.now() - new Date(m.created_at) < 864e5],
       ["pin", m.pinned_at ? "Unpin" : "Pin", !grp || C.staff], ["unsend", "Unsend", mine], ["remove", "Remove (staff)", !mine && C.staff && C.open.kind !== "dm"], ["report", "Report", !mine]].filter(x => x[2]);
     const p = pop(anchor, items.map(([k, l]) => `<button type="button" class="chx-mi${k === "unsend" || k === "remove" || k === "report" ? " warn" : ""}" data-mi="${k}">${l}</button>`).join(""), "menu");
     if (!p) return;
@@ -527,14 +617,21 @@
     const p = pop(anchor, `<b class="chx-ph">Forward to</b><div class="chx-whos">${list.map(c => `<button type="button" class="chx-hit" data-fwd="${c.id}"><b>${esc(c.title)}</b></button>`).join("") || `<p class="chx-note2">No other chats yet.</p>`}</div>`, "wide");
     if (!p) return;
     p.onclick = async e => { const b = e.target.closest("[data-fwd]"); if (!b) return; closePop();
-      try { await rpc("chat_send", { p_conv: +b.dataset.fwd, p_body: m.sticker ? "" : m.body, p_reply: null, p_sticker: m.sticker || null, p_forwarded: true }); note("Forwarded."); } catch (er) { note(er.message); } };
+      try { if (m.files) await rpc("chat_send_files", { p_conv: +b.dataset.fwd, p_forward: m.id }); else await rpc("chat_send", { p_conv: +b.dataset.fwd, p_body: m.sticker ? "" : m.body, p_reply: null, p_sticker: m.sticker || null, p_forwarded: true }); note("Forwarded."); } catch (er) { note(er.message); } };
   }
 
   // ---------------------------------------------------------------- clicks
   function wire() {
     const root = $("chx"); if (!root) return;
+    const mainEl = $("chx-main"), over = on => mainEl.classList.toggle("drop", on);
+    if (C.me.files) {
+      mainEl.ondragover = e => { if (C.open && [...((e.dataTransfer || {}).types || [])].includes("Files")) { e.preventDefault(); over(true); } };
+      mainEl.ondragleave = e => { if (!mainEl.contains(e.relatedTarget)) over(false); };
+      mainEl.ondrop = e => { over(false); if (C.open && e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files); } };
+    }
     const q = $("chx-q"); q.oninput = () => { C.q = q.value; renderList(); };
     root.onclick = async e => {
+      const fl = e.target.closest("a[data-path]"); if (fl) { if (fl.getAttribute("href") === "#" || !fl.getAttribute("href")) e.preventDefault(); return; }
       const t = e.target.closest("button,[data-bub]"); if (!t || !root.contains(t)) return;
       const d = t.dataset;
       if (d.view) { C.view = d.view; if (C.view === "reports") { C.info = false; leaveRoom(); } render(); if (C.view !== "reports" && C.open) joinRoom(); return; }
@@ -559,6 +656,8 @@
         case "info": C.info = !C.info; return render();
         case "find": C.info = true; render(); { const f = $("chx-find"); if (f) f.focus(); } return;
         case "older": return older();
+        case "attach": return $("chx-pick").click();
+        case "unattach": dropAtt(+d.i); return renderCompose();
         case "cancel": { const wasEdit = !!C.edit; C.reply = C.edit = null; const ta = $("chx-in"); if (ta && wasEdit) ta.value = C.drafts.get(C.open.id) || ""; return renderCompose(); }
         case "send": return send();
         case "emoji": { const p = pop(t, `<div class="chx-grid">${EMOJI.map(x => `<button type="button" class="chx-e" data-q="${x}">${x}</button>`).join("")}</div>`, "emoji");
@@ -569,5 +668,5 @@
     };
   }
 
-  window.CalaceChat = { init, mount, unmount, openSupport, sound, dock, unread: () => C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) };
+  window.CalaceChat = { openChat: openConv, openDock, narrow, list: () => C.inbox.filter(c => !c.muted && +c.unread), init, mount, unmount, openSupport, sound, dock, unread: () => C.inbox.filter(c => !c.muted).reduce((t, c) => t + (+c.unread || 0), 0) };
 })();

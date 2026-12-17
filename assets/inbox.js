@@ -1,13 +1,14 @@
 /* CAL ACE tracker: Inbox (LMS Part 9). School email inside the tracker, read and sent through Gmail by the "inbox"
    Edge Function. Mailboxes: the shared school mailbox ("School inbox" permission) and the staff member's own work email.
      CalaceInbox.init({ call, onUnread(n), connect(purpose), openStudent(id), isAdmin })   once, after sign-in
-     CalaceInbox.mount(el) / unmount()
+     CalaceInbox.mount(el) / unmount() / open(box, threadId) / startMine(on): start in the person's own mailbox
+     CalaceInbox.alerts(on): also keep a short list of new unread emails for the bell (news())
    Email bodies are shown in a sandboxed frame with no scripts, and anything we send is cleaned with DOMPurify. */
 (function () {
   "use strict";
   const I = { call: null, onUnread: null, connect: null, openStudent: null, admin: false, started: false,
     boxes: null, me: null, canConnect: false, err: "", box: "", folder: "inbox", q: "", threads: [], next: null, loading: false, listErr: "",
-    open: null, openId: "", openErr: "", el: null, comp: null, timer: null, unread: 0 };
+    open: null, openId: "", openErr: "", el: null, comp: null, timer: null, unread: 0, mine: false, alerts: false, news: [], newsOf: {} };
   const FOLDERS = [["inbox", "Inbox", "inbox"], ["starred", "Starred", "star"], ["sent", "Sent", "send"], ["drafts", "Drafts", "draft"], ["all", "All mail", "mail"], ["trash", "Trash", "trash"]];
   const P = {
     inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
@@ -52,21 +53,40 @@
   async function init(o) {
     Object.assign(I, { call: o.call, onUnread: o.onUnread || null, connect: o.connect || null, openStudent: o.openStudent || null, admin: !!o.isAdmin, askFn: o.ask || null, promptFn: o.prompt || null });
     if (I.started) return; I.started = true;
-    await loadBoxes();
+    await loadBoxes(); if (I.el) mount(I.el);
     I.timer = setInterval(() => { if (document.visibilityState === "visible") { loadBoxes(); if (I.el && I.folder === "inbox" && !I.loading) loadList(false, true); } }, 120000);
   }
   async function loadBoxes() {
     try {
       const r = await I.call("boxes", null, "GET");
       I.boxes = r.boxes || []; I.me = r.me; I.canConnect = !!r.can_connect_mine; I.err = "";
-      if (!I.box || !curBox()) { const first = I.boxes.find(b => b.can_read) || I.boxes[0]; I.box = first ? first.key : ""; }
+      if (!I.box || !curBox()) { const first = (I.mine && I.boxes.find(b => b.key === "mine" && b.can_read)) || I.boxes.find(b => b.can_read) || I.boxes[0]; I.box = first ? first.key : ""; }
     } catch (e) { I.err = e.message; I.boxes = I.boxes || []; }
     I.unread = I.boxes.reduce((t, b) => t + (+b.unread || 0), 0);
+    if (I.alerts) loadNews();
     if (I.onUnread) try { I.onUnread(I.unread); } catch (e) {}
     if (I.el) renderNav();
   }
+  // Unread email of the last 3 days in each mailbox this person can read. Asked again only when a mailbox's unread count changes.
+  async function loadNews() {
+    for (const b of I.boxes || []) {
+      const k = b.key; if (!b.can_read || b.error) { I.news = I.news.filter(x => x.box !== k); continue; }
+      if (!(+b.unread)) { if (I.newsOf[k]) { I.newsOf[k] = 0; I.news = I.news.filter(x => x.box !== k); } continue; }
+      if (I.newsOf[k] === b.unread) continue;
+      try { const r = await I.call("list", { box: k, folder: "inbox", q: "is:unread newer_than:3d" }); I.newsOf[k] = b.unread;
+        I.news = I.news.filter(x => x.box !== k).concat((r.threads || []).filter(t => t.unread).map(t => ({ box: k, label: b.label, id: t.id, who: t.who, subject: t.subject, date: t.date }))); } catch (e) {}
+    }
+    if (I.onUnread) try { I.onUnread(I.unread); } catch (e) {}
+  }
+  async function open(box, id) {
+    if (!(I.boxes || []).some(b => b.key === box)) return;
+    const change = I.box !== box || I.folder !== "inbox" || I.q; I.box = box; I.folder = "inbox"; I.q = "";
+    if (change) { I.threads = []; I.next = null; } I.openId = id; I.open = null; I.comp = null;
+    if (!I.el) return; render(); const r = openThread(id); if (change || !I.threads.length) loadList(); await r;
+  }
   function mount(el) {
-    I.el = el; render();
+    I.el = el; if (!I.started) { el.innerHTML = `<div class="ibx"><div class="ibx-empty"><p>Loading…</p></div></div>`; return; }   // opened before init: init draws it
+    render();
     if (!I.boxes) loadBoxes().then(() => { render(); if (curBox() && curBox().can_read) loadList(); });
     else if (curBox() && curBox().can_read && !I.threads.length) loadList();
   }
@@ -143,7 +163,7 @@
       const r = await I.call("thread", { box: I.box, id });
       if (I.openId !== id) return;
       I.open = r;
-      const t = I.threads.find(x => x.id === id); if (t && t.unread) { t.unread = false; const b = curBox(); if (b && b.unread && I.folder === "inbox" && b.can_modify) { b.unread--; I.unread = Math.max(0, I.unread - 1); if (I.onUnread) I.onUnread(I.unread); renderNav(); } }
+      const t = I.threads.find(x => x.id === id); if (t && t.unread) { t.unread = false; I.news = I.news.filter(x => x.id !== id); const b = curBox(); if (b && b.unread && I.folder === "inbox" && b.can_modify) { b.unread--; I.unread = Math.max(0, I.unread - 1); if (I.onUnread) I.onUnread(I.unread); renderNav(); } }
     } catch (e) { I.openErr = e.message; }
     renderRead(); renderList();
   }
@@ -361,5 +381,6 @@
     }
   }
 
-  window.CalaceInbox = { init, mount, unmount, unread: () => I.unread, refresh: loadBoxes };
+  window.CalaceInbox = { init, mount, unmount, unread: () => I.unread, refresh: loadBoxes, open, news: () => I.news,
+    startMine(on) { I.mine = !!on; }, alerts(on) { if (I.alerts === !!on) return; I.alerts = !!on; if (on && I.boxes) loadNews(); if (!on) { I.news = []; I.newsOf = {}; } } };
 })();

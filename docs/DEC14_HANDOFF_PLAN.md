@@ -110,3 +110,14 @@ Switch: Staff & permissions > New features > **Instructors & CDPH reviewers** (O
 - **Members**: with the switch On, the Members card leaves Student Management; Attendance has a link to add or remove a class member by hand.
 - **Zoom card**: classroom (LMS v2, still hidden) > Attendance > Theory opens Attendance on that class and clinical group.
 - **Left open**: office staff still have Student Management (the handoff says admin-only); office staff can still correct grades until part 7 (Academic Records).
+
+## Look and messages: how it was built (part 9)
+
+Switch: Staff & permissions > New features > **Look and messages** (`settings.features.messages`: Off / Admins only / On). Admins only = admins, and students whose email belongs to an admin. While Off, everyone sees the old pages.
+
+- **Database** (`20261217000001_messages.sql`): `files` on `chat_messages`, `chat_history` and `chat_reports`; private bucket `chat-files` (10 MB; photos, PDF, Word, Excel, PowerPoint, text). A file opens only for people who can open a conversation it was sent in. Unsending or removing the message closes it (the stored file isn't erased); staff can still open a reported message's files until the report is handled. `chat_send_files` sends and forwards. `student_look` tells the `student` function to send `look: true`.
+- **Chat** (`chat.js`): paperclip, paste or drag, up to 5 at a time. Photos are made smaller (2000 px) and saved again, which drops location details. Search finds people by role too ("instructor", "admin"); students only find classmates that way.
+- **Students** (`student.js`, `body.nl`): side menu on computers, menu drawer on phones, no Chat tab (the corner bubble is the Chat), Inbox / Sent, and the bell: payments due within 7 days or past due, payment requests, quizzes due within 7 days or past due, announcements, released 283B, new school email. What was seen is remembered per browser.
+- **Staff** (`app.js`, `mw-` names): Inbox and Chat on one page, half and half, each with Minimize / Maximize / Restore. Inbox starts in the person's own work email when it's connected; the school mailbox still needs School inbox access. The Messages button next to $ lists unread chats and unread email of the last 3 days and opens the exact one. Group chats count as unread only after the person has opened that group once (as before).
+- **Functions changed**: `student` (look), `inbox` (`theirs` / `mine` on the student's list).
+- **Not built**: voice and video calls (the handoff's own version is simulated; real calls need a paid service).

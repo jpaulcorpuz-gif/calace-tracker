@@ -391,7 +391,7 @@ async function sList(req: Request) {
     const last = ms[ms.length - 1], from = people(hdr(last, "From"))[0];
     const lastIn = [...ms].reverse().find(m => people(hdr(m, "From"))[0]?.email !== st.email);
     return { id: t.id, subject: hdr(ms[0], "Subject") || "(no subject)", who: from?.email === st.email ? "You" : (from?.name || "CAL ACE"), snippet: last.snippet ?? "", date: when(last), count: ms.length,
-      unread: !!lastIn && (!seen || when(lastIn) > seen) };
+      unread: !!lastIn && (!seen || when(lastIn) > seen), theirs: !!lastIn, mine: ms.some(m => people(hdr(m, "From"))[0]?.email === st.email) };   // theirs / mine: the Inbox and Sent lists
   }));
   return json(req, { threads: items.filter(Boolean), school: b.account });
 }

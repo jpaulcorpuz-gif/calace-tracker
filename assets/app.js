@@ -81,6 +81,8 @@ function isAdmin() { return !!(S.me && S.me.role === "admin"); }
    (Staff & permissions > New features). The database keeps the same rules (migration 20261216000005). */
 function isInstructor() { return !!(S.me && S.me.role === "instructor"); }
 function rolesOn() { return ((S.settings || {}).features || {}).roles === "on"; }
+// Look and messages (Dec 14 handoff, part 9): Inbox and Chat on one page, chat and email alerts. Off, Admins only or On.
+function messagesOn() { const v = ((S.settings || {}).features || {}).messages; return v === "on" || (v === "admins" && isAdmin()); }
 const INSTRUCTOR_PAGES = ["attendance", "materials", "grades", "members", "workspace", "chat", "inbox"];
 function canManage() { return can("training", 2) && !isInstructor(); }   // scores, members, materials and Zoom setup: office and admins
 function can(area, level = 1) { if (!S.me) return false; if (isAdmin()) return true; if (isInstructor()) return area === "training" ? rolesOn() : area === "schedule" && level === 1; return num((S.me.permissions || {})[area]) >= level; }
@@ -657,6 +659,7 @@ function renderHeader() {
     lprogram: ["Program", "LMS v2 preview (admins only). The Library program's Learning Hub: the template every new classroom copies."],
     billing: ["Billing & Payments", "Student accounts, balances and due dates, every payment in one ledger, and payments waiting to be verified."],
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
+    ...(messagesOn() ? { chat: ["Inbox & Chat", "Your email and your chats, side by side."], inbox: ["Inbox & Chat", "Your email and your chats, side by side."] } : {}),
     timeclock: ["Time Clock", "Clock in and out, and see your hours. All times are California time."],
     schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
@@ -3799,8 +3802,9 @@ function renderLms() {
     ["grades", "Grades", "Gradebook and attempts", "award", pageAllowed("grades") ? "grades" : null],
     isInstructor() ? ["workspace", "Schedule & Records", "Program Schedule and E276C records to sign", "sliders", "workspace"] : ["workspace", "Academic Workspace", "Setup, schedule, CDPH records", "sliders", pageAllowed("workspace") ? "workspace" : null, "Staff only"],
     ...(isInstructor() ? [] : [["portal", "Announcements", "School and cohort updates, and the student dashboard link", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} ${nAnn === 1 ? "announcement" : "announcements"} showing` : ""]]),
+    ...(messagesOn() && pageAllowed("inbox") ? [["inbox", "Inbox & Chat", "Your email and your chats, side by side", "inbox", "inbox", [S.chatUnread ? `${S.chatUnread} unread chat` : "", S.inboxUnread ? `${S.inboxUnread} unread email` : ""].filter(Boolean).join(" · ")]] : [
     ["chat", "Chat", "Groups, direct messages, support", "chat", pageAllowed("chat") ? "chat" : null, S.chatUnread ? `${S.chatUnread} unread` : ""],
-    ["inbox", "Inbox", "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""],
+    ["inbox", "Inbox", "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""]]),
     ...(pageAllowed("library") ? [["classrooms", "Library & Classrooms", "LMS v2 preview: programs and cohort classrooms", "folder", "library", "Admins only"]] : []),
   ];
   const card = ([k, t, d, ic, page, live]) => page
@@ -8624,12 +8628,13 @@ function wireBillCeu(w) {
 const BASE_TITLE = document.title;
 function startChat() {
   if (!window.CalaceChat) return;
-  CalaceChat.init({ sb, teacher: isInstructor(), onUnread: n => { S.chatUnread = n; lmsBadge(); } });
+  CalaceChat.init({ sb, teacher: isInstructor(), onUnread: n => { S.chatUnread = n; lmsBadge(); msgAlerts(); } });
   startDock();
 }
 /* The chat box in the bottom right corner (CalaceChat.dock): the same Chat as Student Management > Chat, on every other page. */
 let dock = null;
-function startDock() { if (!dock) { dock = CalaceChat.dock($("chat-dock"), { toast, openFull: () => { S.page = "chat"; render(); } }); dock.show(S.page !== "chat"); } }
+function startDock() { if (!dock) { dock = CalaceChat.dock($("chat-dock"), { toast, openFull: () => { S.page = "chat"; if (messagesOn()) mwShow("chat"); render(); mwSee("chat"); } }); dock.show(!chatShown()); } }
+const chatShown = () => S.page === "chat" || (S.page === "inbox" && messagesOn());
 // The LMS menu item and the tab title count unread chat messages plus unread school email.
 function lmsBadge() {
   // Sidebar badge and tab title count chat only: the shared mailbox keeps a large unread backlog in Gmail, which
@@ -8650,27 +8655,72 @@ async function inboxCall(path, body, method) {
 }
 function startInbox() {
   if (!window.CalaceInbox) return;
-  CalaceInbox.init({ call: inboxCall, onUnread: n => { S.inboxUnread = n; lmsBadge(); }, connect: p => { try { sessionStorage.setItem("calace.afterGoogle", "inbox"); } catch (e) {} connectDrive(p); }, openStudent: id => { if (S.students.some(x => x.id === id)) openDrawer(id); else toast("That student isn't in the tracker's list."); },
+  CalaceInbox.startMine(messagesOn()); CalaceInbox.alerts(messagesOn());
+  CalaceInbox.init({ call: inboxCall, onUnread: n => { S.inboxUnread = n; lmsBadge(); msgAlerts(); }, connect: p => { try { sessionStorage.setItem("calace.afterGoogle", "inbox"); } catch (e) {} connectDrive(p); }, openStudent: id => { if (S.students.some(x => x.id === id)) openDrawer(id); else toast("That student isn't in the tracker's list."); },
     isAdmin: isAdmin(), ask: askConfirm, prompt: askText }).catch(() => {});
 }
 function renderInbox() {
-  const w = $("wrap"); if (!w || S.page !== "inbox") return;
+  const w = $("wrap"); if (!w || S.page !== "inbox") return; if (messagesOn()) return renderWorkspace();
   if (!window.CalaceInbox) { w.innerHTML = `<div class="empty"><h3>Inbox didn't load</h3><p>Reload the page and try again.</p></div>`; return; }
   if (S.inboxOn && $("inbox-host")) return;
   w.innerHTML = `<div class="inbox-page" id="inbox-host"></div>`;
   CalaceInbox.mount($("inbox-host")); S.inboxOn = true;
 }
 function renderChat() {
-  const w = $("wrap"); if (!w || S.page !== "chat") return;
+  const w = $("wrap"); if (!w || S.page !== "chat") return; if (messagesOn()) return renderWorkspace();
   if (!window.CalaceChat) { w.innerHTML = `<div class="empty"><h3>Chat didn't load</h3><p>Reload the page and try again.</p></div>`; return; }
   if (S.chatOn && $("chat-host")) return;   // already showing: Chat keeps itself up to date
   w.innerHTML = `<div class="chat-page" id="chat-host"></div>`;
   CalaceChat.mount($("chat-host")); S.chatOn = true;
 }
+/* Inbox and Chat side by side. Half and half to start; each half can be minimized, maximized and put back. */
+const MW = { min: { inbox: false, chat: false }, max: "", ro: null };
+const MW_NAME = { inbox: "Inbox", chat: "Chat" };
+function mwShow(k) { MW.min[k] = false; if (MW.max && MW.max !== k) MW.max = ""; }   // asked for this half: make sure it's visible
+function renderWorkspace() {
+  const w = $("wrap");
+  if (!$("mw")) {
+    if (S.chatOn && window.CalaceChat) CalaceChat.unmount(); if (S.inboxOn && window.CalaceInbox) CalaceInbox.unmount();
+    const btn = (k, a, l, p) => `<button type="button" class="mw-b" data-mw="${a}" data-k="${k}" aria-label="${l} ${MW_NAME[k]}" title="${l}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg></button>`;
+    const part = (k, ic) => `<section class="mw-p" id="mw-${k}" aria-label="${MW_NAME[k]}"><header class="mw-h">${icon(ic)}<b>${MW_NAME[k]}</b><span class="mw-n" id="mw-n-${k}" hidden></span>
+        ${btn(k, "min", "Minimize", '<path d="M6 18h12"/>')}${btn(k, "max", "Maximize", '<rect x="5" y="5" width="14" height="14" rx="2"/>')}${btn(k, "restore", "Restore", '<rect x="4.5" y="8.5" width="11" height="11" rx="2"/><path d="M8.5 5.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1"/>')}</header>
+      <div class="mw-host" id="${k}-host"></div></section>`;
+    w.innerHTML = `<div class="mw" id="mw">${part("inbox", "inbox")}${part("chat", "chat")}</div>`;
+    w.querySelectorAll("[data-mw]").forEach(b => b.onclick = () => { const k = b.dataset.k, a = b.dataset.mw;
+      if (a === "min") { MW.min[k] = true; if (MW.max === k) MW.max = ""; } else if (a === "max") { MW.max = k; MW.min[k] = false; } else { MW.min[k] = false; MW.max = ""; }
+      mwLayout(); const f = document.querySelector(`#mw-${k} .mw-b:not([hidden])`); if (f) f.focus(); });
+    if (window.CalaceInbox) { CalaceInbox.mount($("inbox-host")); S.inboxOn = true; } else $("inbox-host").innerHTML = `<div class="empty"><h3>Inbox didn't load</h3><p>Reload the page and try again.</p></div>`;
+    if (window.CalaceChat) { CalaceChat.mount($("chat-host"), true); S.chatOn = true; } else $("chat-host").innerHTML = `<div class="empty"><h3>Chat didn't load</h3><p>Reload the page and try again.</p></div>`;
+    // Each half lays itself out by its own width, not the window's.
+    if (MW.ro) MW.ro.disconnect();
+    MW.ro = new ResizeObserver(es => es.forEach(e => { const chat = e.target.id === "chat-host", slim = e.contentRect.width < (chat ? 680 : 860); e.target.classList.toggle("slim", slim); if (chat && e.contentRect.width && window.CalaceChat) CalaceChat.narrow(slim); }));
+    MW.ro.observe($("inbox-host")); MW.ro.observe($("chat-host"));
+  }
+  mwLayout(); mwCounts();
+}
+function mwLayout() {
+  if (!$("mw")) return;
+  for (const k of ["inbox", "chat"]) {
+    const other = k === "inbox" ? "chat" : "inbox", small = MW.min[k] || MW.max === other, big = !small && (MW.max === k || MW.min[other]), el = $("mw-" + k);
+    el.classList.toggle("is-min", small); el.classList.toggle("is-max", big); $(k + "-host").inert = small;
+    el.querySelector('[data-mw="min"]').hidden = small; el.querySelector('[data-mw="max"]').hidden = small || MW.max === k; el.querySelector('[data-mw="restore"]').hidden = !(small || MW.max === k);
+  }
+}
+function mwCounts() { for (const [k, n] of [["inbox", S.inboxUnread], ["chat", S.chatUnread]]) { const e = $("mw-n-" + k); if (e) { e.hidden = !n; e.textContent = n > 99 ? "99+" : n || ""; e.title = n + " unread"; } } }
+// On a phone the halves are one above the other: bring the one that was asked for into view.
+function mwSee(k) { const e = $("mw-" + k); if (e && innerWidth <= 900) requestAnimationFrame(() => e.scrollIntoView({ block: "start" })); }
+function msgAlerts() { mwCounts(); if (messagesOn()) refreshNotif(); }
+// From the bell: the exact chat or email.
+function openChatAlert(id) { closeDrawer(); S.page = "chat"; mwShow("chat"); render(); mwSee("chat"); if (window.CalaceChat) CalaceChat.openChat(id); }
+function openMailAlert(box, id) { closeDrawer(); S.page = "inbox"; mwShow("inbox"); render(); mwSee("inbox"); if (window.CalaceInbox) CalaceInbox.open(box, id); }
 function renderMain() {
-  if (dock) dock.show(S.page !== "chat");   // the full page replaces the corner box
-  if (S.page !== "chat" && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (dock) dock.show(!chatShown());   // the full page replaces the corner box
+  if (window.CalaceInbox) { CalaceInbox.startMine(messagesOn()); CalaceInbox.alerts(messagesOn()); }
+  if ($("mw") && !(messagesOn() && (S.page === "chat" || S.page === "inbox"))) {   // leaving the side-by-side page
+    if (S.chatOn) CalaceChat.unmount(); if (S.inboxOn) CalaceInbox.unmount(); S.chatOn = S.inboxOn = false; if (MW.ro) MW.ro.disconnect(); $("mw").remove();
+  }
+  if (!chatShown() && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
+  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   refreshNotif();
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
@@ -9240,7 +9290,7 @@ function ntProgItem(r) {
 function ntSeenKey() { return "strmera.notifSeen." + ((S.me && S.me.email) || ""); }
 function ntSeen() {
   let v = null; try { v = JSON.parse(localStorage.getItem(ntSeenKey()) || "null"); } catch (e) {}
-  if (!v) { const d = new Date(Date.now() - 3 * 864e5).toISOString(); v = { pay: d, doc: d }; try { localStorage.setItem(ntSeenKey(), JSON.stringify(v)); } catch (e) {} }   // first time: the last 3 days count as new
+  if (!v) { const d = new Date(Date.now() - 3 * 864e5).toISOString(); v = { pay: d, doc: d, msg: d }; try { localStorage.setItem(ntSeenKey(), JSON.stringify(v)); } catch (e) {} }   // first time: the last 3 days count as new
   return v;
 }
 function ntMarkSeen(kind) { const v = ntSeen(); v[kind] = new Date().toISOString(); try { localStorage.setItem(ntSeenKey(), JSON.stringify(v)); } catch (e) {} }
@@ -9249,6 +9299,11 @@ function ntItems(kind) {
   const since = new Date(Date.now() - 30 * 864e5).toISOString(), stu = id => S.students.find(x => x.id === id), me = String(S.me.email || "").toLowerCase();
   const fromStudent = f => /^Student:/i.test(f.uploaded_by || "") && String(f.uploaded_at || "") >= since && stu(f.student_id);
   let out = [];
+  if (kind === "msg") {   // unread chats (they clear when read) and new email
+    return (window.CalaceChat ? CalaceChat.list() : []).map(c => ({ id: "c" + c.id, at: c.last_at, chat: c.id, name: c.title || "Chat", title: (c.last_sender && c.kind !== "dm" ? String(c.last_sender).split(" ")[0] + ": " : "") + (c.last_text || "New message"), sub: `${c.unread} unread in Chat`, wait: true }))
+      .concat((window.CalaceInbox ? CalaceInbox.news() : []).map(m => ({ id: "m" + m.id, at: m.date, mail: m.id, box: m.box, name: m.who || "Email", title: m.subject, sub: m.box === "mine" ? "Your work email" : m.label || "School email" })))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
+  }
   if (kind === "pay") {
     out = S.payAll.filter(p => (p.status === "confirmed" || p.status === "pending") && String(p.created_at || "") >= since && stu(p.student_id)
         && !/^project1/i.test(p.created_by || "") && String(p.created_by || "").toLowerCase() !== me)
@@ -9269,33 +9324,35 @@ function ntAgo(iso) {
   if (m < 1) return "just now"; if (m < 60) return m + " min ago"; const h = Math.round(m / 60); if (h < 24) return h + " h ago";
   const d = Math.round(h / 24); return d === 1 ? "yesterday" : d < 7 ? d + " days ago" : fmtDate(String(iso).slice(0, 10));
 }
-function ntAllowed(kind) { return kind === "pay" ? can("payments") || can("overview") : can("cna"); }
+function ntAllowed(kind) { if (kind === "msg") return messagesOn() && pageAllowed("chat"); return kind === "pay" ? can("payments") || can("overview") : can("cna"); }
 function refreshNotif() {
   const box = $("notif"); if (!box) return;
   if (!S.loaded || !S.me) { box.hidden = true; return; }
-  const seen = ntSeen(), kinds = [["pay", "dollar", "Payments"], ["doc", "file", "Student uploads"]].filter(([k]) => ntAllowed(k));
+  const seen = ntSeen(), kinds = [["msg", "chat", "Messages"], ["pay", "dollar", "Payments"], ["doc", "file", "Student uploads"]].filter(([k]) => ntAllowed(k));
   box.hidden = !kinds.length;
   box.innerHTML = kinds.map(([k, ic, label]) => {
-    const n = ntItems(k).filter(x => x.wait || String(x.at) > seen[k]).length;
+    const n = ntItems(k).filter(x => x.wait || String(x.at) > (seen[k] || "")).length;
     return `<button type="button" class="nt-btn nt-${k}${n ? " on" : ""}" data-nt="${k}" aria-haspopup="dialog" aria-expanded="${NT.open === k}" aria-label="${label}${n ? `: ${n} new${k === "doc" ? " or waiting for review" : ""}` : ""}" title="${label}">${icon(ic)}${n ? `<span class="nt-ct">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
   }).join("");
   box.querySelectorAll("[data-nt]").forEach(b => b.onclick = e => { e.stopPropagation(); NT.open === b.dataset.nt ? ntClose() : ntOpen(b.dataset.nt); });
   if (NT.open) ntPanel();
 }
-function ntOpen(kind) { NT.open = kind; NT.seenBefore = ntSeen()[kind]; ntMarkSeen(kind); refreshNotif(); }
+function ntOpen(kind) { NT.open = kind; NT.seenBefore = ntSeen()[kind] || ""; ntMarkSeen(kind); refreshNotif(); }
 function ntClose() { NT.open = null; const p = $("nt-pop"); if (p) p.remove(); refreshNotif(); }
 function ntPanel() {
   const btn = document.querySelector(`[data-nt="${NT.open}"]`); if (!btn) return;
   let pop = $("nt-pop"); if (!pop) { pop = document.createElement("div"); pop.id = "nt-pop"; pop.className = "nt-pop"; pop.setAttribute("role", "dialog"); document.body.appendChild(pop); }
-  const kind = NT.open, items = ntItems(kind), title = kind === "pay" ? "Payments" : "Student uploads";
+  const kind = NT.open, items = ntItems(kind), title = kind === "msg" ? "Messages" : kind === "pay" ? "Payments" : "Student uploads";
   pop.setAttribute("aria-label", title);
-  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "pay" ? "dollar" : "file")}${title}</b><span>${kind === "doc" && items.some(x => x.wait) ? items.filter(x => x.wait).length + " to review" : "Last 30 days"}</span></div>
-    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.s ? `data-ntstu="${x.s.id}"` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
+  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "msg" ? "chat" : kind === "pay" ? "dollar" : "file")}${title}</b><span>${kind === "doc" && items.some(x => x.wait) ? items.filter(x => x.wait).length + " to review" : kind === "msg" ? "Unread chats and email" : "Last 30 days"}</span></div>
+    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${x.chat || String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.chat ? `data-ntchat="${x.chat}"` : x.mail ? `data-ntmail="${esc(x.mail)}" data-ntbox="${esc(x.box)}"` : x.s ? `data-ntstu="${x.s.id}"` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
       <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s ? x.s.first_name + " " + x.s.last_name : x.name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
-      : `<p class="nt-empty">${kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
+      : `<p class="nt-empty">${kind === "msg" ? "No unread chats or new email." : kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
   const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
   pop.style.width = w + "px"; pop.style.top = (r.bottom + 8) + "px"; pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
   pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = b.dataset.ntstu, k = NT.open; ntClose(); openDrawer(id, k === "doc" ? "docs" : "pay"); });   // ids are uuids: keep them as text
+  pop.querySelectorAll("[data-ntchat]").forEach(b => b.onclick = () => { ntClose(); openChatAlert(+b.dataset.ntchat); });
+  pop.querySelectorAll("[data-ntmail]").forEach(b => b.onclick = () => { const x = b.dataset.ntbox, m = b.dataset.ntmail; ntClose(); openMailAlert(x, m); });
   // RNA / HHA / CEU: open that program's list, searched for the person's name.
   pop.querySelectorAll("[data-ntprog]").forEach(b => b.onclick = () => { const o = b.dataset.ntprog, n = b.dataset.ntname; ntClose(); closeDrawer(); S.page = "other"; S.other = o; S.q = n; $("q").value = n; try { localStorage.setItem("calace.program", "o:" + o); } catch (err) {} render(); });
 }
@@ -9914,7 +9971,7 @@ async function start(session) {
     render(); subscribe(); if (!isInstructor()) { loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); } if (!isInstructor() || rolesOn()) { startChat(); startInbox(); } if (window.CalaceTime) CalaceTime.start(); if (window.CalaceShifts) CalaceShifts.start();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
-      try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
+      try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if ($("mw")) CalaceInbox.mount($("inbox-host")); else if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
       catch (e) { toast("Google Cloud didn't connect: " + e.message); }
     } else if (google) toast(google.error === "access_denied" ? "Google Cloud connection was cancelled." : "Google Cloud didn't connect: " + google.error);
     if (!isInstructor()) loadDriveStatus();

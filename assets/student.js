@@ -25,6 +25,8 @@
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.6"/>',
+    menu: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    bell: '<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.5l3.5 2"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     up: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
@@ -64,7 +66,7 @@
   // ---------------------------------------------------------------- sign in
   function signIn(msg) {
     try { sessionStorage.removeItem("calace.staffView"); } catch (_) {}
-    $("who").hidden = true; $("signout").hidden = true;
+    $("who").hidden = true; $("signout").hidden = true; lookOff();
     app.innerHTML = `<section class="auth"><div class="auth-card card">
       <img src="${BASE}brand/emblem.png" alt="" width="56" height="56" class="auth-logo">
       <h1>Welcome to your student dashboard</h1>
@@ -136,25 +138,106 @@
     catch (e) { if (e.status === 401) { await sb.auth.signOut(); return signIn("Please sign in again."); } if (e.status === 404) { await sb.auth.signOut(); return signIn(e.message); }
       app.innerHTML = `<div class="boot">${esc(e.message)} <button class="btn ghost sm" onclick="location.reload()">Try again</button></div>`; return; }
     $("who").hidden = false; $("who").textContent = DATA.student.first_name + " " + DATA.student.last_name; $("signout").hidden = false;
-    const want = TAB; layout(); startChat(); mailCount(); loadRoom().then(() => { if (want === "room" && ROOM) go("room"); });
+    const want = TAB; layout(); startChat(); if (newLook()) { mailCount().then(bell); bellBill(); if (want === "chat") openChat(); } else mailCount(); loadRoom().then(() => { if (want === "room" && ROOM) go("room"); });
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
   const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["room", "My Classroom", "grad"], ["chat", "Chat", "chat"], ["inbox", "Inbox", "mail"]];
   function layout() {
     if (CHAT.on && window.CalaceChat) { CalaceChat.unmount(); CHAT.on = false; }
     // Withdrawn or dropped students don't get the Attendance, LMS or Chat tabs.
-    const tabs = TABS.filter(([k]) => ((k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn)) && (k !== "room" || ROOM));
+    const nl = newLook(), tabs = TABS.filter(([k]) => !(nl && k === "chat") && ((k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn)) && (k !== "room" || ROOM));
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     if (CHAT.dock) CHAT.dock.show(TAB !== "chat");   // the full page replaces the corner box
     const unread = (DATA.announcements || []).length;
     const sv = staffView();
+    if (nl) return sideLayout(tabs, unread, sv);
     app.innerHTML = (sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : "") + `<div class="shell"><nav class="nav" aria-label="Dashboard">${tabs.map(([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "chat" && CHAT.n ? `<i class="dot">${CHAT.n}</i>` : k === "inbox" && MAIL.n ? `<i class="dot">${MAIL.n}</i>` : ""}</button>`).join("")}</nav>
       <section class="pane" id="pane"></section></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => go(b.dataset.tab));
-    ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, room, chat, inbox })[TAB]();
+    showTab();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
-  function go(t) { TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  const showTab = () => { ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, room, chat, inbox })[TAB](); };
+
+  // ---------------------------------------------------------------- the new menu and bell (Look and messages). Only when the student function sends look: true.
+  const newLook = () => !!(DATA && DATA.look === true);
+  const SIDE = [["", ["home", "inbox"]], ["My class", ["calendar", "attendance", "lms", "room", "clinical"]], ["My account", ["payments", "requirements", "announcements", "profile"]]];
+  const phone = matchMedia("(max-width:860px)");
+  function sideLayout(tabs, unread, sv) {
+    document.body.classList.add("nl"); topButtons();
+    const by = new Map(tabs.map(t => [t[0], t]));
+    const btn = ([k, l, ic]) => `<button type="button" data-tab="${k}" aria-current="${TAB === k}">${svg(ic)}<span>${l}</span>${k === "announcements" && unread ? `<i class="dot">${unread}</i>` : k === "inbox" && MAIL.n ? `<i class="dot">${MAIL.n}</i>` : ""}</button>`;
+    app.innerHTML = `<div class="shell"><div class="side-back" id="side-back"></div><nav class="nav" id="side" aria-label="Dashboard"><div class="side-top"><b>${esc(DATA.student.first_name + " " + DATA.student.last_name)}</b><button type="button" class="top-ib" id="side-x" aria-label="Close menu">${svg("x")}</button></div>
+      ${SIDE.map(([g, ks]) => { const l = ks.map(k => by.get(k)).filter(Boolean); return l.length ? (g ? `<p class="side-g">${g}</p>` : "") + l.map(btn).join("") : ""; }).join("")}</nav>
+      <div class="side-main">${sv ? `<p class="staff-view">Staff view (${esc(sv)}): you're seeing ${esc(DATA.student.first_name)}'s dashboard. Changes you make are saved to their record. Sign out when you're done.</p>` : ""}<section class="pane" id="pane"></section></div></div>`;
+    document.querySelectorAll("#side [data-tab]").forEach(b => b.onclick = () => { drawer(false); go(b.dataset.tab); });
+    $("side-x").onclick = () => drawer(false, true); $("side-back").onclick = () => drawer(false, true);
+    drawer(false); showTab(); bell();
+  }
+  function drawer(on, back) {
+    document.body.classList.toggle("side-open", on); const m = $("menu-btn"); if (m) m.setAttribute("aria-expanded", String(on));
+    if (on) { bellClose(); $("side-x").focus(); } else if (back && m) m.focus();
+  }
+  function topButtons() {
+    if ($("menu-btn")) return;
+    const m = document.createElement("button"); m.type = "button"; m.id = "menu-btn"; m.className = "top-ib"; m.setAttribute("aria-label", "Open menu"); m.setAttribute("aria-expanded", "false"); m.setAttribute("aria-controls", "side"); m.innerHTML = svg("menu");
+    m.onclick = () => drawer(true); document.querySelector(".top-in").prepend(m);
+    const b = document.createElement("button"); b.type = "button"; b.id = "bell"; b.className = "top-ib"; b.setAttribute("aria-haspopup", "dialog"); b.onclick = e => { e.stopPropagation(); BELL.open ? bellClose() : bellOpen(); };
+    $("signout").before(b);
+  }
+  function lookOff() { document.body.classList.remove("nl", "side-open"); bellClose(); ["menu-btn", "bell"].forEach(i => { const e = $(i); if (e) e.remove(); }); BELL.bill = null; }
+  // What needs the student's attention: their own billing dates, quizzes, announcements, released certificate and new school email.
+  const BELL = { open: false, bill: null, at: Date.now(), before: null };
+  const seenKey = () => "calace.student.bell." + DATA.student.email;
+  const bellSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(seenKey()) || "[]")); } catch (e) { return new Set(); } };
+  const dueWord = n => n < 0 ? "Past due" : n === 0 ? "Due today" : n === 1 ? "Due tomorrow" : `Due in ${n} days`;
+  function bellItems() {
+    const t = DATA.today, out = [], b = BELL.bill, add = (k, ic, title, sub, warn, act) => out.push({ k, ic, title, sub, warn, act });
+    if (DATA.cert_283b && DATA.cert_283b.released) add("cert:" + DATA.cert_283b.released_at, "grad", "Your 283B is ready", "Download your school-signed 283B", false, () => go("requirements"));
+    if (b) {
+      (b.schedule || []).filter(x => x.open > 0 && x.due && x.status !== "paid" && x.status !== "pending" && dayDiff(x.due, t) <= 7).forEach(x => { const late = x.due < t;
+        add(`pay:${x.key}:${x.due}:${late ? "late" : "soon"}`, "pay", `${x.label}: ${money2(x.open)}`, `${dueWord(dayDiff(x.due, t))} · ${shortDate(x.due)}`, late, () => { BTAB = "pay"; go("payments"); }); });
+      (b.links || []).forEach(l => add("link:" + l.url, "pay", "Payment request: " + money2(l.amount), l.description + (l.due_date ? " · due " + shortDate(l.due_date) : ""), !!l.due_date && l.due_date < t, () => { BTAB = "pay"; go("payments"); }));
+    }
+    (DATA.quizzes || []).filter(q => q.official == null && q.due_at && (q.overdue || Date.parse(q.due_at) - Date.now() < 7 * 864e5)).forEach(q =>
+      add(`quiz:${q.id}:${q.due_at}:${q.overdue ? "late" : "soon"}`, "quiz", q.title, (q.overdue ? "Past due · was due " : "Due ") + new Date(q.due_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), q.overdue, () => { LMSV = "quizzes"; go("lms"); }));
+    if (MAIL.n) add("mail:" + MAIL.n, "mail", MAIL.n === 1 ? "1 new email from CAL ACE" : `${MAIL.n} new emails from CAL ACE`, "Open your Inbox", false, () => { MAIL.box = "inbox"; MAIL.open = null; MAIL.openErr = ""; MAIL.writing = false; go("inbox"); });
+    (DATA.announcements || []).forEach(a => add("ann:" + a.id, "ann", a.title, "Announcement · " + shortDate(a.date), false, () => go("announcements")));
+    return out;
+  }
+  function bell() {
+    const b = $("bell"); if (!b || !DATA) return;
+    const seen = bellSeen(), n = bellItems().filter(x => !seen.has(x.k)).length;
+    b.innerHTML = svg("bell") + (n ? `<i class="dot">${n > 99 ? "99+" : n}</i>` : ""); b.setAttribute("aria-label", n ? `Notifications, ${n} new` : "Notifications"); b.setAttribute("aria-expanded", String(BELL.open));
+    if (BELL.open) bellPanel();
+  }
+  function bellOpen() {
+    BELL.open = true; BELL.before = bellSeen();
+    try { localStorage.setItem(seenKey(), JSON.stringify(bellItems().map(x => x.k))); } catch (e) {}   // only what's still listed, so it never grows
+    bell(); const p = $("bell-pop"), f = p && p.querySelector("button"); if (f) f.focus();
+  }
+  function bellClose() { if (!BELL.open) return; BELL.open = false; const p = $("bell-pop"); if (p) p.remove(); bell(); }
+  function bellPanel() {
+    let p = $("bell-pop"); if (!p) { p = document.createElement("div"); p.id = "bell-pop"; p.className = "bell-pop"; p.setAttribute("role", "dialog"); p.setAttribute("aria-label", "Notifications"); document.querySelector(".top-in").appendChild(p); }
+    const l = bellItems();
+    p.innerHTML = `<h2>Notifications</h2>${l.length ? l.map((x, i) => `<button type="button" class="bell-i${BELL.before.has(x.k) ? "" : " new"}${x.warn ? " warn" : ""}" data-i="${i}">${svg(x.ic)}<span><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`).join("") : `<p class="muted">Nothing needs your attention right now.</p>`}`;
+    p.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { bellClose(); l[+b.dataset.i].act(); });
+  }
+  async function bellBill() { try { BELL.bill = await bapi("account"); bell(); } catch (e) {} }
+  // Coming back to the page after a while: look again, without redrawing what the student is doing.
+  async function bellRefresh() {
+    if (!newLook() || document.visibilityState !== "visible" || Date.now() - BELL.at < 5 * 60e3) return; BELL.at = Date.now();
+    try { const d = await api("me"); if (!newLook()) return; ["announcements", "quizzes", "cert_283b", "today"].forEach(k => { DATA[k] = d[k]; }); } catch (e) { return; }
+    mailCount().then(bell); bellBill();
+  }
+  document.addEventListener("visibilitychange", bellRefresh); setInterval(bellRefresh, 60e3);
+  document.addEventListener("click", e => { if (BELL.open && !e.target.closest("#bell-pop")) bellClose(); });
+  document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (BELL.open) { bellClose(); $("bell").focus(); } else if (document.body.classList.contains("side-open")) drawer(false, true);
+    });
+  phone.addEventListener("change", () => { if (document.body.classList.contains("side-open")) drawer(false); });
+  function openChat() { if (staffView()) return toast("Chat is off in staff view."); if (CHAT.dock) CalaceChat.openDock(); else toast("Chat isn't available right now."); }
+
+  function go(t) { if (t === "chat" && newLook()) return openChat(); TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   const pane = html => { $("pane").innerHTML = html; $("pane").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go)); };
 
   // ---------------------------------------------------------------- chat (assets/chat.js, shared with the tracker)
@@ -170,7 +253,7 @@
       if (!d) { d = document.createElement("i"); d.className = "dot"; b.appendChild(d); } d.textContent = n;
     } });
     // The corner chat box, on every tab except Chat itself. Not in staff view, where Chat is off.
-    if (!sv && CalaceChat.dock) { const el = document.createElement("div"); document.body.appendChild(el); CHAT.dock = CalaceChat.dock(el, { toast, openFull: () => go("chat") }); CHAT.dock.show(TAB !== "chat"); }
+    if (!sv && CalaceChat.dock) { const el = document.createElement("div"); document.body.appendChild(el); CHAT.dock = CalaceChat.dock(el, { toast, openFull: newLook() ? null : () => go("chat") }); CHAT.dock.show(TAB !== "chat"); }
   }
   function chat() {
     pane(`<div class="chat-host" id="chat-host"></div>`);
@@ -181,11 +264,11 @@
   // ---------------------------------------------------------------- inbox: email between the student and the school mailbox
   // Students see only the emails the school exchanged with them. What they write lands in the school mailbox.
   const MAIL_API = CFG.supabaseUrl + "/functions/v1/inbox/";
-  const MAIL = { n: 0, list: null, err: "", open: null, openErr: "", writing: false, busy: false };
+  const MAIL = { n: 0, list: null, err: "", open: null, openErr: "", writing: false, busy: false, box: "inbox" };
   const mailDate = iso => { const d = new Date(iso), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }); };
   const mailLong = iso => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   function mailDot() {
-    const b = document.querySelector('.nav [data-tab="inbox"]'); if (!b) return;
+    bell(); const b = document.querySelector('.nav [data-tab="inbox"]'); if (!b) return;
     let d = b.querySelector(".dot"); if (!MAIL.n) { if (d) d.remove(); return; }
     if (!d) { d = document.createElement("i"); d.className = "dot"; b.appendChild(d); } d.textContent = MAIL.n;
   }
@@ -200,13 +283,17 @@
     if (MAIL.open || MAIL.openErr) return mailThread();
     if (MAIL.writing) return mailWrite();
     if (!MAIL.list) { pane(`<div class="card"><h2>Inbox</h2><p class="muted">Loading your email…</p></div>`); mailLoad(); return; }
+    // Sent has its own list in the new look: conversations the student has written in.
+    const nl = newLook(), sent = nl && MAIL.box === "sent", list = !nl ? MAIL.list : MAIL.list.filter(t => sent ? t.mine : t.theirs !== false);
     pane(`<div class="card"><div class="mail-head"><div><h2>Inbox</h2><p class="muted">Email between you and CAL ACE. Your messages go to the school office.</p></div>
         ${sv ? "" : `<button class="btn primary" type="button" id="mail-new">${svg("mail")}Write to CAL ACE</button>`}</div>
+      ${nl ? `<div class="seg2 mail-tabs" role="group" aria-label="Mailbox"><button type="button" data-mbox="inbox" aria-selected="${!sent}" aria-pressed="${!sent}">Inbox${MAIL.n ? ` (${MAIL.n})` : ""}</button><button type="button" data-mbox="sent" aria-selected="${sent}" aria-pressed="${sent}">Sent</button></div>` : ""}
       ${MAIL.err ? `<p class="err">${esc(MAIL.err)}</p>` : ""}
-      ${MAIL.list.length ? `<ul class="mail-list">${MAIL.list.map(t => `<li><button type="button" class="mail-row${t.unread ? " new" : ""}" data-mail="${esc(t.id)}">
-          <span class="mail-who">${esc(t.who)}${t.count > 1 ? ` <small>${t.count}</small>` : ""}</span><time>${esc(mailDate(t.date))}</time>
+      ${list.length ? `<ul class="mail-list">${list.map(t => `<li><button type="button" class="mail-row${t.unread ? " new" : ""}" data-mail="${esc(t.id)}">
+          <span class="mail-who">${esc(sent ? "To CAL ACE" : t.who)}${t.count > 1 ? ` <small>${t.count}</small>` : ""}</span><time>${esc(mailDate(t.date))}</time>
           <b class="mail-subj">${esc(t.subject)}</b><span class="mail-snip">${esc(unent(t.snippet))}</span></button></li>`).join("")}</ul>`
-        : !MAIL.err ? `<p class="muted mail-none">No emails with CAL ACE yet.</p>` : ""}</div>`);
+        : !MAIL.err ? `<p class="muted mail-none">${sent ? "You haven't sent CAL ACE an email yet." : "No emails with CAL ACE yet."}</p>` : ""}</div>`);
+    $("pane").querySelectorAll("[data-mbox]").forEach(b => b.onclick = () => { MAIL.box = b.dataset.mbox; inbox(); });
     const n = $("mail-new"); if (n) n.onclick = () => { MAIL.writing = true; inbox(); };
     $("pane").querySelectorAll("[data-mail]").forEach(b => b.onclick = () => mailOpen(b.dataset.mail));
   }

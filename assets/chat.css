@@ -155,3 +155,18 @@ body:has(#selbar:not([hidden])) .chat-dock{bottom:calc(84px + env(safe-area-inse
 .cd-host .chx-off{min-height:0}
 @media (max-width:560px){.chat-dock{right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px))}.cd-box{width:calc(100vw - 28px);height:calc(100vh - 110px);height:calc(100dvh - 110px)}.cd-fab{width:52px;height:52px}}
 @media print{.chat-dock{display:none}}
+/* photos and files */
+.chx-pics{display:grid;gap:4px;margin:2px 0 4px}.chx-pics.n2{grid-template-columns:1fr 1fr}
+.chx-pic{display:grid;place-items:center;min-width:120px;min-height:90px;border-radius:10px;overflow:hidden;background:rgba(127,127,127,.14);font-size:12px;text-decoration:none!important}
+.chx-pic img{display:block;width:100%;max-width:320px;max-height:280px;object-fit:cover}.chx-pics.n2 .chx-pic img{height:130px}
+.chx-file{display:flex;align-items:center;gap:8px;margin:2px 0 4px;padding:7px 10px;border:1px solid currentColor;border-radius:10px;text-decoration:none!important;word-break:break-word!important;font-weight:700}
+.chx-file small{display:block;font-weight:500;opacity:.8}.chx-file.off{border-style:dashed}
+.chx-tray{display:flex;flex-wrap:wrap;gap:6px;margin:0 4px 8px}.chx-tray p{flex-basis:100%;margin:0;color:var(--mt);font-size:12px}
+.chx-ta{display:flex;align-items:center;gap:8px;max-width:220px;padding:4px 4px 4px 6px;border:1px solid var(--bd);border-radius:10px;background:var(--bg2);font-size:12.5px}
+.chx-ta img{width:36px;height:36px;border-radius:7px;object-fit:cover}.chx-ta>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chx-ta small{display:block;color:var(--mt)}
+.chx-ta button{border:0;background:transparent;cursor:pointer;display:grid;place-items:center;width:28px;height:28px;border-radius:8px}.chx-ta button:hover{background:var(--bg)}
+.chx-main.drop{outline:3px dashed var(--a);outline-offset:-8px}
+.chat-dock.big .cd-box{width:min(760px,calc(100vw - 40px));height:calc(100vh - 120px);height:calc(100dvh - 120px)}
+@media (min-width:761px){.chat-dock.big .cd-host .chx{grid-template-columns:260px minmax(0,1fr)}.chat-dock.big .cd-host .chx-side{border-right:1px solid var(--bd)}
+  .chat-dock.big .cd-host .chx.has-open .chx-side{display:flex}.chat-dock.big .cd-host .chx:not(.has-open) .chx-main{display:flex}.chat-dock.big .cd-host .chx-back{display:none}.chat-dock.big .cd-host .chx-side{position:relative}}
+@media (max-width:760px){.chat-dock #cd-full{display:none}}
