@@ -5,7 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "", CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "", QUO_KEY = Deno.env.get("QUO_API_KEY") ?? "";
-const APP = "https://strmera.calacenursingacademy.com/", TZ = "America/Los_Angeles", PHONE = "(408) 256-1347";
+const APP = "https://www.calace.one/", TZ = "America/Los_Angeles", PHONE = "(408) 256-1347";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const reply = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
