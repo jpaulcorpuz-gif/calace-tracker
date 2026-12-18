@@ -158,7 +158,8 @@ main{flex:1}
 /* requirement uploads */
 .req{align-items:center}
 .req .req-b{flex:1;display:flex;flex-direction:column;min-width:0}
-.up-btn{flex:none;cursor:pointer;white-space:nowrap}
+.up-btn,.pdf-btn{flex:none;cursor:pointer;white-space:nowrap}
+.pdf-btn .ic{width:16px;height:16px}
 .up-btn .ic{width:16px;height:16px}
 .up-btn.busy{pointer-events:none;opacity:.6}
 @media (max-width:520px){.req{flex-wrap:wrap}.up-btn{margin-left:38px}}

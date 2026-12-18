@@ -700,11 +700,19 @@
     return `<div class="req${cls}"><span class="st-ic">${st === "pending" ? svg("clock") : st === "rejected" ? "!" : st === "cleared" ? svg("check") : ""}</span><span class="req-b"><b>${esc(title)} <span class="pill ${p[0]}">${p[1]}</span></b>${body}</span>${acts ? `<div class="req-acts">${acts}</div>` : ""}</div>`;
   }
   const viewBtn = (key, label) => `<button type="button" class="btn ghost sm" data-view="${key}" aria-label="View file: ${esc(label)}">View file</button>`;
+  // 283B and Onboarding letter are filled in and signed on pdfFiller: a button opens it, and there's nothing to upload.
+  const PDFF = ["form_283b", "onboarding"];
+  function pdfBtn(r, todo) {
+    const p = PDFF.includes(r.key) && pdfLinks()[r.key];
+    return p && p[1] && todo ? `<a class="btn primary sm pdf-btn" href="${esc(p[1])}" target="_blank" rel="noopener">${svg("link")}<span>${esc(p[0])}</span></a>` : "";
+  }
+  function pdfLinks() { return { form_283b: ["Fill in on pdfFiller", "https://pdf.ac/mWRl_3np"], onboarding: ["Sign on pdfFiller", DATA.onboarding_link || ""] }; }
   function newReqRow(r, links) {
-    const st = reqState(r), link = links[r.key];
+    const st = reqState(r), link = PDFF.includes(r.key) ? null : links[r.key];
+    if (PDFF.includes(r.key)) r = { ...r, upload: false };
     const note = st === "pending" ? "We received it. Our staff is reviewing it." : st === "rejected" ? "Please upload a new copy. " + (r.review_note || "") : st === "cleared" ? (r.file ? "On file: " + r.file + "." : "Nothing more to do here.") + (r.upload ? " A new copy goes back to review." : "") : r.help;
     return reqRow(st, r.label, `<small>${esc(note)}</small>${(st === "none" || st === "rejected") && link ? `<a href="${link[1]}" target="_blank" rel="noopener">${esc(link[0])} ›</a>` : ""}`,
-      (r.view ? viewBtn(r.key, r.label) : "") + (r.upload ? `<label class="btn ${st === "none" || st === "rejected" ? "primary" : "ghost"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""));
+      (r.view ? viewBtn(r.key, r.label) : "") + pdfBtn(r, st === "none" || st === "rejected") + (r.upload ? `<label class="btn ${st === "none" || st === "rejected" ? "primary" : "ghost"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""));
   }
   // The copy the school signs: the student can never replace it. It opens with the "Your 283B" card once it's released.
   function schoolRow(cb) {
@@ -777,8 +785,8 @@
         <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.${ru ? " Each item is cleared after our staff checks it." : ""}</p>
         <div class="reqs">${ru ? reqs.map(r => newReqRow(r, links) + (r.key === "form_283b" ? schoolRow(cb) : "")).join("") + newOasysRow(s, ru.oasys) : reqs.map(r => `<div class="req${r.review === "pending" ? " review" : r.review === "rejected" ? " redo" : r.done ? " done" : ""}"><span class="st-ic">${r.review === "pending" ? svg("clock") : r.review === "rejected" ? "!" : r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}${r.review === "pending" ? ` <span class="pill warn">Under review</span>` : r.review === "rejected" ? ` <span class="pill bad">New copy needed</span>` : ""}</b>
           <small>${esc(r.review === "pending" ? "We received your file. Our staff is reviewing it." : r.review === "rejected" ? "Please upload a new copy. " + (r.review_note || "") : r.done ? (REVIEWED.includes(r.key) ? "Approved" : "Received") + (r.file ? ": " + r.file : "") : r.help)}</small>
-          ${!r.done && r.review !== "pending" && links[r.key] ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
-          ${r.upload ? `<label class="btn ${r.done || r.review === "pending" ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("") + oasysRow(s, oasysDone)}</div></div>
+          ${!r.done && r.review !== "pending" && links[r.key] && !PDFF.includes(r.key) ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
+          ${pdfBtn(r, !r.done && r.review !== "pending")}${r.upload && !PDFF.includes(r.key) ? `<label class="btn ${r.done || r.review === "pending" ? "ghost" : "primary"} sm up-btn" data-up="${r.key}">${svg("up")}<span>${upWord(r)}</span><input type="file" accept="application/pdf,image/*" hidden></label>` : ""}</div>`).join("") + oasysRow(s, oasysDone)}</div></div>
       <div class="card"><h2>Documents on file</h2>${documents.length ? documents.map(d => `<div class="docrow">${svg(d.review === "pending" ? "clock" : d.review === "rejected" ? "up" : "check")}<span><b>${esc(d.kind)}</b><small>${esc(d.name || "")} · ${esc(shortDate(d.date))}${d.review === "pending" ? " · Under review" : d.review === "rejected" ? " · New copy needed" : ""}</small></span></div>`).join("") : `<p class="muted">No documents on file yet.</p>`}
         <p class="small muted">Trouble uploading? Email the document to <a href="mailto:docs@cna.school?subject=${encodeURIComponent("Documents – " + s.first_name + " " + s.last_name)}">docs@cna.school</a> with your full name in the subject.</p></div>`
       + (cb && !cb.released ? certCard : ""));

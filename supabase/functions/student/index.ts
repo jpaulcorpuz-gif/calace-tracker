@@ -56,17 +56,24 @@ const HANDBOOK_URL = "https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwok
 const ATT_KINDS = ["theory", "clin", "makeup", "cmk"];
 const cardFee = (a: number) => Math.round(((a + 0.30) / (1 - 0.029) - a) * 100) / 100;
 const REQS: [string, string, string][] = [
-  ["form_283b", "CDPH 283B form", "Complete the Certified Nurse Assistant Initial Application."],
+  ["form_283b", "CDPH 283B form", "Fill in and sign the Certified Nurse Assistant Initial Application on pdfFiller. The office receives it from there."],
   ["live_scan", "Live Scan", "Fingerprint background check."],
   ["tb_test", "TB test", "Tuberculosis test result."],
   ["physical_exam", "Physical exam", "Physical examination form signed by your provider."],
-  ["onboarding", "Onboarding letter", "Read and sign every page of the Detailed Student Onboarding document."],
+  ["onboarding", "Onboarding letter", "Read and sign every page of the Detailed Student Onboarding document on pdfFiller."],
   ["valid_id", "Valid photo ID", "Driver's license, state ID or passport."],
 ];
 const DOCS: Record<string, string> = { live_scan: "Live Scan", "283b_signed": "Signed 283B", physical_exam: "Physical exam", tb_test: "TB test", valid_id: "Valid ID", covid_card: "Covid vaccination card", oasys_proof: "OASYS screenshot" };
 // Covid vaccination: only students at the Sacramento sites American River Center and Cedarwood (same rule as the tracker).
 const COVID_REQ: [string, string, string] = ["covid_vaccine", "Covid vaccination card", "Your Covid-19 vaccination card or record. Required at your clinical site."];
 const covidSite = (site: { name?: string | null; short_name?: string | null } | null) => !!site && /american river|cedarwood/i.test(`${site.name ?? ""} ${site.short_name ?? ""}`);
+
+// The Onboarding letter's pdfFiller link (Email Templates > Onboarding link). Only a web address is passed on.
+async function onboardingLink(): Promise<string | null> {
+  const { data } = await db.from("settings").select("value").eq("key", "onboarding_link").maybeSingle();
+  const url = String(((data?.value ?? {}) as Record<string, unknown>).url ?? "");
+  return /^https:\/\/[^\s"<>]+$/i.test(url) ? url : null;
+}
 
 // ---------------------------------------------------------------- who is signed in
 async function me(req: Request) {
@@ -220,8 +227,9 @@ async function dashboard(req: Request) {
     cohort: cohort ? { start: cohort.start_date, end, title: cohort.calendar_title, note: cohort.calendar_note } : null,
     site: site ? { name: String(site.name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address, city: site.city, kind: site.kind } : null,
     classroom: room && (room.link || room.code) ? room : null,
+    onboarding_link: await onboardingLink(),   // the pdfFiller link admins keep in Email Templates
     days: days ?? [], track,
-    requirements: (covidSite(site) ? [...REQS, COVID_REQ] : REQS).map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND, file: fileOf(k)?.file_name ?? null,
+    requirements: (covidSite(site) ? [...REQS, COVID_REQ] : REQS).map(([k, label, help]) => ({ key: k, label, help, done: !!s[k], upload: k in REQ_TO_KIND && k !== "form_283b", file: fileOf(k)?.file_name ?? null,
       review: reviewOf(k), review_note: reviewOf(k) === "rejected" ? fileOf(k)?.review_note ?? null : null,
       ...(strict ? { view: !!fileOf(k)?.drive_file_id, ...(k === "form_283b" && s[k] && schoolCopy ? { upload: false } : {}) } : {}) })),
     // Only sent while the Requirements update is on: the dashboard then shows Not submitted / Pending review / Cleared.
@@ -366,6 +374,7 @@ async function upload(req: Request) {
   const form = await req.formData();
   const kind = REQ_TO_KIND[String(form.get("requirement") ?? "")], file = form.get("file");
   if (!kind) throw new HttpError(400, "This requirement can't be uploaded here.");
+  if (kind === "283b_signed") throw new HttpError(400, "Fill in and sign your 283B on pdfFiller from the Requirements page. The office receives it from there.");
   if (kind === "covid_card") {
     const { data: st } = s.site_id ? await db.from("sites").select("name, short_name").eq("id", s.site_id).maybeSingle() : { data: null };
     if (!covidSite(st)) throw new HttpError(400, "Your clinical site doesn't need a Covid vaccination card.");
