@@ -168,7 +168,8 @@ async function dashboard(req: Request) {
     s.cohort_id ? db.from("program_schedules").select("version, published, published_at").eq("cohort_id", s.cohort_id).eq("track", track).maybeSingle() : Promise.resolve({ data: null }),
     // Program Materials for this student's program (empty until the Program Materials SQL is run)
     db.from("materials").select("*").in("program", [s.program, "all"]).eq("archived", false).order("sort").order("id")]);
-  const quizzes = s.withdrawn || s.dropped ? [] : await quizSummary(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
+  const quizOn = await quizzesOn(s.id);   // Quizzes switch: off = "Coming soon" in the portal
+  const quizzes = s.withdrawn || s.dropped || !quizOn ? [] : await quizSummary(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
   const members = await membersFor(s, track, (prog?.published as Record<string, unknown>[]) ?? []);
   const zoomOn = s.withdrawn || s.dropped ? null : await zoomSessions(s, track);
   const { data: annEnds } = await db.from("announcements").select("id, ends_on");
@@ -251,7 +252,7 @@ async function dashboard(req: Request) {
     // Only what's published (or scheduled and due) and meant for this student. Uploaded files open through POST material.
     materials: s.withdrawn || s.dropped ? [] : (mats ?? []).filter(m => materialFor(m, s)).map(m => ({ id: m.id, section: m.section, module: m.module, topic: m.topic,
       kind: m.kind, title: m.title, description: m.description, url: m.file_path ? null : m.url, file: m.file_path ? (m.file_name || "File") : null, size: m.file_size })),
-    quizzes, quiz_pass: QZ_PASS, members,
+    quizzes, quizzes_on: quizOn, quiz_pass: QZ_PASS, members,
     // Your 283B: what's left until the school can release the signed 283B, then a download once an admin releases it.
     cert_283b: s.withdrawn || s.dropped ? null : (() => {
       const missing = REQS.filter(([k]) => !s[k]).map(([k, l]) => reviewOf(k) === "pending" ? l + " (under review)" : l);
@@ -291,6 +292,15 @@ async function reqsOn(id: string): Promise<boolean> {
   const { data, error } = await db.rpc("student_reqs_on", { p_student: id });
   if (error) console.error("student_reqs_on", error.message);
   return data === true;
+}
+// The Quizzes switch (settings.features.quizzes): off unless an admin turned it on.
+async function quizzesOn(id: string): Promise<boolean> {
+  const { data, error } = await db.rpc("student_quizzes_on", { p_student: id });
+  if (error) console.error("student_quizzes_on", error.message);
+  return data === true;
+}
+async function quizGate(s: Record<string, unknown>) {
+  if (!(await quizzesOn(String(s.id)))) throw new HttpError(403, "Quizzes are coming soon. They'll open here once CAL ACE turns them on.");
 }
 async function lookOn(id: string): Promise<boolean> {
   const { data, error } = await db.rpc("student_look", { p_student: id });
@@ -635,6 +645,7 @@ async function activeQuiz(s: Record<string, unknown>, quizId: number) {
 }
 async function quizStart(req: Request) {
   const s = await me(req);
+  await quizGate(s);
   if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
   const { id } = await req.json().catch(() => ({}));
   const q = await activeQuiz(s, Number(id));
@@ -664,6 +675,7 @@ const cleanAnswers = (snap: { id: number; choices: string[] }[], given: unknown)
 const timeUp = (a: Record<string, unknown>, limit: number | null) => !!limit && Date.now() > Date.parse(String(a.started_at)) + limit * 60_000 + 120_000;   // 2 minutes' grace
 async function quizSave(req: Request) {
   const s = await me(req), d = await req.json().catch(() => ({}));
+  await quizGate(s);
   const a = await myAttempt(s, d.attempt);
   if (a.status !== "in_progress") throw new HttpError(409, "This attempt was already submitted.");
   const { data: q } = await db.from("quizzes").select("time_limit_min").eq("id", a.quiz_id).maybeSingle();
@@ -673,6 +685,7 @@ async function quizSave(req: Request) {
 }
 async function quizSubmit(req: Request) {
   const s = await me(req), d = await req.json().catch(() => ({}));
+  await quizGate(s);
   const a = await myAttempt(s, d.attempt);
   if (a.status !== "in_progress") throw new HttpError(409, "This attempt was already submitted.");
   const { data: q } = await db.from("quizzes").select("*").eq("id", a.quiz_id).maybeSingle();
@@ -700,6 +713,7 @@ async function quizSubmit(req: Request) {
 }
 async function quizReview(req: Request) {
   const s = await me(req), d = await req.json().catch(() => ({}));
+  await quizGate(s);
   const sum = (await quizSummary(s, trackOf(s), [])).find(x => x.id === Number(d.id));
   if (!sum || !sum.review) throw new HttpError(403, "Answers aren't available for this quiz yet.");
   const { data: atts } = await db.from("quiz_attempts").select("attempt_no, snapshot, answers, score, adjusted_score, submitted_at").eq("student_id", s.id).in("quiz_id", sum.src).eq("status", "submitted").order("attempt_no");

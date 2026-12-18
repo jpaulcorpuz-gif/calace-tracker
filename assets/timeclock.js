@@ -281,7 +281,7 @@ function placeEditor(p) {
 const STATES = [["off", "Off"], ["admins", "Admins only"], ["on", "On"]];
 function switches() {
   return `<section class="ov-sec" id="feat"><h2>New features</h2><div class="tc-rules"><div class="tc-rule"><div><b>Time Clock</b><small>Staff and instructors clock in and out, and see their own hours. While it's off, the page says "Coming Soon" and nothing can be recorded.</small></div>
-    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}${reqRow()}${msgRow()}${window.CalaceRoles ? CalaceRoles.switchRow() : ""}</div></section>`;
+    <div class="tabs" role="group" aria-label="Time Clock">${STATES.map(([k, l]) => `<button type="button" data-feat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>${window.CalaceShifts ? CalaceShifts.switchRow() : ""}${window.CalaceAvail ? CalaceAvail.switchRow() : ""}${reqRow()}${msgRow()}${quizRow()}${window.CalaceRoles ? CalaceRoles.switchRow() : ""}</div></section>`;
 }
 // Requirements: the rules are in the database and the student function; the screens are in app.js and student.js.
 const reqNow = () => (C.S.settings.features || {}).requirements || "off";
@@ -291,6 +291,19 @@ const reqRow = () => `<div class="tc-rule"><div><b>Requirements review</b><small
 const msgNow = () => (C.S.settings.features || {}).messages || "off";
 const msgRow = () => `<div class="tc-rule"><div><b>Look and messages</b><small>Students get the new menu and notification bell. Staff get Inbox and Chat side by side, with chat and email alerts. Everyone can send photos and files in Chat. Admins only: just admins, and students whose email belongs to an admin.</small></div>
     <div class="tabs" role="group" aria-label="Look and messages">${STATES.map(([k, l]) => `<button type="button" data-msgfeat="${k}" aria-pressed="${msgNow() === k}">${l}</button>`).join("")}</div></div>`;
+// Quizzes: while off, the Student Portal shows Quizzes (and Grades) as "Coming soon" and no quiz can be started. The student function checks it.
+const quizNow = () => (C.S.settings.features || {}).quizzes || "off";
+const quizRow = () => `<div class="tc-rule"><div><b>Quizzes</b><small>Students take their module quizzes and the final exam in the Student Portal and see their grades. While it's off, Quizzes and Grades say "Coming soon". Admins only: just students whose email belongs to an admin, so you can try it.</small></div>
+    <div class="tabs" role="group" aria-label="Quizzes">${STATES.map(([k, l]) => `<button type="button" data-quizfeat="${k}" aria-pressed="${quizNow() === k}">${l}</button>`).join("")}</div></div>`;
+function wireQuizSwitch() {
+  document.querySelectorAll("#feat [data-quizfeat]").forEach(b => b.onclick = async () => {
+    const k = b.dataset.quizfeat; if (k === quizNow()) return;
+    if (k === "on" && !(await C.askConfirm({ title: "Turn on Quizzes for all students?", text: "Students can open and take every published quiz the next time they open their dashboard. Make sure the quizzes are ready and published first.", ok: "Turn on" }))) return;
+    if (k === "off" && !(await C.askConfirm({ title: "Turn off Quizzes?", text: "Quizzes and Grades go back to \"Coming soon\" in the Student Portal. Scores already recorded are kept, and a quiz someone has open can't be submitted until it's back on.", ok: "Turn off" }))) return;
+    try { C.S.settings.features = await rpc("set_feature", { p_key: "quizzes", p_state: k }); C.toast("Quizzes: " + STATES.find(s => s[0] === k)[1] + "."); } catch (e) { C.toast(e.message); }
+    C.render();
+  });
+}
 function wireMsgSwitch() {
   document.querySelectorAll("#feat [data-msgfeat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.msgfeat; if (k === msgNow()) return;
@@ -310,7 +323,7 @@ function wireReqSwitch() {
   });
 }
 function wireSwitches() {
-  wireReqSwitch(); wireMsgSwitch(); if (window.CalaceRoles) CalaceRoles.wireSwitch();
+  wireReqSwitch(); wireMsgSwitch(); wireQuizSwitch(); if (window.CalaceRoles) CalaceRoles.wireSwitch();
   if (window.CalaceShifts) CalaceShifts.wireSwitch(); if (window.CalaceAvail) CalaceAvail.wireSwitch();
   document.querySelectorAll("#feat [data-feat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.feat; if (k === state()) return;

@@ -1071,9 +1071,9 @@
     const matTile = (t, ic, v) => { const n = (DATA.materials || []).filter(LMS_LISTS[v][1]).length; return [t, ic, n ? "lms:" + v : "", n ? `${n} ${n === 1 ? "item" : "items"}` : ""]; };
     const tiles = [
       matTile("Modules", "book", "modules"), matTile("Slides", "slides", "slides"),
-      QZL.length ? ["Quizzes", "quiz", "lms:quizzes", QZL.some(q => q.in_progress) ? "One in progress" : QZL.some(q => q.overdue) ? `${QZL.filter(q => q.overdue).length} past due` : `${QZL.filter(q => q.passed).length} of ${QZL.length} passed`] : ["Quizzes", "quiz", ""],
+      QZL.length ? ["Quizzes", "quiz", "lms:quizzes", QZL.some(q => q.in_progress) ? "One in progress" : QZL.some(q => q.overdue) ? `${QZL.filter(q => q.overdue).length} past due` : `${QZL.filter(q => q.passed).length} of ${QZL.length} passed`] : ["Quizzes", "quiz", DATA.quizzes_on ? "" : null],   // switched off in strmera: "Coming soon"
       ["Attendance", "check", "attendance", theory.length ? `${done} of ${theoryHrs} theory hours` : ""],
-      QZL.some(q => q.official != null) ? ["Grades", "grad", "lms:grades", (() => { const g = gradeAvg(); return g ? `Overall ${pct(g.avg)}` : "Final exam"; })()] : ["Grades", "grad", ""], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
+      QZL.some(q => q.official != null) ? ["Grades", "grad", "lms:grades", (() => { const g = gradeAvg(); return g ? `Overall ${pct(g.avg)}` : "Final exam"; })()] : ["Grades", "grad", DATA.quizzes_on ? "" : null], matTile("Reviewers", "review", "reviewers"), matTile("Resources", "folder", "resources"),
       DATA.schedule ? ["Program Schedule", "cal", "lms:schedule", `Version ${DATA.schedule.version}`] : ["Program Schedule", "cal", "calendar", "Your class days"], matTile("Learning Videos", "play", "videos"), ...(DATA.members ? [["Members", "people", "lms:members", `${DATA.members.classmates.length} ${DATA.members.classmates.length === 1 ? "classmate" : "classmates"}`]] : []),
       ["Chat", "chat", "chat", CHAT.n ? `${CHAT.n} unread` : "Class groups and messages"],
     ];
@@ -1200,7 +1200,8 @@
     const H = ROOM.hub || [];
     body(H.length ? H.map(t => `<div class="card"><h2>${t.module ? `<small class="muted">Module ${esc(String(t.module))}</small><br>` : ""}${esc(t.title)}</h2><ul class="mat-list">${t.items.map(i => { const [l, ic] = HUB_KIND[i.kind] || HUB_KIND.link;
         const q = i.quiz && (QZL.length ? QZL : (DATA.quizzes || [])).find(x => x.id === i.quiz), qs = q ? (q.in_progress ? " · In progress" : q.official != null ? ` · ${q.passed ? "Passed" : "Not passed"} ${pct(q.official)}` : q.overdue ? " · Past due" : " · Not taken") : i.kind === "quiz" ? " · Opens soon" : "";
-        return `<li>${i.open ? `<button type="button" class="mat-item" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${i.open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
+        const shut = (i.quiz || i.kind === "quiz") && !DATA.quizzes_on, open = i.open && !shut;   // Quizzes switched off in strmera
+        return `<li>${open ? `<button type="button" class="mat-item" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(shut ? " · Coming soon" : qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
       : `<div class="card"><h2>Learning Hub</h2><p class="muted">Lessons will show here once your instructors post them.</p></div>`);
     document.querySelectorAll("[data-hub]").forEach(b => b.onclick = () => openLink({ id: +b.dataset.hub }));
     // A quiz opens in the student's quiz list (LMS › Quizzes), where it's taken, retaken and reviewed.
