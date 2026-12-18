@@ -799,7 +799,7 @@ function head(n) {
      <th colspan="${STAGES.length + 1}" class="gs">Payments</th><th colspan="${GRID_REQS.length}" class="gs">Requirements</th><th colspan="${ATT.length}" class="gs">Attendance</th><th colspan="${EXAMS.length}" class="gs">Exams</th><th class="gs"></th></tr>
    <tr class="c"><th class="sticky lbl who" scope="col">${pickAll()}Students <span class="cnt">${n}</span></th><th class="lbl" scope="col">Notes</th>
      <th class="lbl gs" scope="col" style="text-align:right">Balance</th>${rot(STAGES, true).replace(' gs"', '"')}${rot(GRID_REQS)}${rot(ATT)}${rot(EXAMS)}
-     <th class="lbl gs" scope="col">Standing</th></tr></thead>`;
+     <th class="lbl gs st-h" scope="col">Standing</th></tr></thead>`;
 }
 let prevSigs = null;
 function cellSigs(list) {
