@@ -9205,6 +9205,10 @@ function refreshDocs() {
   box.innerHTML = note + docsFor(s).map(([kind, label]) => {
     const f = currentDoc(s.id, kind);
     const busy = docBusy[s.id + "|" + kind];
+    // The student's signed 283B comes from pdfFiller: no upload here (the Final 283B section has the school-signed one).
+    // A copy already on file still shows, so it can be opened, reviewed or removed.
+    const noUp = kind === "283b_signed";
+    if (noUp && !f && !busy) return "";
     const made = folders[kind] && folders[kind].id, fk = made ? kind : kind === "covid_card" ? "tb_test" : kind === "oasys_proof" ? "283b_signed" : kind;   // these two folders are made inside another one on first upload
     const hasFolder = !!(folders[fk] && folders[fk].id), ok = ready && hasFolder;
     const empty = hasFolder || !ready ? "No file yet"
@@ -9218,8 +9222,8 @@ function refreshDocs() {
       <div class="doc__acts">
         <input type="file" id="doc-in-${kind}" accept=".pdf,image/*" hidden>
         ${busy ? "" : f
-          ? `<button type="button" class="ghost doc__btn" data-docpick="${kind}"${ok ? "" : " disabled"}>Replace</button><button type="button" class="rm" data-docrm="${f.id}"${ready ? "" : " disabled"}>Remove</button>`
-          : `<button type="button" class="ghost doc__btn" data-docpick="${kind}"${ok ? "" : " disabled"}>Upload</button>`}
+          ? `${noUp ? "" : `<button type="button" class="ghost doc__btn" data-docpick="${kind}"${ok ? "" : " disabled"}>Replace</button>`}<button type="button" class="rm" data-docrm="${f.id}"${ready ? "" : " disabled"}>Remove</button>`
+          : noUp ? "" : `<button type="button" class="ghost doc__btn" data-docpick="${kind}"${ok ? "" : " disabled"}>Upload</button>`}
       </div>
     </div>`;
   }).join("") + receiptsHtml(s) + `<span class="err" id="doc-err" hidden></span>`;
