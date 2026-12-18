@@ -778,7 +778,7 @@ function row(s, i) {
   const flags = rowFlags(s), nlog = S.log.filter(x => x.student_id === s.id).length;
   let cells = "";
   const started = daysUntil(start) <= 0, soon = daysUntil(start) <= 14;
-  STAGES.forEach(([k], i) => { cells += `<td class="cell pc${i === 0 ? " gs" : ""}" data-ck="pay.${k}"><span class="pw-wrap">${payCell(s, k, k === "registration" || started)}</span></td>`; });
+  STAGES.forEach(([k], i) => { cells += `<td class="cell pc" data-ck="pay.${k}"><span class="pw-wrap">${payCell(s, k, k === "registration" || started)}</span></td>`; });
   GRID_REQS.forEach(([k, l], i) => { const need = soon && (CLINICAL_REQS.includes(k) || k === "covid_vaccine"); cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${reqCell(s, k, l, need ? "hold" : "")}</td>`; });
   ATT.forEach(([k, l], i) => { cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${toggleCell(k, l, s[k], "")}</td>`; });
   EXAMS.forEach(([k, l], i) => { cells += `<td class="cell${i === 0 ? " gs" : ""}" data-ck="${k}">${toggleCell(k, l, s[k], "")}</td>`; });
@@ -786,20 +786,20 @@ function row(s, i) {
     <td class="sticky who">${pick(s.id)}<span class="rn" aria-hidden="true">${i + 1}</span><button class="name" type="button" data-open="1">${esc(s.last_name)}, ${esc(s.first_name)}</button>${flags}
       <div class="sub"><span class="d">${start ? fmtDate(start, false) + " – " + fmtDate(endOf(s)) : "No start date"}</span><span>${s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : ""}</span></div>
       <div class="sub">${s.student_code ? `<span class="sid" title="Student ID">${esc(s.student_code)}</span>` : `<span class="sid none" title="No Student ID yet">No ID</span>`}${site ? `<span>${esc(site.short_name)}</span>` : ""}${S.seatOver && S.seatOver.has(s.id) ? `<span class="over-tag" title="Paid after this group was full">Over seat limit</span>` : ""}</div></td>
-    <td class="state" data-ck="state"><span class="pill ${a.tone}">${a.text}</span>${a.why ? `<div class="why">${esc(a.why)}</div>` : ""}</td>
-    <td class="bal num ${a.m.balance > 0 ? "owe" : "zero"}" data-ck="bal">${a.m.balance > 0 ? money(a.m.balance) : "Paid"}<small>of ${money(a.m.due)}</small></td>
+    <td class="note">${s.notes ? `<p>${esc(s.notes)}</p>` : ""}<div class="acts"><button type="button" data-open="notes">${s.notes ? "Edit note" : "Add note"}</button><button type="button" data-open="history">History${nlog ? " (" + nlog + ")" : ""}</button></div></td>
+    <td class="bal num gs ${a.m.balance > 0 ? "owe" : "zero"}" data-ck="bal">${a.m.balance > 0 ? money(a.m.balance) : "Paid"}<small>of ${money(a.m.due)}</small></td>
     ${cells}
-    <td class="note gs">${s.notes ? `<p>${esc(s.notes)}</p>` : ""}<div class="acts"><button type="button" data-open="notes">${s.notes ? "Edit note" : "Add note"}</button><button type="button" data-open="history">History${nlog ? " (" + nlog + ")" : ""}</button></div></td>
+    <td class="state gs" data-ck="state"><span class="pill ${a.tone}">${a.text}</span>${a.why ? `<div class="why">${esc(a.why)}</div>` : ""}</td>
   </tr>`;
 }
 function head(n) {
   const rot = (arr, pay) => arr.map(([k, l, short], i) => `<th class="rot${pay ? " pw" : ""}${i === 0 ? " gs" : ""}" scope="col"><div><span>${esc(short)}</span></div></th>`).join("");
   return `<thead>
-   <tr class="g"><th class="sticky"></th><th></th><th></th>
-     <th colspan="${STAGES.length}" class="gs">Payments</th><th colspan="${GRID_REQS.length}" class="gs">Requirements</th><th colspan="${ATT.length}" class="gs">Attendance</th><th colspan="${EXAMS.length}" class="gs">Exams</th><th class="gs"></th></tr>
-   <tr class="c"><th class="sticky lbl who" scope="col">${pickAll()}Students <span class="cnt">${n}</span></th><th class="lbl" scope="col">Standing</th><th class="lbl" scope="col" style="text-align:right">Balance</th>
-     ${rot(STAGES, true)}${rot(GRID_REQS)}${rot(ATT)}${rot(EXAMS)}
-     <th class="lbl gs" scope="col">Notes</th></tr></thead>`;
+   <tr class="g"><th class="sticky"></th><th></th>
+     <th colspan="${STAGES.length + 1}" class="gs">Payments</th><th colspan="${GRID_REQS.length}" class="gs">Requirements</th><th colspan="${ATT.length}" class="gs">Attendance</th><th colspan="${EXAMS.length}" class="gs">Exams</th><th class="gs"></th></tr>
+   <tr class="c"><th class="sticky lbl who" scope="col">${pickAll()}Students <span class="cnt">${n}</span></th><th class="lbl" scope="col">Notes</th>
+     <th class="lbl gs" scope="col" style="text-align:right">Balance</th>${rot(STAGES, true).replace(' gs"', '"')}${rot(GRID_REQS)}${rot(ATT)}${rot(EXAMS)}
+     <th class="lbl gs" scope="col">Standing</th></tr></thead>`;
 }
 let prevSigs = null;
 function cellSigs(list) {

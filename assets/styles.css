@@ -345,3 +345,5 @@ tr.remote td{animation:remote 1.8s var(--ease-out)}
   .pay .pl{grid-column:1/-1;padding-bottom:0}
 }
 :root[data-motion="off"] *,:root[data-motion="off"] *::before,:root[data-motion="off"] *::after{animation:none!important;transition:none!important}
+/* Standing is the last column of the Students table: room before the table edge. */
+.grid td.state{padding-right:20px}
