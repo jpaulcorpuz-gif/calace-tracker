@@ -1253,3 +1253,7 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .slim .chx.has-info .chx-info{position:absolute;inset:0;width:auto;z-index:20;border-left:0}
 @media (max-width:900px){.mw{flex-direction:column;height:auto;min-height:0}.mw-p{flex:none;height:calc(100vh - 210px);height:calc(100dvh - 210px);min-height:420px}
   .mw-p.is-min{flex:none;height:auto;min-height:0}.mw-p.is-min .mw-h{flex-direction:row;height:auto;padding:6px 8px 6px 14px;gap:8px}.mw-p.is-min .mw-h b{writing-mode:horizontal-tb}.mw-p.is-min .mw-h .mw-b{order:0}.mw-p.is-min .mw-h .mw-b:not([hidden]){margin-left:auto}}
+/* The payment a notification opened, in Pending Verification: lit up until another view is chosen. */
+.bill-table tr.pay-hl td{background:var(--due-soft);animation:pay-hl 1.6s ease-out 2}
+.bill-table tr.pay-hl td:first-child{box-shadow:inset 3px 0 0 var(--due, #C8742A)}
+@keyframes pay-hl{50%{background:transparent}}

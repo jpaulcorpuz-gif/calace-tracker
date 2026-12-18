@@ -7187,7 +7187,7 @@ function billTxns(view) {
   const shown = list.slice(0, 400);
   return `<table class="ledger-table bill-table"><thead><tr><th>Paid on</th><th>Student</th><th>Description</th><th class="num">Amount</th><th>Method</th><th>Reference</th><th>Status</th><th>Recorded / verified</th>${view === "pending" && verify ? "<th></th>" : ""}</tr></thead><tbody>
     ${shown.map(p => { const s = payStudent(p), st = p.status || "confirmed";
-      return `<tr><td>${esc(fmtDate(payDay(p)))}</td><td>${s ? `<button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>` : "Deleted student"}</td>
+      return `<tr data-prow="${p.id}"><td>${esc(fmtDate(payDay(p)))}</td><td>${s ? `<button class="doc__name" type="button" data-bstu="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}</button>` : "Deleted student"}</td>
       <td>${esc(payDesc(p))}${p.note ? `<small>${esc(p.note)}</small>` : ""}${p.status_note ? `<small class="red">${esc(p.status_note)}</small>` : ""}</td><td class="num">${money2(p.amount)}</td><td>${esc(methodName(p.method) || "—")}</td>
       <td>${esc(p.reference || "")}${p.proof_url ? ` <a href="${esc(p.proof_url)}" target="_blank" rel="noopener">Proof</a>` : ""}</td>
       <td>${verify && view !== "pending" && st !== "pending" && p.method !== "stripe" ? `<select class="bill-st" data-pst="${p.id}" aria-label="Payment status">${PAY_STATUS.filter(([k]) => k !== "pending").map(([k, l]) => `<option value="${k}"${st === k ? " selected" : ""}>${l}</option>`).join("")}</select>` : `<span class="pill ${PAY_TONE[st]}">${esc(lab(PAY_STATUS, st))}</span>`}</td>
@@ -9324,9 +9324,10 @@ function ntItems(kind) {
     out = S.payAll.filter(p => (p.status === "confirmed" || p.status === "pending") && String(p.created_at || "") >= since && stu(p.student_id)
         && !/^project1/i.test(p.created_by || "") && String(p.created_by || "").toLowerCase() !== me)
       .map(p => ({ id: "p" + p.id, at: p.created_at, s: stu(p.student_id), title: money2(p.amount) + " · " + (lab(STAGES, p.stage) || "Payment"),
-        sub: (p.status === "pending" ? "Waiting to be verified · " : "") + (lab(METHODS, p.method) || p.method || "Payment") + (p.created_by ? " · recorded by " + String(p.created_by).split("@")[0] : " · paid online"), warn: p.status === "pending" }))
+        pay: p.status === "pending" ? p.id : null, sub: (p.status === "pending" ? "Waiting to be verified · " : "") + (lab(METHODS, p.method) || p.method || "Payment") + (p.created_by ? " · recorded by " + String(p.created_by).split("@")[0] : " · paid online"), warn: p.status === "pending" }))
       .concat(S.files.filter(f => f.kind === "receipt" && fromStudent(f))
-        .map(f => ({ id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: f.file_name || "Receipt", warn: true })))
+        .map(f => { const p = f.drive_file_id && S.payAll.find(x => x.status === "pending" && x.proof_file_id === f.drive_file_id);   // the Zelle/check/cash payment this receipt made
+          return { id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: (p ? "Waiting to be verified · " : "") + (f.file_name || "Receipt"), warn: true, pay: p ? p.id : null }; }))
       .concat(can("programs") ? (S.ntLog || []).filter(r => ntLogRow(r) && String(r.at) >= since && String(r.user_email || "").toLowerCase() !== me).map(ntProgItem) : []);
   } else {
     const wait = f => REVIEW_KINDS.includes(f.kind) && f.review_status === "pending";   // stays listed first until someone reviews it, however old
@@ -9354,6 +9355,14 @@ function refreshNotif() {
   if (NT.open) ntPanel();
 }
 function ntOpen(kind) { NT.open = kind; NT.seenBefore = ntSeen()[kind] || ""; ntMarkSeen(kind); refreshNotif(); }
+function openPendingPay(id) {
+  closeDrawer(); S.page = "billing"; BILL.tab = "payments"; BILL.view = "pending"; BILL.q = "";
+  try { localStorage.setItem("calace.program", "billing"); } catch (err) {}
+  render(); routeAnim();
+  const row = document.querySelector(`tr[data-prow="${id}"]`); if (!row) return;
+  row.classList.add("pay-hl"); row.scrollIntoView({ block: "center", behavior: "smooth" });
+  const b = row.querySelector("[data-pok]"); if (b) b.focus({ preventScroll: true });
+}
 function ntClose() { NT.open = null; const p = $("nt-pop"); if (p) p.remove(); refreshNotif(); }
 function ntPanel() {
   const btn = document.querySelector(`[data-nt="${NT.open}"]`); if (!btn) return;
@@ -9361,12 +9370,14 @@ function ntPanel() {
   const kind = NT.open, items = ntItems(kind), title = kind === "msg" ? "Messages" : kind === "pay" ? "Payments" : "Student uploads";
   pop.setAttribute("aria-label", title);
   pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "msg" ? "chat" : kind === "pay" ? "dollar" : "file")}${title}</b><span>${kind === "doc" && items.some(x => x.wait) ? items.filter(x => x.wait).length + " to review" : kind === "msg" ? "Unread chats and email" : "Last 30 days"}</span></div>
-    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${x.chat || String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.chat ? `data-ntchat="${x.chat}"` : x.mail ? `data-ntmail="${esc(x.mail)}" data-ntbox="${esc(x.box)}"` : x.s ? `data-ntstu="${x.s.id}"` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
+    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${x.chat || String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.chat ? `data-ntchat="${x.chat}"` : x.mail ? `data-ntmail="${esc(x.mail)}" data-ntbox="${esc(x.box)}"` : x.s ? `data-ntstu="${x.s.id}"${x.pay ? ` data-ntpay="${x.pay}"` : ""}` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
       <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s ? x.s.first_name + " " + x.s.last_name : x.name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
       : `<p class="nt-empty">${kind === "msg" ? "No unread chats or new email." : kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
   const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
   pop.style.width = w + "px"; pop.style.top = (r.bottom + 8) + "px"; pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
-  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = b.dataset.ntstu, k = NT.open; ntClose(); openDrawer(id, k === "doc" ? "docs" : "pay"); });   // ids are uuids: keep them as text
+  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = b.dataset.ntstu, k = NT.open, pay = +b.dataset.ntpay; ntClose();
+    // A payment still waiting to be verified opens Billing & Payments -> Pending Verification with its row lit up; anything else opens the student.
+    if (pay && pageAllowed("billing") && S.payAll.some(p => p.id === pay && p.status === "pending")) openPendingPay(pay); else openDrawer(id, k === "doc" ? "docs" : "pay"); });   // ids are uuids: keep them as text
   pop.querySelectorAll("[data-ntchat]").forEach(b => b.onclick = () => { ntClose(); openChatAlert(+b.dataset.ntchat); });
   pop.querySelectorAll("[data-ntmail]").forEach(b => b.onclick = () => { const x = b.dataset.ntbox, m = b.dataset.ntmail; ntClose(); openMailAlert(x, m); });
   // RNA / HHA / CEU: open that program's list, searched for the person's name.
