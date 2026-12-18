@@ -57,7 +57,7 @@ const cents = (n: number) => Math.round(n * 100);
 const money = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const STAGES = ["registration", "reg_balance", "first_partial", "final"];
 const NAMES: Record<string, string> = { registration: "Registration", reg_balance: "Registration balance", first_partial: "First installment", final: "Final installment", charges: "Additional charges" };
-const METHOD: Record<string, string> = { stripe: "Card via Stripe", zelle: "Zelle", cash: "Cash", check: "Check", terminal: "Terminal" };
+const METHOD: Record<string, string> = { stripe: "Card via Stripe", zelle: "Zelle", cash: "Cash", check: "Check", terminal: "Terminal", sponsor: "Sponsor" };
 
 // ---------------------------------------------------------------- who is calling
 async function emailFrom(req: Request) {

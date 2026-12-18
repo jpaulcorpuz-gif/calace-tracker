@@ -17,7 +17,7 @@ async function signOutHere() {
 /* ---------------- Configuration ---------------- */
 const PROGRAMS = [["hybrid", "CNA Hybrid"], ["in_person", "CNA In-Person"]];
 const STAGES = [["registration", "Registration", "Reg"], ["reg_balance", "Reg balance", "Bal"], ["first_partial", "1st partial", "1st"], ["final", "Final payment", "Final"]];
-const METHODS = [["stripe", "Stripe", "S"], ["zelle", "Zelle", "Z"], ["cash", "Cash", "C"], ["terminal", "Terminal", "T"], ["check", "Check", "CH"]];
+const METHODS = [["stripe", "Stripe", "S"], ["zelle", "Zelle", "Z"], ["cash", "Cash", "C"], ["terminal", "Terminal", "T"], ["check", "Check", "CH"], ["sponsor", "Sponsor", "SP"]];
 const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Live Scan"], ["tb_test", "TB test", "TB test"], ["physical_exam", "Physical exam", "Physical"], ["onboarding", "Onboarding letter", "Onboarding"], ["valid_id", "Valid ID", "Valid ID"], ["skills_checklist", "Skills checklist", "Skills"], ["oasys", "OASYS", "OASYS"]];   // OASYS: tick only; kept in step with oasys_status by the database
 const CLINICAL_REQS = ["form_283b", "live_scan", "tb_test", "physical_exam", "onboarding", "valid_id"];
 // Covid vaccination: required only for students at the Sacramento sites American River Center and Cedarwood, needed before clinicals there.
@@ -3330,7 +3330,7 @@ async function saveStaff() {
 /* ---------------- Dashboard ----------------
    Standing ring and this week's payments up top, the next start dates as cards, recent payments as rows,
    and a right column with the newest students and the latest activity. Everything comes from data already loaded. */
-const METHOD_TILE = { stripe: "#6E62E5", zelle: "#8A4FD8", cash: "#0D9488", terminal: "#E9A23B", check: "#E0533C" };
+const METHOD_TILE = { stripe: "#6E62E5", zelle: "#8A4FD8", cash: "#0D9488", terminal: "#E9A23B", check: "#E0533C", sponsor: "#2E7DD7" };
 function smoothPath(pts) {
   if (!pts.length) return "";
   let d = `M${pts[0][0]},${pts[0][1]}`;
