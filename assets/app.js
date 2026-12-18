@@ -26,7 +26,7 @@ const GRID_REQS = [...REQS.slice(0, 6), COVID, ...REQS.slice(6)];
 const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_attendance", "Clinical attendance", "Clinical"]];
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
-const DOCS = [["live_scan", "Live Scan"], ["283b_signed", "Signed 283B"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
+const DOCS = [["283b_signed", "Signed 283B"], ["live_scan", "Live Scan"], ["physical_exam", "Physical exam"], ["tb_test", "TB test"], ["valid_id", "Valid ID"]];
 const COVID_DOC = ["covid_card", "Covid vaccination card"];   // only for students at the Covid sites (or who already have one on file)
 const OASYS_DOC = ["oasys_proof", "OASYS screenshot"];   // part of the Requirements update (Staff & permissions > New features)
 function reqUpdate() { return ((S.settings || {}).features || {}).requirements || "off"; }
@@ -8943,9 +8943,9 @@ function openDrawer(id, focus) {
 
       ${isNew || !(can("templates") || can("leads", 2)) ? "" : `<section id="sec-mail" class="tone-files"><h3>Emails <small>Opens the email filled in for this student so you can check it, then send</small></h3><div class="pe-row" id="pe-box"></div></section>`}
 
-      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. ${reqUpdate() === "off" ? "Your uploads tick the requirement. Live Scan, TB test and Physical exam from students need your approval first." : `Your uploads tick the requirement, except the 283B form. What students upload${reqUpdate() === "admins" ? " (test accounts only for now)" : ""}, and every 283B form, needs your approval first.`}</small></h3><div id="docs-box"></div></section>`}
-
       ${isNew ? "" : `<section id="sec-283b" class="tone-files"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
+
+      ${isNew ? "" : `<section id="sec-docs" class="tone-files"><h3>Documents <small>PDF or photo, up to 10 MB. ${reqUpdate() === "off" ? "Your uploads tick the requirement. Live Scan, TB test and Physical exam from students need your approval first." : `Your uploads tick the requirement, except the 283B form. What students upload${reqUpdate() === "admins" ? " (test accounts only for now)" : ""}, and every 283B form, needs your approval first.`}</small></h3><div id="docs-box"></div></section>`}
 
       <section class="tone-progress"><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
         <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (Sacramento sites)", s.covid_vaccine) : ""}</div></section>
