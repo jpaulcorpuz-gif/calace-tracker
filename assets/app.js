@@ -6871,6 +6871,7 @@ async function renderAttendance() {
       <div class="f att-zoom"><label for="at-zoom">Class Zoom link <small>(students see it after checking in)</small></label><div class="att-zoomrow"><input id="at-zoom" type="url" placeholder="https://zoom.us/j/…" value="${esc(cfg.zoom_url || "")}"${canManage() ? "" : " disabled"}>${canManage() ? `<button class="ghost" type="button" id="at-zsave">Save</button>` : ""}</div></div>
     </div>
     ${ATTN.days.length ? `<div class="att-pick"><div class="tabs" role="group" aria-label="Class type">${kindTabs.map(([g, l]) => `<button type="button" data-atkind="${g}" aria-pressed="${ATTN.kind === g}">${l}</button>`).join("")}</div>
+        ${edit && !ZK && groups.length && cols.some(d => d.day <= ISO_TODAY) ? `<button class="ghost att-bulkb" type="button" id="at-bulk">${icon("attend")} Mark present</button>` : ""}
         ${ZK ? "" : `<span class="att-legend"><i class="att-c present">✓</i> Present <i class="att-c absent">A</i> Absent <i class="att-c absent auto">A</i> No check-in <i class="att-c present unverified">✓</i> From Zoom, not verified <i class="att-c today"></i> Today${edit ? " · Click a cell to change it" : ""}</span>`}</div>`
       : `<div class="empty bill-empty"><h3>No class days</h3><p>This start date has no theory or clinical days for this schedule in the class calendar.</p></div>`}
     ${only && !ZK ? `<p class="small-note">Showing ${esc((S.sites.find(x => x.id === only) || {}).name || "one clinical group")} only. <button class="lnk" type="button" id="at-allsites">Show all clinical groups</button></p>` : ""}
@@ -6887,7 +6888,7 @@ async function renderAttendance() {
     ${rolesOn() && canManage() && coh ? `<p class="small-note"><button class="lnk" type="button" data-page="members">Add or remove a class member by hand</button></p>` : ""}
     ${edit && cols.length && groups.length ? `<p class="small-note">Theory: students check in from the Student Portal; a past class with no check-in shows A. Clinicals: click a cell, or click a date to mark everyone on it. Hover a cell for who marked it and any note.</p>` : ""}
   </div>`;
-  wireAttendance(roster);
+  wireAttendance(roster, groups, cols);
   if (ZK) return attZoom(ATTN.kind, edit);
   const t = w.querySelector(".att-d.today"); if (t) w.querySelectorAll(".att-scroll").forEach(sc => { const x = sc.querySelector(".att-d.today"); if (x) sc.scrollLeft = Math.max(0, x.offsetLeft - sc.clientWidth / 2); });
 }
@@ -7041,8 +7042,59 @@ function attCellEditor(td) {
   };
   (pop.querySelector('[aria-checked="true"]') || pop.querySelector('[data-p="present"]')).focus();
 }
-function wireAttendance(roster) {
+// Mark present in bulk: pick a class day and tick students. Already present: shown ticked and locked. Marked absent:
+// unticked by default (staff can still tick them). Everyone else: ticked. Saved as one batch, "marked by" this staff member.
+function attBulkPresent(groups, cols) {
+  const days = cols.filter(d => d.day <= ISO_TODAY).sort((x, y) => y.day.localeCompare(x.day) || x.kind.localeCompare(y.kind));
+  if (!days.length) return toast("No class days up to today on this tab.");
+  const key = d => d.day + "|" + d.kind, prev = document.activeElement, wrap = document.createElement("div");
+  let cur = days[0];
+  const recOf = (s, d) => ATTN.recs.find(r => r.student_id === s.id && r.day === d.day && r.kind === d.kind);
+  wrap.className = "ask-layer";
+  wrap.innerHTML = `<div class="ask-scrim"></div><div class="ask-box att-bulk" role="dialog" aria-modal="true" aria-labelledby="ab-t">
+    <h3 id="ab-t">Mark present</h3>
+    <div class="f"><label for="ab-day">Class day</label><select id="ab-day">${days.map(d => `<option value="${key(d)}">${esc(fmtDate(d.day) + " · " + ATT_KINDS[d.kind] + (d.day === ISO_TODAY ? " (today)" : ""))}</option>`).join("")}</select></div>
+    <label class="chk ab-all"><input type="checkbox" id="ab-all"> <b>Select all</b></label>
+    <div class="ab-list" id="ab-list"></div>
+    <div class="f"><label for="ab-note">Note <small>(optional, added to each student)</small></label><input id="ab-note" maxlength="200" placeholder="e.g. Clinical sign-in sheet checked"></div>
+    <p class="err" id="ab-err" hidden></p>
+    <div class="ask-actions"><button type="button" class="ghost" data-a="no">Cancel</button><button type="button" class="primary" data-a="ok">Mark present</button></div></div>`;
+  document.body.appendChild(wrap);
+  const list = wrap.querySelector("#ab-list"), okB = wrap.querySelector('[data-a="ok"]');
+  const boxes = () => [...list.querySelectorAll("input[data-sid]:not(:disabled)")];
+  const count = () => { const n = boxes().filter(b => b.checked).length; okB.textContent = n ? `Mark ${n} present` : "Mark present"; okB.disabled = !n;
+    const all = boxes(); wrap.querySelector("#ab-all").checked = all.length > 0 && all.every(b => b.checked); wrap.querySelector("#ab-all").indeterminate = all.some(b => b.checked) && !all.every(b => b.checked);
+    list.querySelectorAll("[data-grp]").forEach(g => { const bs = [...list.querySelectorAll(`input[data-in="${g.dataset.grp}"]:not(:disabled)`)]; g.checked = bs.length > 0 && bs.every(b => b.checked); g.indeterminate = bs.some(b => b.checked) && !bs.every(b => b.checked); g.disabled = !bs.length; }); };
+  const draw = () => {
+    list.innerHTML = groups.map((g, gi) => `<fieldset class="ab-grp"><legend><label class="chk"><input type="checkbox" data-grp="${gi}"> ${esc(g.name)} <small>${g.list.length}</small></label></legend>
+      ${g.list.map(s => { const r = recOf(s, cur), st = r ? r.status : null;
+        return `<label class="chk ab-row${st === "present" ? " done" : ""}"><input type="checkbox" data-sid="${esc(s.id)}" data-in="${gi}"${st === "present" ? " checked disabled" : st === "absent" ? "" : " checked"}> <span>${esc(s.last_name + ", " + s.first_name)}</span>${st === "present" ? `<small class="ok">already present</small>` : st === "absent" ? `<small class="warn">marked Absent</small>` : ""}</label>`; }).join("")}</fieldset>`).join("");
+    list.querySelectorAll("input[data-sid]").forEach(b => b.onchange = count);
+    list.querySelectorAll("[data-grp]").forEach(g => g.onchange = () => { list.querySelectorAll(`input[data-in="${g.dataset.grp}"]:not(:disabled)`).forEach(b => b.checked = g.checked); count(); });
+    count();
+  };
+  const done = () => { document.removeEventListener("keydown", esc_, true); wrap.remove(); if (prev && prev.focus) try { prev.focus(); } catch (e) {} };
+  const esc_ = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(); } };
+  document.addEventListener("keydown", esc_, true);
+  wrap.querySelector("#ab-day").onchange = e => { cur = days.find(d => key(d) === e.target.value); draw(); };
+  wrap.querySelector("#ab-all").onchange = e => { boxes().forEach(b => b.checked = e.target.checked); count(); };
+  wrap.querySelector('[data-a="no"]').onclick = done; wrap.querySelector(".ask-scrim").onclick = done;
+  okB.onclick = async () => {
+    const ids = boxes().filter(b => b.checked).map(b => b.dataset.sid), note = wrap.querySelector("#ab-note").value.trim(), err = wrap.querySelector("#ab-err");
+    if (!ids.length) return;
+    okB.disabled = true; okB.textContent = "Saving…"; err.hidden = true;
+    const rows = ids.map(id => { const p = ATTN.recs.find(r => r.student_id === id && r.day === cur.day && r.kind === cur.kind);
+      return { student_id: id, cohort_id: ATTN.cohort, track: ATTN.track, day: cur.day, kind: cur.kind, status: "present", note: note || (p && p.note) || null, source: "staff", marked_by: S.me.email }; });
+    const { data, error } = await sb.from("attendance").upsert(rows, { onConflict: "student_id,day,kind" }).select();
+    if (error) { err.hidden = false; err.textContent = errText(error); okB.disabled = false; count(); return; }
+    (data || []).forEach(r => upsertLocal(ATTN.recs, r));
+    done(); toast(`${ids.length} marked present on ${fmtDate(cur.day)}.`); renderAttendance();
+  };
+  draw(); wrap.querySelector("#ab-day").focus();
+}
+function wireAttendance(roster, groups, cols) {
   const w = $("wrap");
+  if ($("at-bulk")) $("at-bulk").onclick = () => attBulkPresent(groups, cols);
   wireLmsPicker(() => { ATTN.site = null; renderAttendance(); });
   if ($("at-allsites")) $("at-allsites").onclick = () => { ATTN.site = null; renderAttendance(); };
   w.querySelectorAll("[data-atkind]").forEach(b => b.onclick = () => { if (ATTN.kind === b.dataset.atkind) return; ATTN.kind = b.dataset.atkind; renderAttendance(); });
