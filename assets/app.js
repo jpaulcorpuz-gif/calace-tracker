@@ -1561,7 +1561,7 @@ const PROFILE_EMAILS = [["packet", "Packet"], ["welcome_letter", "Welcome Letter
 const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b", "new_copy", "pay_reminder_before", "pay_reminder_today", "pay_reminder_past"];
 const EMAIL_FIELDS = [["first_name", "First name"], ["last_name", "Last name"], ["program", "Program"], ["start_date", "Start date"], ["schedule", "Weekday/weekend"],
   ["site", "Clinical site"], ["registration", "Registration fee"], ["balance", "Balance owed"], ["missing_requirements", "Missing requirements"], ["email", "Student email"], ["phone", "Student phone"], ["staff_name", "Your name"],
-  ["full_name", "Full name"], ["clinical_preference", "Clinical schedule (Weekday/Weekend)"], ["clinical_location", "Clinical location"], ["docs_due", "Documents due (6 days after start)"], ["onboarding_link", "Onboarding link"], ["minor_waiver_section", "Minor Waiver item (only for students under 18)"], ["end_date", "End date"], ["classroom_link", "Google Classroom link (per class)"], ["class_code", "Google Classroom class code (per class)"], ["classroom_section", "Google Classroom box (link + code, per class)"]];
+  ["full_name", "Full name"], ["clinical_preference", "Clinical schedule (Weekday/Weekend)"], ["clinical_location", "Clinical location"], ["docs_due", "Documents due (In-Person: 2nd day of class; others: 6 days after start)"], ["onboarding_link", "Onboarding link"], ["minor_waiver_section", "Minor Waiver item (only for students under 18)"], ["end_date", "End date"], ["classroom_link", "Google Classroom link (per class)"], ["class_code", "Google Classroom class code (per class)"], ["classroom_section", "Google Classroom box (link + code, per class)"]];
 const FONTS = ["Arial", "Georgia", "Helvetica", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Courier New"];
 const SIZES = [["1", "Tiny"], ["2", "Small"], ["3", "Normal"], ["4", "Medium"], ["5", "Large"], ["6", "Huge"]];
 function clean(html) {
@@ -1579,6 +1579,11 @@ function emailSite(site) {
   const base = String(site.name || site.short_name || "").replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, "").trim();
   return base + (site.city && !base.includes(site.city) ? ", " + site.city : "");
 }
+// Requirements deadline: In-Person = the 2nd day of class, everyone else = 6 days after the start date. Same rule in the mail function.
+function docsDue(program, start) {
+  const ip = program === "in_person"; if (!start) return ip ? "the 2nd day of class" : "6 days after your start date";
+  return new Date(new Date(start + "T12:00:00Z").getTime() + (ip ? 1 : 6) * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" });
+}
 function emailValues(s) {
   const onboarding = (S.settings.onboarding_link && S.settings.onboarding_link.url) || "";
   if (!s) return { staff_name: (S.me && S.me.full_name) || "The CAL ACE team", onboarding_link: onboarding };
@@ -1591,7 +1596,7 @@ function emailValues(s) {
     full_name: [s.first_name, s.last_name].filter(Boolean).join(" "),
     clinical_preference: s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : "To be confirmed",
     clinical_location: emailSite(site),
-    docs_due: c ? new Date(new Date(c.start_date + "T00:00:00").getTime() + 6 * 864e5).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "6 days after your start date",
+    docs_due: docsDue(s.program, c && c.start_date),
     end_date: c ? fmtDate(endOf(s)) : "to be confirmed",
     classroom_link: (classroomFor(s) || {}).link || "will be shared by your instructor", class_code: (classroomFor(s) || {}).code || "will be shared by your instructor",
     onboarding_link: onboarding };

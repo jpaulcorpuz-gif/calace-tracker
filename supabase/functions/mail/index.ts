@@ -300,7 +300,8 @@ async function auto(req: Request) {
       full_name: [s.first_name, s.last_name].filter(Boolean).join(" "),
       clinical_preference: s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : "To be confirmed",
       clinical_location: siteLabel(site),
-      docs_due: start ? new Date(new Date(start + "T12:00:00Z").getTime() + 6 * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "6 days after your start date",
+      // In-Person: the 2nd day of class; everyone else: 6 days after the start date (docsDue in app.js).
+      docs_due: start ? new Date(new Date(start + "T12:00:00Z").getTime() + (s.program === "in_person" ? 1 : 6) * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }) : s.program === "in_person" ? "the 2nd day of class" : "6 days after your start date",
       end_date: end ? longDate(end) : "to be confirmed",
       classroom_link: room?.link || "will be shared by your instructor", class_code: room?.code || "will be shared by your instructor",
       onboarding_link: onboarding };
