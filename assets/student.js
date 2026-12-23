@@ -138,14 +138,15 @@
     catch (e) { if (e.status === 401) { await sb.auth.signOut(); return signIn("Please sign in again."); } if (e.status === 404) { await sb.auth.signOut(); return signIn(e.message); }
       app.innerHTML = `<div class="boot">${esc(e.message)} <button class="btn ghost sm" onclick="location.reload()">Try again</button></div>`; return; }
     $("who").hidden = false; $("who").textContent = DATA.student.first_name + " " + DATA.student.last_name; $("signout").hidden = false;
-    const want = TAB; layout(); startChat(); if (newLook()) { mailCount().then(bell); bellBill(); if (want === "chat") openChat(); } else mailCount(); loadRoom().then(() => { if (want === "room" && ROOM) go("room"); });
+    if (TAB === "room") TAB = "lms";   // the classroom used to be its own tab
+    const want = TAB; layout(); startChat(); if (newLook()) { mailCount().then(bell); bellBill(); if (want === "chat") openChat(); } else mailCount(); loadRoom();
     if (fromCode) { const u = (await sb.auth.getUser()).data.user; if (u && !(u.user_metadata && u.user_metadata.has_password)) { TAB = "profile"; layout(); toast("You're signed in. Set a password below so next time you can sign in without a code."); } }
   }
-  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "LMS", "book"], ["room", "My Classroom", "grad"], ["chat", "Chat", "chat"], ["inbox", "Inbox", "mail"]];
+  const TABS = [["home", "Home", "home"], ["calendar", "Calendar", "cal"], ["attendance", "Attendance", "check"], ["payments", "Billing", "pay"], ["requirements", "Requirements", "req"], ["announcements", "Announcements", "ann"], ["profile", "My info", "user"], ["clinical", "Clinical info", "info"], ["lms", "Learning Management System", "book"], ["chat", "Chat", "chat"], ["inbox", "Inbox", "mail"]];
   function layout() {
     if (CHAT.on && window.CalaceChat) { CalaceChat.unmount(); CHAT.on = false; }
     // Withdrawn or dropped students don't get the Attendance, LMS or Chat tabs.
-    const nl = newLook(), tabs = TABS.filter(([k]) => !(nl && k === "chat") && ((k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn)) && (k !== "room" || ROOM));
+    const nl = newLook(), tabs = TABS.filter(([k]) => !(nl && k === "chat") && ((k !== "attendance" && k !== "lms" && k !== "chat") || !(DATA && DATA.student && DATA.student.withdrawn)));
     if (!tabs.some(t => t[0] === TAB)) TAB = "home";
     if (CHAT.dock) CHAT.dock.show(TAB !== "chat");   // the full page replaces the corner box
     const unread = (DATA.announcements || []).length;
@@ -157,11 +158,11 @@
     showTab();
     const cur = document.querySelector('.nav [aria-current="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
   }
-  const showTab = () => { ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, room, chat, inbox })[TAB](); };
+  const showTab = () => { ({ home, calendar, attendance, payments, requirements, announcements, profile, clinical, lms, chat, inbox })[TAB](); };
 
   // ---------------------------------------------------------------- the new menu and bell (Look and messages). Only when the student function sends look: true.
   const newLook = () => !!(DATA && DATA.look === true);
-  const SIDE = [["", ["home", "inbox"]], ["My class", ["calendar", "attendance", "lms", "room", "clinical"]], ["My account", ["payments", "requirements", "announcements", "profile"]]];
+  const SIDE = [["", ["home", "inbox"]], ["My class", ["calendar", "attendance", "lms", "clinical"]], ["My account", ["payments", "requirements", "announcements", "profile"]]];
   const phone = matchMedia("(max-width:860px)");
   function sideLayout(tabs, unread, sv) {
     document.body.classList.add("nl"); topButtons();
@@ -237,7 +238,7 @@
   phone.addEventListener("change", () => { if (document.body.classList.contains("side-open")) drawer(false); });
   function openChat() { if (staffView()) return toast("Chat is off in staff view."); if (CHAT.dock) CalaceChat.openDock(); else toast("Chat isn't available right now."); }
 
-  function go(t) { if (t === "chat" && newLook()) return openChat(); TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function go(t) { if (t === "room") t = "lms"; if (t === "chat" && newLook()) return openChat(); TAB = t; history.replaceState(null, "", "#" + t); layout(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   const pane = html => { $("pane").innerHTML = html; $("pane").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go)); };
 
   // ---------------------------------------------------------------- chat (assets/chat.js, shared with the tracker)
@@ -878,8 +879,9 @@
   // Clinical days are marked by CAL ACE. A past class with nothing recorded counts as absent.
   const ATT_KIND = { theory: "Theory", clin: "Clinical", makeup: "Make-up class", cmk: "Clinical make-up" };
   const ATT_ST = { present: ["okc", "Present"], absent: ["badc", "Absent"], today: ["warnc", "Today"], upcoming: ["", "Upcoming"], none: ["", "Not required"] };
-  function attendance() {
-    const A = DATA.attendance || { days: [] }, T = A.today, days = A.days || [];
+  // draw/again: where it's shown. The classroom's Attendance tab passes its own, and theoryOnly when its clinicals are listed below.
+  function attendance(draw = pane, again = () => attendance(), theoryOnly = false, extra = "") {
+    const A = DATA.attendance || { days: [] }, T = A.today, days = (A.days || []).filter(d => !theoryOnly || (d.kind !== "clin" && d.kind !== "cmk"));
     const past = days.filter(d => d.status === "present" || d.status === "absent");
     // Hours: the program's theory / clinical hours spread evenly over the class days on the student's calendar
     // (e.g. 60 theory hours over 15 theory days = 4 hours a day). The server can send other totals in attendance.hours.
@@ -891,18 +893,18 @@
     const today = A.zoom ? zoomCard(A) : !A.enabled ? "" : T ? `<div class="card att-today">
         <h2>Today's class</h2><p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
         ${T.status === "absent" ? `<p class="note">CAL ACE marked you absent for today. Text us at (408) 256-1347 if that's a mistake.</p>`
-          : T.checked_in ? `<p class="okc"><b>You're checked in.</b></p>${T.zoom ? `<a class="btn primary big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("link")}Join class on Zoom</a>` : `<p class="muted">The Zoom link isn't posted yet. Text us at (408) 256-1347.</p>`}`
-          : `<p>Check in to mark yourself present and get the Zoom link.</p><button class="btn primary big" type="button" id="att-in">${svg("check")}Check in</button><p class="err" id="att-err" hidden></p>`}</div>`
-      : `<div class="card"><h2>Today</h2><p class="muted">There's no online class on your schedule today.${days.some(d => d.status === "upcoming") ? "" : ""}</p></div>`;
-    pane(`${today}
-      <div class="card"><h2>My attendance</h2><div class="att-sum">${count("theory")}${count("clin")}${absentN ? `<div class="bad"><b>${absentN}</b><small>${absentN === 1 ? "class" : "classes"} missed</small></div>` : ""}</div>
+          : T.checked_in ? `<p class="okc"><b>You're checked in.</b></p>${T.zoom ? `<a class="btn primary big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("link")}Join class on Zoom</a>` : T.zoom_on === false ? "" : `<p class="muted">The Zoom link isn't posted yet. Text us at (408) 256-1347.</p>`}`
+          : `<p>Check in to mark yourself present${T.zoom_on === false ? "" : " and get the Zoom link"}.</p><button class="btn primary big" type="button" id="att-in">${svg("check")}Check in</button><p class="err" id="att-err" hidden></p>`}</div>`
+      : `<div class="card"><h2>Today</h2><p class="muted">There's no class to check in to today.</p></div>`;
+    draw(`${today}
+      <div class="card"><h2>${theoryOnly ? "Theory attendance" : "My attendance"}</h2><div class="att-sum">${count("theory")}${theoryOnly ? "" : count("clin")}${absentN ? `<div class="bad"><b>${absentN}</b><small>${absentN === 1 ? "class" : "classes"} missed</small></div>` : ""}</div>
         ${absentN ? `<p class="muted">Missed a class? Text us at (408) 256-1347 to book a make-up.</p>` : ""}
         ${days.length ? `<table class="tbl att-tbl"><thead><tr><th>Date</th><th>Class</th><th>Status</th></tr></thead><tbody>${days.slice().sort((a, b) => b.day.localeCompare(a.day)).filter(d => d.status !== "upcoming").concat(days.filter(d => d.status === "upcoming").slice(0, 5)).map(d => `<tr><td>${esc(shortDate(d.day))}</td><td>${esc(ATT_KIND[d.kind] || d.kind)}${d.label ? `<small class="muted"> · ${esc(d.label)}</small>` : ""}</td><td><span class="${ATT_ST[d.status][0]}">${ATT_ST[d.status][1]}</span>${d.self && d.at ? `<small class="muted"> · checked in ${esc(new Date(d.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }))}</small>` : ""}${d.note ? `<small class="muted"> · ${esc(d.note)}</small>` : ""}</td></tr>`).join("")}</tbody></table>`
-          : `<p class="muted">Your class days appear here once you have a start date.</p>`}</div>`);
+          : `<p class="muted">Your class days appear here once you have a start date.</p>`}</div>${extra}`);
     wireZoom();
     if ($("att-in")) $("att-in").onclick = async () => {
       const b = $("att-in"), err = $("att-err"); b.disabled = true; b.textContent = "Checking in…"; err.hidden = true;
-      try { const r = await api("checkin", { method: "POST", body: "{}" }); DATA = await api("me"); attendance(); if (r.zoom) window.open(r.zoom, "_blank", "noopener"); }
+      try { const r = await api("checkin", { method: "POST", body: "{}" }); DATA = await api("me"); again(); if (r.zoom) window.open(r.zoom, "_blank", "noopener"); }
       catch (e) { b.disabled = false; b.innerHTML = svg("check") + "Check in"; err.hidden = false; err.textContent = e.message; }
     };
   }
@@ -918,7 +920,7 @@
     const n = {}; days.forEach(d => { n[d.kind] = (n[d.kind] || 0) + 1; d.no = n[d.kind]; });
     const hr = x => (Math.round(Number(x || 0) * 100) / 100).toLocaleString("en-US");
     const hybrid = DATA.student && DATA.student.program !== "in_person";
-    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
       <div class="card"><h2>Official Program Schedule</h2><p class="muted">Version ${esc(P.version)}${P.published_at ? ` · published ${esc(shortDate(String(P.published_at).slice(0, 10)))}` : ""}. Days marked today are highlighted.</p>
       ${days.map(d => { const its = items.filter(i => i.kind === d.kind && i.day === d.day).sort((a, b) => (a.seq || 0) - (b.seq || 0));
         return `<section class="ps-day${d.day === DATA.today ? " today" : ""}"><header><b>${d.kind === "clin" ? "Clinical" : "Theory"} day ${d.no}</b> <span>${esc(new Date(d.day + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}${d.kind === "theory" && hybrid ? " · AM 9–1 or PM 5–9" : ""}</span><em>${hr(its.reduce((a, i) => a + Number(i.hours || 0), 0))} h</em></header>
@@ -944,7 +946,7 @@
     const groups = [...new Set(all.slice().sort((a, b) => order(a) - order(b)).map(groupOf))];
     const host = u => { try { const h = new URL(u).hostname.replace(/^www\./, ""); return /youtu/.test(h) ? "YouTube" : /docs\.google|drive\.google/.test(h) ? "Google Drive" : h; } catch (e) { return ""; } };
     const row = m => `<li><button type="button" class="mat-item" data-mid="${m.id}">${svg((MAT_KIND[m.kind] || MAT_KIND.link)[1])}<span><b>${esc(m.title)}</b><small>${esc((MAT_KIND[m.kind] || MAT_KIND.link)[0])}${m.topic ? " · " + esc(m.topic) : ""} · ${m.file ? esc(m.file) : esc(host(m.url))}</small>${m.description ? `<em>${esc(m.description)}</em>` : ""}</span></button></li>`;
-    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
       <div class="card"><h2>${esc(title)}</h2>${note ? `<p class="muted">${esc(note)}</p>` : ""}
       ${groups.map(g => `<section class="mat-grp"><h3>${esc(g)}</h3><ul>${all.filter(m => groupOf(m) === g).map(row).join("")}</ul></section>`).join("") || `<p class="muted">Nothing posted yet.</p>`}</div>`);
     $("lms-back").onclick = () => { LMSV = ""; lms(); window.scrollTo({ top: 0, behavior: "smooth" }); };
@@ -967,7 +969,7 @@
     : q.overdue ? `<span class="pill bad">Past due</span>` : `<span class="pill">Not taken</span>`;
   function lmsQuizzes() {
     const pass = DATA.quiz_pass || 79;
-    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
       <div class="card"><h2>Quizzes</h2><p class="muted">You need ${pass}% to pass. You can retake a quiz as often as you need: your official score is the higher of your first two tries, or your first passing try after that. Deadlines are 5 PM Pacific time.</p>
       <ul class="qz-list">${QZL.map(q => `<li><div><b>${esc(q.is_final ? q.title : `Module ${q.module}: ${q.title.replace(/^Module \d+ Quiz:\s*/i, "")}`)}</b>
         <small>${q.questions} ${q.questions === 1 ? "question" : "questions"}${q.time_limit_min ? ` · ${q.time_limit_min} minutes` : ""} · ${q.due_at ? `${q.overdue ? "Was due" : "Due"} ${esc(when(q.due_at))}` : "No deadline yet"}${q.attempts.length ? ` · ${q.attempts.length} ${q.attempts.length === 1 ? "try" : "tries"}` : ""}${q.late ? " · submitted late" : ""}</small></div>
@@ -1022,7 +1024,7 @@
     btn.disabled = true;
     try {
       const r = await api("quiz_review", { method: "POST", body: JSON.stringify({ id }) });
-      pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to quizzes</button>
+      pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
         <div class="card"><h2>${esc(r.title)}: answers</h2>${r.attempts.map(a => `<details class="qz-rev"${a === r.attempts[r.attempts.length - 1] ? " open" : ""}><summary>Try ${a.n} · ${pct(a.score)} · ${esc(when(a.at))}</summary>
           <ol>${a.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><ul>${q.choices.map((c, j) => `<li class="${j === q.answer ? "right" : j === q.yours ? "wrong" : ""}">${esc(c)}${j === q.answer ? " <b>(correct)</b>" : ""}${j === q.yours && j !== q.answer ? " <b>(your answer)</b>" : ""}</li>`).join("")}</ul>${q.yours == null ? `<small class="muted">Not answered</small>` : ""}${q.feedback ? `<p class="qz-fb">${esc(q.feedback)}</p>` : ""}</li>`).join("")}</ol></details>`).join("")}</div>`);
       $("lms-back").onclick = () => { LMSV = "quizzes"; lms(); };
@@ -1031,7 +1033,7 @@
   function lmsGrades() {
     const g = gradeAvg(), mods = QZL.filter(q => !q.is_final), fin = QZL.find(q => q.is_final), pass = DATA.quiz_pass || 79;
     const row = q => `<tr><td>${q.is_final ? "Final exam" : "Module " + q.module}</td><td>${q.official != null ? `<b>${pct(q.official)}</b>` : q.overdue ? "Past due" : "–"}</td><td>${q.attempts.length}</td><td>${qzStatus(q)}</td></tr>`;
-    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
       <div class="card"><h2>My grades</h2>
         <div class="gr-sum"><div><b>${g ? pct(g.avg) : "–"}</b><small>Overall grade${g ? ` · ${g.n} of 17 module quizzes so far` : ""}</small></div>${fin ? `<div class="${fin.passed ? "ok" : fin.official != null ? "bad" : ""}"><b>${fin.official != null ? pct(fin.official) : "–"}</b><small>Final exam${fin.official != null ? (fin.passed ? " · passed" : " · not passed yet") : ""}</small></div>` : ""}</div>
         <p class="muted">Your overall grade is the average of your module quiz scores. The final exam is pass/fail on its own. You need ${pass}% to pass each one. Scores aren't rounded up.</p>
@@ -1041,7 +1043,7 @@
   // Classmates (first name and last initial) and instructors on the student's start date.
   function lmsMembers() {
     const M = DATA.members, chip = n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span>${esc(n)}</li>`;
-    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back to LMS</button>
+    pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
       <div class="card"><h2>Members</h2>
         <h3 class="mem-h">Instructors</h3>${M.instructors.length ? `<ul class="mem-grid">${M.instructors.map(chip).join("")}</ul>` : `<p class="muted">Your instructors will show here.</p>`}
         <h3 class="mem-h">Classmates · ${M.classmates.length}</h3>${M.classmates.length ? `<ul class="mem-grid">${M.classmates.map(chip).join("")}</ul>` : `<p class="muted">No classmates listed yet.</p>`}
@@ -1049,10 +1051,12 @@
     $("lms-back").onclick = back;
   }
   // Reload the dashboard data after a quiz so tiles and lists are current.
-  async function refresh() { try { DATA = await api("me"); QZL = DATA.quizzes || []; } catch (e) {} }
+  async function refresh() { try { const [d, r] = await Promise.all([api("me"), ROOM ? api("room").catch(() => null) : null]); DATA = d; QZL = DATA.quizzes || []; if (r && r.enabled) ROOM = r; } catch (e) {} }
   function lms() {
     QZL = DATA.quizzes || [];
     if (LMSV === "take" && TAKE) return quizTake();
+    if (!ROOM_READY && !LMSV) return pane(`<div class="card"><h2>Learning Management System</h2><p class="muted">Loading…</p></div>`);
+    if (ROOM && ROOM.room && LMSV !== "schedule") { if (LMSV === "quizzes" || LMSV === "grades") RV = "scores"; LMSV = ""; return room(); }
     if (LMSV === "quizzes" && QZL.length) return lmsQuizzes();
     if (LMSV === "grades") return lmsGrades();
     if (LMSV === "members" && DATA.members) return lmsMembers();
@@ -1065,7 +1069,7 @@
       <p class="muted">${esc(ATT_KIND[T.kind] || "Class")}${T.label ? " · " + esc(T.label) : ""}</p>
       ${T.status === "absent" ? `<p class="note">CAL ACE marked you absent for today. Text us at (408) 256-1347 if that's a mistake.</p>`
         : T.checked_in && T.zoom ? `<a class="btn zoom big" href="${esc(T.zoom)}" target="_blank" rel="noopener">${svg("play")}Join Zoom</a>`
-        : T.checked_in ? `<p class="okc"><b>You're checked in.</b> The Zoom link isn't posted yet.</p>`
+        : T.checked_in ? `<p class="okc"><b>You're checked in.</b>${T.zoom_on === false ? "" : " The Zoom link isn't posted yet."}</p>`
         : `<button class="btn primary big" type="button" data-go="attendance">${svg("check")}Check in for today</button>`}</div>`;
     // [title, icon, tab it opens (null = coming soon, "" = nothing posted yet), live line]
     const matTile = (t, ic, v) => { const n = (DATA.materials || []).filter(LMS_LISTS[v][1]).length; return [t, ic, n ? "lms:" + v : "", n ? `${n} ${n === 1 ? "item" : "items"}` : ""]; };
@@ -1127,22 +1131,18 @@
       <div class="card"><h2>Questions?</h2><p class="muted">Text us at <a href="sms:+14082561347">(408) 256-1347</a> or email <a href="mailto:calace@cna.school">calace@cna.school</a>.</p></div>`);
   }
 
-  // ---------------------------------------------------------------- My Classroom (LMS v2)
-  // Shows only once CAL ACE releases classrooms to this student (the server answers { enabled: false } until then).
-  // Four parts: Class Feed, Learning Hub, My Clinicals and Class Members.
-  let ROOM = null, RV = "feed", FEED = null, FEED_DEBUG = null;
+  // ---------------------------------------------------------------- the classroom (Learning Management System)
+  // Shows only once CAL ACE releases classrooms to this student (the server answers { enabled: false } until then); before
+  // that, and for a student who isn't in a classroom yet, the page keeps its tiles.
+  // Five tabs: Class Feed, Learning Hub, Attendance (theory and clinicals), Scores and Class Members, under My Progress.
+  let ROOM = null, ROOM_READY = false, RV = "feed", FEED = null, FEED_DEBUG = null;
   const FEED_MEDIA = { sticker: ["great-job", "you-got-this", "nice-work", "high-five", "study-time", "well-done"], gif: ["thank-you", "lets-go", "congrats", "good-luck", "nice", "wow"] };
   const mediaSrc = m => { const [k, n] = String(m || "").split(":"); return FEED_MEDIA[k] && FEED_MEDIA[k].includes(n) ? `${BASE}feed/${k}-${n}.${k === "gif" ? "gif" : "png"}` : ""; };
   const mediaName = m => String(m || "").split(":")[1].replace(/-/g, " ");
   async function loadRoom() {
     try { const r = await api("room"); ROOM = r.enabled ? r : null; } catch (e) { ROOM = null; }
-    // Add the tab without redrawing the page, so nothing the student is typing (or a quiz) is lost.
-    const nav = document.querySelector(".nav"), after = nav && nav.querySelector('[data-tab="lms"]');
-    if (ROOM && nav && !nav.querySelector('[data-tab="room"]')) {
-      const b = document.createElement("button"); b.type = "button"; b.dataset.tab = "room"; b.setAttribute("aria-current", "false");
-      b.innerHTML = `${svg("grad")}<span>My Classroom</span>`; b.onclick = () => go("room");
-      if (after) after.after(b); else nav.appendChild(b);
-    }
+    ROOM_READY = true;
+    if (TAB === "lms" && !LMSV) lms();   // only the front page waits for it, so a quiz or a list being read isn't redrawn
   }
   const hm12 = t => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return `${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""} ${h < 12 ? "AM" : "PM"}`; };
   const shiftTxt = (a, b) => a && b ? `${hm12(a)} – ${hm12(b)}` : "";
@@ -1152,24 +1152,52 @@
   const ago = iso => { const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : s < 7 * 86400 ? Math.floor(s / 86400) + " d ago" : new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
   const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)"']/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`).replace(/\n/g, "<br>");
 
+  // My Progress: required assessments passed (17 module quizzes and the final exam), counted by the server from this student's own scores.
+  function progressCard() {
+    const P = ROOM.progress || { passed: 0, total: 18 }, p = Math.round(P.passed / P.total * 100), none = (ROOM.scores || []).every(x => x.status === "unavailable");
+    return `<div class="card rm-prog${P.complete ? " done" : ""}"><div class="rm-prog-t"><h2>My Progress</h2>${P.complete ? `<span class="pill ok">Complete</span>` : `<b>${p}%</b>`}</div>
+      <div class="rm-bar" role="progressbar" aria-label="My Progress" aria-valuemin="0" aria-valuemax="${P.total}" aria-valuenow="${P.passed}"><i style="width:${p}%"></i></div>
+      <p class="rm-bar-l"><b>${P.passed}</b> of ${P.total} assessments passed</p>${none ? `<p class="muted small">Your module quizzes and final exam aren't open yet.</p>` : ""}</div>`;
+  }
   function room() {
-    if (!ROOM || !ROOM.room) return pane(`<div class="card"><h2>My Classroom</h2><p class="muted">You aren't in a classroom yet. Text us at <a href="sms:+14082561347">(408) 256-1347</a> if you think that's a mistake.</p></div>`);
-    const R = ROOM.room, parts = [["feed", "Class Feed", "chat"], ["hub", "Learning Hub", "book"], ["clin", "My Clinicals", "pin"], ...(ROOM.members ? [["members", "Class Members", "people"]] : [])];
+    const R = ROOM.room, parts = [["feed", "Class Feed", "chat"], ["hub", "Learning Hub", "book"], ["att", "Attendance", "check"], ["scores", "Scores", "grad"], ["members", "Class Members", "people"]];
     if (!parts.some(p => p[0] === RV)) RV = "feed";
-    pane(`<div class="card rm-head" style="--rc:${esc(R.color || "var(--accent)")}"><p class="eyebrow">My Classroom</p><h2>${esc(R.name)}</h2>
+    pane(`${progressCard()}<div class="card rm-head" style="--rc:${esc(R.color || "var(--accent)")}"><p class="eyebrow">Learning Management System</p><h2>${esc(R.name)}</h2>
         <p class="muted">${esc(R.program)}${R.start ? ` · Starts ${shortDate(R.start)}` : ""}${R.end ? ` · Ends ${shortDate(R.end)}` : ""}</p>
         <div class="rm-tabs" role="tablist">${parts.map(([k, l, ic]) => `<button type="button" role="tab" data-rv="${k}" aria-selected="${RV === k}">${svg(ic)}<span>${l}</span></button>`).join("")}</div></div>
       <div id="rm-body"></div>`);
-    document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => { RV = b.dataset.rv; room(); });
-    ({ feed: roomFeed, hub: roomHub, clin: roomClin, members: roomMembers })[RV]();
+    document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => { RV = b.dataset.rv; const y = window.scrollY; room(); window.scrollTo(0, y); const c = document.querySelector(`[data-rv="${RV}"]`); if (c) c.focus({ preventScroll: true }); });
+    ({ feed: roomFeed, hub: roomHub, att: roomAtt, scores: roomScores, members: roomMembers })[RV]();
   }
-  const body = html => { $("rm-body").innerHTML = html; };
+  const body = html => { $("rm-body").innerHTML = html; $("rm-body").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go)); };
 
-  // ---- My Clinicals: where the student goes, who to call, what's coming up, and the hours so far.
+  // ---- Attendance: today's check-in and theory days, then the clinicals.
+  function roomAtt() {
+    attendance(body, () => room(), !!ROOM.clinical, clinHtml() + (DATA.schedule ? `<div class="card"><h2>Program Schedule</h2><p class="muted">Every class day and what it covers.</p><button type="button" class="btn ghost" id="rm-sched">Open the Program Schedule</button></div>` : ""));
+    if ($("rm-sched")) $("rm-sched").onclick = () => { LMSV = "schedule"; lms(); window.scrollTo({ top: 0 }); };
+  }
+
+  // ---- Scores: the 18 required assessments with this student's own official scores. Quizzes start, continue and are reviewed here too.
+  const SC = { passed: ["Passed", "ok"], retake: ["Needs retake", "bad"], not_started: ["Not started", ""], unavailable: ["Not yet available", "off"] };
+  function roomScores() {
+    const L = ROOM.scores || [], pass = DATA.quiz_pass || 79, g = L.filter(x => !x.final && x.score != null), avg = g.length ? g.reduce((a, x) => a + Number(x.score), 0) / g.length : null;
+    const row = x => { const q = x.quiz && QZL.find(z => z.id === x.quiz), [l, c] = SC[x.status];
+      return `<li${q ? ` data-sq="${q.id}"` : ""} class="${x.status === "unavailable" ? "off" : ""}"><div><b>${x.final ? "Final Exam" : `Module ${x.module}: ${esc(MODULES[x.module - 1])}`}</b>
+        <small>${[x.score != null ? `Score ${pct(x.score)}${x.edited ? " (updated by CAL ACE)" : ""}` : "", x.tries ? `${x.tries} ${x.tries === 1 ? "try" : "tries"}` : "", x.due_at && x.status !== "passed" ? `${x.overdue ? "Was due" : "Due"} ${esc(when(x.due_at))}` : "", q && q.time_limit_min ? `${q.time_limit_min} minutes` : ""].filter(Boolean).join(" · ")}</small></div>
+        <span class="pill ${x.in_progress ? "warn" : c}">${x.in_progress ? "In progress" : l}</span>
+        ${q ? `<div class="qz-acts">${q.review ? `<button class="btn ghost sm" type="button" data-qrev="${q.id}">See answers</button>` : ""}<button class="btn ${x.status === "passed" ? "ghost" : "primary"} sm" type="button" data-qgo="${q.id}">${x.in_progress ? "Continue" : x.tries ? "Retake" : "Start"}</button></div>` : ""}</li>`; };
+    body(`<div class="card"><h2>Scores</h2><p class="muted">You need ${pass}% to pass each one, and scores aren't rounded up. You can retake as often as you need: your official score is the higher of your first two tries, or your first passing try after that.</p>
+      ${avg == null ? "" : `<div class="gr-sum"><div><b>${pct(avg)}</b><small>Average of ${g.length} module ${g.length === 1 ? "quiz" : "quizzes"}</small></div></div>`}
+      <ul class="qz-list rm-scores">${L.map(row).join("")}</ul></div>`);
+    document.querySelectorAll("[data-qgo]").forEach(b => b.onclick = () => quizStart(+b.dataset.qgo, b));
+    document.querySelectorAll("[data-qrev]").forEach(b => b.onclick = () => quizReview(+b.dataset.qrev, b));
+  }
+
+  // ---- Clinicals (inside Attendance): where the student goes, who to call, what's coming up, and the hours so far.
   const CLS = { present: ["Present", "ok"], partial: ["Partial", "warn"], absent: ["Absent", "bad"], excused: ["Excused", ""], pending: ["Pending", "warn"], today: ["Today", "now"], upcoming: ["Upcoming", ""] };
-  function roomClin() {
+  function clinHtml() {
     const C = ROOM.clinical;
-    if (!C) return body(`<div class="card"><h2>My Clinical Assignment</h2><p class="muted">Your clinical group isn't set yet. CAL ACE will post your facility, instructor and schedule here.</p></div>`);
+    if (!C) return (`<div class="card"><h2>My Clinical Assignment</h2><p class="muted">Your clinical group isn't set yet. CAL ACE will post your facility, instructor and schedule here.</p></div>`);
     const A = C.assignment, pctDone = Math.min(100, Math.round(C.earned / C.need * 100));
     const contact = A && (A.phone || (A.facility && A.facility.phone)) || "(408) 256-1347";
     const card = A ? `<div class="card rm-asg"><h2>My Clinical Assignment</h2>
@@ -1185,7 +1213,7 @@
     const row = x => { const [l, c] = CLS[x.status] || [x.status, ""];
       return `<tr class="${x.status === "today" ? "rm-today" : ""}"><td data-l="Date"><b>${esc(shortDate(x.day))}</b>${x.makeup ? ` <span class="pill sm">Make-up</span>` : ""}</td><td data-l="Shift">${esc(shiftTxt(x.start, x.end))}</td>
         <td data-l="Facility">${esc(x.facility ? x.facility.name : "")}</td><td data-l="Instructor">${esc(x.instructor)}</td><td data-l="Status"><span class="pill sm ${c}">${l}</span></td><td data-l="Hours">${x.credited ? esc(String(Math.round(x.credited * 100) / 100)) : "–"}</td></tr>`; };
-    body(`${notes}${card}
+    return (`${notes}${card}
       <div class="card"><h2>Clinical hours</h2>
         <div class="rm-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${C.need}" aria-valuenow="${C.earned}"><i style="width:${pctDone}%"></i></div>
         <p class="rm-bar-l"><b>${esc(String(C.earned))}</b> of ${C.need} hours</p>
@@ -1195,17 +1223,19 @@
   }
 
   // ---- Learning Hub: the classroom's published lessons, by topic. Quizzes open here later.
-  const HUB_KIND = { video: ["Video", "play"], slides: ["Slides", "slides"], reading: ["Reading", "book"], link: ["Link", "link"], file: ["File", "folder"], quiz: ["Quiz", "quiz"] };
+  const HUB_KIND = { material: ["Material", "book"], lesson: ["Lesson", "book"], video: ["Video", "play"], slides: ["Slides", "slides"], reading: ["Reading", "book"], link: ["Link", "link"], file: ["File", "folder"], quiz: ["Quiz", "quiz"] };
   function roomHub() {
     const H = ROOM.hub || [];
     body(H.length ? H.map(t => `<div class="card"><h2>${t.module ? `<small class="muted">Module ${esc(String(t.module))}</small><br>` : ""}${esc(t.title)}</h2><ul class="mat-list">${t.items.map(i => { const [l, ic] = HUB_KIND[i.kind] || HUB_KIND.link;
-        const q = i.quiz && (QZL.length ? QZL : (DATA.quizzes || [])).find(x => x.id === i.quiz), qs = q ? (q.in_progress ? " · In progress" : q.official != null ? ` · ${q.passed ? "Passed" : "Not passed"} ${pct(q.official)}` : q.overdue ? " · Past due" : " · Not taken") : i.kind === "quiz" ? " · Opens soon" : "";
+        const q = i.quiz && (QZL.length ? QZL : (DATA.quizzes || [])).find(x => x.id === i.quiz), qs = q ? (q.in_progress ? " · In progress" : q.official != null ? ` · ${q.passed ? "Passed" : "Not passed"} ${pct(q.official)}` : q.overdue ? " · Past due" : " · Not taken") : i.kind === "quiz" ? " · Not yet available" : "";
         const shut = (i.quiz || i.kind === "quiz") && !DATA.quizzes_on, open = i.open && !shut;   // Quizzes switched off in strmera
-        return `<li>${open ? `<button type="button" class="mat-item" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(shut ? " · Coming soon" : qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
+        return `<li>${open ? `<button type="button" class="mat-item${i.text ? " txt" : ""}" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(shut ? " · Not yet available" : qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
       : `<div class="card"><h2>Learning Hub</h2><p class="muted">Lessons will show here once your instructors post them.</p></div>`);
-    document.querySelectorAll("[data-hub]").forEach(b => b.onclick = () => openLink({ id: +b.dataset.hub }));
-    // A quiz opens in the student's quiz list (LMS › Quizzes), where it's taken, retaken and reviewed.
-    document.querySelectorAll("[data-hubq]").forEach(b => b.onclick = () => { LMSV = "quizzes"; go("lms");
+    document.querySelectorAll("[data-hub]").forEach(b => b.onclick = () => { const i = H.flatMap(t => t.items).find(x => x.id === +b.dataset.hub);
+      // Opens on top of this page (assets/viewer.js); closing comes back to this module and card.
+      CalaceView.open({ title: i.title, kind: (HUB_KIND[i.kind] || HUB_KIND.link)[0], text: i.description, fileName: i.file, load: i.text ? null : async () => (await api("room_open", { method: "POST", body: JSON.stringify({ id: i.id }) })).url }); });
+    // A quiz opens in Scores, where it's taken, retaken and reviewed.
+    document.querySelectorAll("[data-hubq]").forEach(b => b.onclick = () => { RV = "scores"; room();
       const go2 = document.querySelector(`[data-qgo="${b.dataset.hubq}"]`); if (go2) { go2.closest("li").classList.add("qz-hl"); go2.scrollIntoView({ block: "center" }); go2.focus({ preventScroll: true }); } });
   }
   async function openLink(q) {
@@ -1216,6 +1246,7 @@
 
   // ---- Class Members
   function roomMembers() {
+    if (!ROOM.members) return body(`<div class="card"><h2>Class Members</h2><p class="muted">The class list isn't shown right now.</p></div>`);
     const M = ROOM.members, chip = n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span>${esc(n)}</li>`;
     body(`<div class="card"><h2>Class Members</h2>
       <h3 class="mem-h">Instructors</h3>${M.instructors.length ? `<ul class="mem-grid">${M.instructors.map(chip).join("")}</ul>` : `<p class="muted">Your instructors will show here.</p>`}
@@ -1284,7 +1315,7 @@
   }
 
   // Local testing only: render the dashboard from sample data without signing in.
-  if (location.hostname === "localhost") window.__studentDebug = { show(p, tab, rm, feed) { DATA = p; TAB = tab || "home"; ROOM = rm || null; FEED_DEBUG = feed || null; FEED = null; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
+  if (location.hostname === "localhost") window.__studentDebug = { show(p, tab, rm, feed) { DATA = p; TAB = tab === "room" ? "lms" : tab || "home"; LMSV = ""; ROOM = rm || null; ROOM_READY = true; FEED_DEBUG = feed || null; FEED = null; $("who").hidden = false; $("who").textContent = p.student.first_name + " " + p.student.last_name; $("signout").hidden = false; layout(); }, go };
   // ---------------------------------------------------------------- start
   $("signout").onclick = async () => { try { sessionStorage.removeItem("calace.staffView"); } catch (_) {} await sb.auth.signOut(); if (CHAT.started) { location.replace(location.pathname); return; } DATA = null; TAB = "home"; history.replaceState(null, "", location.pathname); signIn("You're signed out."); };
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !DATA && /access_token|code=/.test(location.href)) load(true); });

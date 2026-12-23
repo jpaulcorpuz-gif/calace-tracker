@@ -488,3 +488,9 @@ body:has(.qz-take) .chat-dock{display:none}   /* no chat while taking a quiz */
 @media (max-width:420px){.nl .brand small{display:none}.nl .brand b{white-space:nowrap}}
 @media (prefers-reduced-motion:reduce){.nl .nav{transition:none!important}}
 @media print{.nl .nav,#bell,#menu-btn{display:none}}
+
+/* Learning Management System (Dec 22): My Progress, Scores, text materials */
+.rm-prog{padding-bottom:14px}.rm-prog-t{display:flex;align-items:center;justify-content:space-between;gap:12px}.rm-prog-t h2{margin:0}.rm-prog-t b{font-size:20px;color:var(--ink-green)}.rm-prog .rm-bar i{transition:width .3s ease}.rm-prog .small{margin:4px 0 0}
+.rm-scores li.off{opacity:.72}.rm-scores .pill.off{background:var(--soft);color:var(--muted)}
+.mat-item.txt em{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+@media (prefers-reduced-motion:reduce){.rm-prog .rm-bar i{transition:none}}

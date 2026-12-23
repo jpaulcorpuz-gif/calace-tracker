@@ -50,11 +50,12 @@ async function lmsCfg() {
   const v = (data?.value ?? {}) as Record<string, any>;
   return { deadline_time: String(v.deadline_time || "17:00"), deadline_days: Number(v.deadline_days ?? 1), reminders: { enabled: false, before_hours: 48, overdue: true, failed: true, repeat_days: 3, ...(v.reminders ?? {}) } };
 }
-type Att = { quiz_id: number; student_id: string; attempt_no: number; status: string; score: number | null; adjusted_score: number | null };
+type Att = { quiz_id: number; student_id: string; attempt_no: number; status: string; score: number | null; adjusted_score: number | null; pinned?: boolean };
 const eff = (a: Att) => Number(a.adjusted_score ?? a.score ?? 0);
 function officialOf(atts: Att[]) {
   const sub = atts.filter(a => a.status === "submitted").sort((a, b) => a.attempt_no - b.attempt_no);
   if (!sub.length) return null;
+  const pin = sub.find(a => a.pinned); if (pin) return pin;   // a score staff edited is final
   const best = sub.slice(0, 2).reduce((m, a) => eff(a) > eff(m) ? a : m);
   return eff(best) >= QZ_PASS ? best : (sub.slice(2).find(a => eff(a) >= QZ_PASS) ?? best);
 }
@@ -122,7 +123,7 @@ async function quizState(ids?: string[]) {
     everyRow("quiz_deadlines", "*"),
     everyRow("program_schedules", "id, cohort_id, track, published", q => q.gt("version", 0)),
     v2Rooms(people)]);
-  const atts = people.length ? await everyRow("quiz_attempts", "id, quiz_id, student_id, attempt_no, status, score, adjusted_score", q => q.in("student_id", people.map(s => s.id)).neq("status", "voided")) : [];
+  const atts = people.length ? await everyRow("quiz_attempts", "id, quiz_id, student_id, attempt_no, status, score, adjusted_score, pinned", q => q.in("student_id", people.map(s => s.id)).neq("status", "voided")) : [];
   const now = Date.now();
   return { cfg, list: people.map(s => {
     const items = ((scheds.find(p => p.cohort_id === s.cohort_id && p.track === trackOf(s)) ?? {}).published ?? []) as Record<string, any>[];

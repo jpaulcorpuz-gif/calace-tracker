@@ -249,7 +249,7 @@ async function dashboard(req: Request) {
     announcements: annList,
     handbook: regPaid ? { url: handbookUrl(s.program) } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
-      today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn && !zoomOn ? (String(cfgA.zoom_url || "") || null) : null } : null,
+      today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn && !zoomOn ? zoomLinkFor(cfgA, s.program) : null, zoom_on: zoomLinkOn(cfgA, s.program) } : null,
       // Zoom attendance: AM and PM sessions with personal join links (POST zoom_join); replaces check-in for this start date.
       zoom: zoomOn ? { sessions: (["am", "pm"] as const).filter(x => zoomOn.includes(x)).map(x => ({ session: x, label: x === "am" ? "Morning session" : "Evening session", time: x === "am" ? "9:00 AM - 1:00 PM PT" : "5:00 PM - 9:00 PM PT" })) } : null },
     schedule: prog && prog.version > 0 && Array.isArray(prog.published) && !s.withdrawn && !s.dropped
@@ -508,6 +508,12 @@ async function zoomJoin(req: Request) {
   return json(req, { url: j.join_url });
 }
 
+// The Class Zoom link shows after check-in only for the programs ticked on strmera's Attendance page (CNA Hybrid until someone changes it).
+const zoomLinkFor = (cfg: Record<string, unknown>, program: unknown) => {
+  const on = (cfg.zoom_programs ?? { hybrid: true }) as Record<string, unknown>;
+  return on[String(program)] === true ? String(cfg.zoom_url || "") || null : null;
+};
+const zoomLinkOn = (cfg: Record<string, unknown>, program: unknown) => ((cfg.zoom_programs ?? { hybrid: true }) as Record<string, unknown>)[String(program)] === true;
 async function checkin(req: Request) {
   const s = await me(req), t = today();
   if (s.withdrawn || s.dropped) throw new HttpError(403, "Your enrollment isn't active. Text us at (408) 256-1347.");
@@ -525,7 +531,7 @@ async function checkin(req: Request) {
     const { error } = await db.from("attendance").insert({ student_id: s.id, cohort_id: s.cohort_id, track, day: t, kind, status: "present", source: "student", checked_in_at: new Date().toISOString(), marked_by: `Student: ${s.email}` });
     if (error && !/duplicate/i.test(error.message)) { console.error("checkin", error.message); throw new HttpError(500, "We couldn't check you in. Please try again."); }
   }
-  return json(req, { ok: true, zoom: String(c.zoom_url || "") || null });
+  return json(req, { ok: true, zoom: zoomLinkFor(c, s.program) });
 }
 
 // ---------------------------------------------------------------- program materials
@@ -557,11 +563,12 @@ async function material(req: Request) {
 // the first later passing attempt. Deadline: the LMS settings' time, a set number of days after the module's last theory
 // day on the published Program Schedule (final exam: after the last theory day), unless staff set another one.
 const QZ_PASS = 79;
-type Att = { id: number; quiz_id: number; attempt_no: number; status: string; score: number | null; adjusted_score: number | null; submitted_at: string | null; started_at: string; late: boolean; due_at: string | null };
+type Att = { id: number; quiz_id: number; attempt_no: number; status: string; score: number | null; adjusted_score: number | null; pinned?: boolean; submitted_at: string | null; started_at: string; late: boolean; due_at: string | null };
 const effScore = (a: Att) => Number(a.adjusted_score ?? a.score ?? 0);
 function officialOf(atts: Att[]) {
   const sub = atts.filter(a => a.status === "submitted").sort((a, b) => a.attempt_no - b.attempt_no);
   if (!sub.length) return null;
+  const pin = sub.find(a => a.pinned); if (pin) return pin;   // a score staff edited is final, whatever is retaken later
   const best = sub.slice(0, 2).reduce((m, a) => effScore(a) > effScore(m) ? a : m);
   return effScore(best) >= QZ_PASS ? best : (sub.slice(2).find(a => effScore(a) >= QZ_PASS) ?? best);
 }
@@ -628,7 +635,7 @@ async function quizSummary(s: Record<string, unknown>, track: string, _items: Re
   if (!list.length) return [];
   const ids = list.map(q => q.id), all = list.flatMap(srcIds);
   const [{ data: atts }, { data: qq }] = await Promise.all([
-    db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, submitted_at, started_at, late, due_at").eq("student_id", s.id).in("quiz_id", all),
+    db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, pinned, submitted_at, started_at, late, due_at").eq("student_id", s.id).in("quiz_id", all),
     db.from("quiz_questions").select("quiz_id").in("quiz_id", ids)]);
   const now = Date.now();
   return list.sort((a, b) => Number(a.is_final) - Number(b.is_final) || (a.module ?? 0) - (b.module ?? 0)).map(q => {
@@ -636,7 +643,7 @@ async function quizSummary(s: Record<string, unknown>, track: string, _items: Re
     const review = q.show_answers === "now" ? !!off : q.show_answers === "after_due" ? !!off && !!due && Date.parse(due) < now : false;
     return { id: q.id, src: srcIds(q), title: q.title, module: q.module, is_final: q.is_final, instructions: q.instructions, time_limit_min: q.time_limit_min,
       questions: (qq ?? []).filter(x => x.quiz_id === q.id).length, due_at: due, overdue: !off && !!due && Date.parse(due) < now,
-      official: off ? effScore(off) : null, passed: !!off && effScore(off) >= QZ_PASS, late: !!off && off.late, review,
+      official: off ? effScore(off) : null, passed: !!off && effScore(off) >= QZ_PASS, edited: !!off?.pinned, late: !!off && off.late, review,
       in_progress: mine.some(a => a.status === "in_progress"),
       attempts: mine.filter(a => a.status === "submitted").sort((a, b) => a.attempt_no - b.attempt_no).map(a => ({ n: a.attempt_no, score: effScore(a), at: a.submitted_at, late: a.late })) };
   });
@@ -705,7 +712,7 @@ async function quizSubmit(req: Request) {
   const { error } = await db.from("quiz_attempts").update({ answers, correct, total, points_earned: earned, points_total: possible, score, late, submitted_at: now, status: "submitted" }).eq("id", a.id).eq("status", "in_progress");
   if (error) { console.error("quiz submit", error.message); throw new HttpError(500, "We couldn't submit your quiz. Please try again."); }
   // Official score now, and tick Quizzes / Final exam on the student record once passed (never unticked here).
-  const { data: mine } = await db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, submitted_at, started_at, late, due_at").eq("student_id", s.id).neq("status", "voided");
+  const { data: mine } = await db.from("quiz_attempts").select("id, quiz_id, attempt_no, status, score, adjusted_score, pinned, submitted_at, started_at, late, due_at").eq("student_id", s.id).neq("status", "voided");
   const { list } = await quizContext(s, trackOf(s));
   const attsOf = (qq: Record<string, unknown>) => ((mine ?? []) as Att[]).filter(x => srcIds(qq).includes(Number(x.quiz_id)));
   const cur = quizOfAttempt(list, q.id) ?? q, off = officialOf(attsOf(cur));
@@ -873,8 +880,19 @@ async function room(req: Request) {
   const quizOpen = new Set((pq ?? []).map(q => q.id));
   const hub = (topics ?? []).map(tp => ({ id: tp.id, title: tp.title, module: tp.module,
     items: (res ?? []).filter(x => x.topic_id === tp.id && live(x)).map(x => ({ id: x.id, kind: x.kind, title: x.title, description: x.description || "",
-      quiz: x.kind === "quiz" && quizOpen.has(x.quiz_id) ? x.quiz_id : null, open: x.kind === "quiz" ? quizOpen.has(x.quiz_id) : !!(x.url || x.file_path) })) }))
+      quiz: x.kind === "quiz" && quizOpen.has(x.quiz_id) ? x.quiz_id : null, open: x.kind === "quiz" ? quizOpen.has(x.quiz_id) : !!(x.url || x.file_path || x.description), text: x.kind !== "quiz" && !x.url && !x.file_path, file: x.file_path ? x.file_name || "" : "" })) }))
     .filter(tp => tp.items.length);
+  // ---- the 18 required assessments (17 module quizzes and the final exam), this student's own results only.
+  // Passed counts once each. One that isn't published (or while quizzes are switched off) is "unavailable" and never lowers the total.
+  const [open18, mineQ] = await Promise.all([quizzesOn(s.id), quizSummary(s, trackOf(s), [])]);
+  const scores = Array.from({ length: 18 }, (_, i) => {
+    const q = i < 17 ? mineQ.find(x => !x.is_final && Number(x.module) === i + 1) : mineQ.find(x => x.is_final);
+    return { module: i < 17 ? i + 1 : null, final: i === 17, quiz: q && open18 ? q.id : null, title: q && open18 ? q.title : "",
+      status: q?.passed ? "passed" : q && q.official != null ? "retake" : q && open18 ? "not_started" : "unavailable",
+      score: q ? q.official : null, edited: !!q?.edited, tries: q ? q.attempts.length : 0, due_at: q && open18 ? q.due_at : null, overdue: !!q && open18 && q.overdue, in_progress: !!q && open18 && q.in_progress };
+  });
+  const passed = scores.filter(x => x.status === "passed").length;
+  const progress = { passed, total: 18, complete: passed === 18 };
   // ---- members
   let members = null;
   if (cfg.show_members) {
@@ -885,7 +903,7 @@ async function room(req: Request) {
     members = { classmates, instructors };
   }
   return json(req, { enabled: true, room: { id: r.id, name: r.name, color: r.color, start: r.start_date, end: r.end_date, track: r.track, program: prog?.name || "" },
-    clinical, hub, members, me: { short: shortName(s) } });
+    clinical, hub, members, scores, progress, me: { short: shortName(s) } });
 }
 
 // POST room_feed: the Class Feed (newest first, 60 posts, with their comments). Removed entries keep their place.
@@ -938,7 +956,7 @@ async function roomOpen(req: Request) {
     const now = new Date().toISOString();
     const { data: x } = await db.from("lms_resources").select("*").eq("id", Number(d.id) || 0).eq("classroom_id", r.id).maybeSingle();
     if (!x || x.kind === "quiz" || !(x.status === "published" || (x.status === "scheduled" && x.publish_at && x.publish_at <= now))) throw new HttpError(404, "That item isn't available.");
-    if (!x.file_path) { if (!x.url) throw new HttpError(404, "That item has no link."); return json(req, { url: x.url }); }
+    if (!x.file_path) { if (!x.url) throw new HttpError(404, "That item has no link."); return json(req, { url: x.url, file: "" }); }
     path = x.file_path;
   }
   const { data, error } = await db.storage.from("materials").createSignedUrl(path, 3600, { download: false });

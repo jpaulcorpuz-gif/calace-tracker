@@ -1264,3 +1264,9 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .bill-table tr.pay-hl td{background:var(--due-soft);animation:pay-hl 1.6s ease-out 2}
 .bill-table tr.pay-hl td:first-child{box-shadow:inset 3px 0 0 var(--due, #C8742A)}
 @keyframes pay-hl{50%{background:transparent}}
+
+/* LMS handoff (Dec 22): assessments passed, score history, Zoom by program */
+.lg-done{white-space:nowrap;min-width:92px}.lg-bar{display:block;height:5px;margin-top:4px;border-radius:9px;background:var(--line);overflow:hidden}.lg-bar i{display:block;height:100%;background:var(--teal);border-radius:9px}
+.gr-histl{list-style:none;margin:6px 0 0;padding:0}.gr-histl li{padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}.gr-histl small{display:block;color:var(--muted);margin:2px 0}.gr-histl span{display:block;overflow-wrap:anywhere}
+.att-zprog{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:8px;font-size:13px}.att-zprog span{color:var(--muted)}.att-zprog label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:600;cursor:pointer}.att-zprog input{width:16px;height:16px;margin:0;flex:none}
+.gr-att .lnk{border:0;background:none;padding:2px 4px;font:inherit;font-weight:700;color:var(--teal-deep);cursor:pointer;white-space:nowrap}.gr-att .lnk:hover{text-decoration:underline}.gr-att .lnk.danger{color:var(--hold)}
