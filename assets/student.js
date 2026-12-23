@@ -76,7 +76,7 @@
       <form id="af" novalidate>
         <label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required>
         <div id="pw-box"><label for="a-pw">Password</label><input id="a-pw" type="password" autocomplete="current-password"></div>
-        <div id="code-box" hidden><label for="a-code">6-digit code</label><input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456"></div>
+        <div id="code-box" hidden><label for="a-code">Code from your email</label><input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="16"></div>
         <div id="staff-box" hidden><label for="a-staff">Your staff email</label><input id="a-staff" type="email" autocomplete="username">
           <label for="a-master">Master password</label><input id="a-master" type="password" autocomplete="off"></div>
         <p class="err" id="a-err" hidden></p>
@@ -119,7 +119,7 @@
           $("a-help").innerHTML = `If <b>${esc(email)}</b> is registered with us, a sign-in code is on its way. Check your inbox and spam folder${r.mode === "supabase" ? " (the email may have a sign-in link instead; clicking it works too)" : ""}. No email after a few minutes? Text us at (408) 256-1347.`;
         } else {
           const token = $("a-code").value.replace(/\D/g, "");
-          if (token.length < 6) throw new Error("Enter the 6-digit code from the email.");
+          if (token.length < 6) throw new Error("Enter the full code from the email.");
           const { error } = await sb.auth.verifyOtp({ email, token, type: "email" });
           if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code didn't work or has expired. Send a new one." : error.message);
           await load(true);
