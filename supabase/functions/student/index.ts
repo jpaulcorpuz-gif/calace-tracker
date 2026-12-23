@@ -52,7 +52,9 @@ const LINKS = {
   full_1798: "https://pay.calacenursingacademy.com/b/fZe3dqchP9ML6OcbIN",
   balance_1598: "https://pay.calacenursingacademy.com/b/3cIfZibQBccYeyf1Xvfw40y",
 };
-const HANDBOOK_URL = "https://drive.google.com/file/d/1DLMA97mxBEEQ_xvfDy9SzOwokXKr1Y0m/view";   // shown only after the registration is paid
+// The Student Handbook for each program: the same files the two welcome emails attach. Shown only after the registration is paid.
+const HANDBOOKS = "https://gtltpewsxxycrmnnhqum.supabase.co/storage/v1/object/public/email-assets/attachments/";
+const handbookUrl = (program: unknown) => HANDBOOKS + (program === "in_person" ? "f51becb4-d64d-41b6-a421-b31a0ae649f4.pdf" : "57e40575-90a7-42e7-a3bc-052ed20bcbd5.pdf");
 const ATT_KINDS = ["theory", "clin", "makeup", "cmk"];
 const cardFee = (a: number) => Math.round(((a + 0.30) / (1 - 0.029) - a) * 100) / 100;
 const REQS: [string, string, string][] = [
@@ -245,7 +247,7 @@ async function dashboard(req: Request) {
       receipts: (files ?? []).filter(f => f.kind === "receipt").map(f => ({ name: f.file_name, date: String(f.uploaded_at).slice(0, 10) })) },
     documents: (files ?? []).filter(f => f.kind !== "receipt" && f.kind !== "283b_final").map(f => ({ kind: DOCS[f.kind] ?? f.kind, name: f.file_name, date: String(f.uploaded_at).slice(0, 10), review: f.review_status === "approved" ? null : f.review_status })),
     announcements: annList,
-    handbook: regPaid ? { url: HANDBOOK_URL } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
+    handbook: regPaid ? { url: handbookUrl(s.program) } : { locked: true, registration_due: reg ? Math.round(reg.open * 100) / 100 : null },
     attendance: { days: attDays, enabled: cfgA.checkin !== false && !(s.withdrawn || s.dropped),
       today: todayOnline ? { kind: todayOnline.kind, label: todayOnline.label, status: todayOnline.status, checked_in: checkedIn, zoom: checkedIn && !zoomOn ? (String(cfgA.zoom_url || "") || null) : null } : null,
       // Zoom attendance: AM and PM sessions with personal join links (POST zoom_join); replaces check-in for this start date.
