@@ -90,7 +90,7 @@
   async function checkout() {
     if (!PICK) { box().innerHTML = `<p class="muted">Choose a payment option above to continue.</p>`; return; }
     if (DEMO) { BILL = DEMO_BILL; CHOICE = pickToChoice(); return payStep(); }
-    if (!sb) { box().innerHTML = `<p class="err">Online payment isn't available right now. Please pay by Zelle or check below, or call (408) 256-0763.</p>`; return; }
+    if (!sb) { box().innerHTML = `<p class="err">Online payment isn't available right now. Please pay by Zelle or check below, or call (408) 256-1347.</p>`; return; }
     const { data } = await sb.auth.getSession();
     if (data.session) return account();
     emailStep();
@@ -126,7 +126,7 @@
       <form id="cf" novalidate><div class="f"><label for="co-code">Code from your email</label><input id="co-code" inputmode="numeric" autocomplete="one-time-code" maxlength="16"></div>
       <p class="err" id="co-err" hidden></p>
       <div class="row"><button class="btn primary" type="submit" id="co-go">Continue</button><button class="linkbtn" type="button" id="co-back">Use a different email</button></div></form>
-      <p class="small muted" style="margin-top:14px">No code after a few minutes? You may not be registered with this email. <a href="${REGISTER_CNA}">Register for a CNA class</a>, or text us at (408) 256-0763.</p>`;
+      <p class="small muted" style="margin-top:14px">No code after a few minutes? You may not be registered with this email. <a href="${REGISTER_CNA}">Register for a CNA class</a>, or text us at (408) 256-1347.</p>`;
     $("co-code").focus();
     $("co-back").onclick = () => emailStep();
     $("cf").onsubmit = async e => {
