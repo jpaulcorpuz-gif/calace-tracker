@@ -22,7 +22,7 @@ const REQS = [["form_283b", "283B form", "283B"], ["live_scan", "Live Scan", "Li
 const CLINICAL_REQS = ["form_283b", "live_scan", "tb_test", "physical_exam", "onboarding", "valid_id"];
 // Covid vaccination: required only for students at the Sacramento sites American River Center and Cedarwood, needed before clinicals there.
 const COVID = ["covid_vaccine", "Covid vaccination", "Covid"];
-const GRID_REQS = [...REQS.slice(0, 6), COVID, ...REQS.slice(6)];
+const GRID_REQS = [...REQS.slice(0, 6), REQS.find(r => r[0] === "oasys"), COVID, ...REQS.slice(6).filter(r => r[0] !== "oasys")];   // the Students table: OASYS sits right after Valid ID
 const ATT = [["theory_attendance", "Theory attendance", "Theory"], ["clinical_attendance", "Clinical attendance", "Clinical"]];
 const EXAMS = [["quizzes", "Quizzes 1–17", "Quizzes"], ["final_exam", "Final exam", "Final exam"]];
 const OASYS = ["", "Not started", "Submitted", "Approved"];
@@ -256,7 +256,7 @@ function fullName(s) { return (s.last_name || "") + ", " + (s.first_name || "");
 function cohortOf(s) { return S.cohorts.find(c => c.id === s.cohort_id) || null; }
 function siteOf(s) { return S.sites.find(x => x.id === s.site_id) || null; }
 function isSac(s) { const x = siteOf(s); return !!x && /american river|cedarwood/i.test(x.name + " " + x.short_name); }   // Covid vaccination applies to American River Center and Cedarwood (Sacramento)
-function reqsFor(s) { return isSac(s) ? GRID_REQS : REQS; }
+function reqsFor(s) { return isSac(s) ? GRID_REQS : GRID_REQS.filter(r => r !== COVID); }
 function reqCell(s, k, l, cls) { const f = !s[k] && reviewDoc(s.id, k); return f ? `<button class="tk review" type="button" data-open="docs" aria-label="${esc(l)}: uploaded by the student, waiting for review" title="${esc(l)}: uploaded by the student. Click to review it.">${icon("file")}</button>` : k === "covid_vaccine" && !isSac(s) ? `<button class="tk na" type="button" disabled aria-label="Covid vaccination: American River Center and Cedarwood only" title="Covid vaccination: American River Center and Cedarwood only">–</button>` : toggleCell(k, l, s[k], cls); }
 function startOf(s) { const c = cohortOf(s); return c ? c.start_date : ""; }
 function endOf(s) { if (s.end_date) return s.end_date; const c = cohortOf(s); return c ? (s.schedule === "weekend" && c.weekend_end ? c.weekend_end : c.weekday_end) || "" : ""; }
@@ -7467,10 +7467,11 @@ async function loadBenefits() {
   S.refunds = e.data || []; S.refundsMissing = !!e.error;
   S.benefitsMissing = !!(a.error || b.error || c.error || d.error);
   S.promos = a.data || []; S.stuPromos = b.data || []; S.adjust = c.data || []; S.referrals = d.data || [];
-  render(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
+  render(); refreshNotif(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
 }
 function benefitChange(key, p) {
   if (p.eventType === "DELETE") removeLocal(S[key], p.old.id); else upsertLocal(S[key], p.new);
+  if (key === "refunds") { if (p.eventType === "INSERT") ntToast("pay", p.new, "refund"); refreshNotif(); }
   render(); if (S.page === "billing" && !$("layer").innerHTML) renderBilling(); refreshBillTab();
 }
 function meName() { return (S.me && (S.me.full_name || S.me.email)) || "Staff"; }
@@ -9395,7 +9396,7 @@ async function removeDoc(id) {
 }
 
 /* ---------------- Notifications: $ (payments) and document (student uploads) in the header ---------------- */
-// Payments: online/Stripe payments, payments other staff record, payments waiting to be verified, and receipts students upload.
+// Payments: online/Stripe payments, payments other staff record, payments waiting to be verified, receipts students upload, and refunds they ask for.
 // Documents: requirement files students upload from their Student Portal. "Seen" is remembered per staff member on this browser.
 const NT = { open: null };
 // RNA / HHA / CEU payments live on the sign-up (no payments rows): the activity log's field changes say when they happened.
@@ -9432,7 +9433,10 @@ function ntItems(kind) {
       .concat(S.files.filter(f => f.kind === "receipt" && fromStudent(f))
         .map(f => { const p = f.drive_file_id && S.payAll.find(x => x.status === "pending" && x.proof_file_id === f.drive_file_id);   // the Zelle/check/cash payment this receipt made
           return { id: "r" + f.id, at: f.uploaded_at, s: stu(f.student_id), title: "Payment receipt uploaded", sub: (p ? "Waiting to be verified · " : "") + (f.file_name || "Receipt"), warn: true, pay: p ? p.id : null }; }))
-      .concat(can("programs") ? (S.ntLog || []).filter(r => ntLogRow(r) && String(r.at) >= since && String(r.user_email || "").toLowerCase() !== me).map(ntProgItem) : []);
+      .concat(can("programs") ? (S.ntLog || []).filter(r => ntLogRow(r) && String(r.at) >= since && String(r.user_email || "").toLowerCase() !== me).map(ntProgItem) : [])
+      // Refunds students ask for in their portal: listed first until staff review them, however old.
+      .concat((S.refunds || []).filter(r => r.source === "student" && stu(r.student_id) && (r.status === "pending_review" || String(r.created_at || "") >= since)).map(r => { const wait = r.status === "pending_review", m = rfAmount(r);
+        return { id: "f" + r.id, at: r.created_at, s: stu(r.student_id), refund: r.id, title: "Refund requested" + (m > 0 ? " · estimated " + money2(m) : ""), sub: wait ? "Waiting for review" : (RF_ST[r.status] || RF_ST.draft)[1], warn: wait, wait }; }));
   } else {
     const wait = f => REVIEW_KINDS.includes(f.kind) && f.review_status === "pending";   // stays listed first until someone reviews it, however old
     out = S.files.filter(f => f.kind !== "receipt" && (fromStudent(f) || (wait(f) && stu(f.student_id))))
@@ -9453,7 +9457,7 @@ function refreshNotif() {
   box.hidden = !kinds.length;
   box.innerHTML = kinds.map(([k, ic, label]) => {
     const n = ntItems(k).filter(x => x.wait || String(x.at) > (seen[k] || "")).length;
-    return `<button type="button" class="nt-btn nt-${k}${n ? " on" : ""}" data-nt="${k}" aria-haspopup="dialog" aria-expanded="${NT.open === k}" aria-label="${label}${n ? `: ${n} new${k === "doc" ? " or waiting for review" : ""}` : ""}" title="${label}">${icon(ic)}${n ? `<span class="nt-ct">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
+    return `<button type="button" class="nt-btn nt-${k}${n ? " on" : ""}" data-nt="${k}" aria-haspopup="dialog" aria-expanded="${NT.open === k}" aria-label="${label}${n ? `: ${n} new${k === "msg" ? "" : " or waiting for review"}` : ""}" title="${label}">${icon(ic)}${n ? `<span class="nt-ct">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
   }).join("");
   box.querySelectorAll("[data-nt]").forEach(b => b.onclick = e => { e.stopPropagation(); NT.open === b.dataset.nt ? ntClose() : ntOpen(b.dataset.nt); });
   if (NT.open) ntPanel();
@@ -9473,13 +9477,14 @@ function ntPanel() {
   let pop = $("nt-pop"); if (!pop) { pop = document.createElement("div"); pop.id = "nt-pop"; pop.className = "nt-pop"; pop.setAttribute("role", "dialog"); document.body.appendChild(pop); }
   const kind = NT.open, items = ntItems(kind), title = kind === "msg" ? "Messages" : kind === "pay" ? "Payments" : "Student uploads";
   pop.setAttribute("aria-label", title);
-  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "msg" ? "chat" : kind === "pay" ? "dollar" : "file")}${title}</b><span>${kind === "doc" && items.some(x => x.wait) ? items.filter(x => x.wait).length + " to review" : kind === "msg" ? "Unread chats and email" : "Last 30 days"}</span></div>
-    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${x.chat || String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.chat ? `data-ntchat="${x.chat}"` : x.mail ? `data-ntmail="${esc(x.mail)}" data-ntbox="${esc(x.box)}"` : x.s ? `data-ntstu="${x.s.id}"${x.pay ? ` data-ntpay="${x.pay}"` : ""}` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
+  pop.innerHTML = `<div class="nt-head"><b>${icon(kind === "msg" ? "chat" : kind === "pay" ? "dollar" : "file")}${title}</b><span>${kind !== "msg" && items.some(x => x.wait) ? items.filter(x => x.wait).length + " to review" : kind === "msg" ? "Unread chats and email" : "Last 30 days"}</span></div>
+    <div class="nt-list">${items.length ? items.map(x => `<button type="button" class="nt-item${x.chat || String(x.at) > NT.seenBefore ? " new" : ""}${x.warn ? " warn" : ""}" ${x.chat ? `data-ntchat="${x.chat}"` : x.mail ? `data-ntmail="${esc(x.mail)}" data-ntbox="${esc(x.box)}"` : x.s ? `data-ntstu="${x.s.id}"${x.pay ? ` data-ntpay="${x.pay}"` : ""}${x.refund ? ` data-ntrefund="${x.refund}"` : ""}` : `data-ntprog="${esc(x.oprog)}" data-ntname="${esc(x.name)}"`}>
       <span class="nt-dot" aria-hidden="true"></span><span class="nt-txt"><b>${esc(x.s ? x.s.first_name + " " + x.s.last_name : x.name)}</b><span>${esc(x.title)}</span><small>${esc(x.sub)}</small></span><time>${esc(ntAgo(x.at))}</time></button>`).join("")
       : `<p class="nt-empty">${kind === "msg" ? "No unread chats or new email." : kind === "pay" ? "No new payments in the last 30 days." : "No uploads from students in the last 30 days."}</p>`}</div>`;
   const r = btn.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
   pop.style.width = w + "px"; pop.style.top = (r.bottom + 8) + "px"; pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
-  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = b.dataset.ntstu, k = NT.open, pay = +b.dataset.ntpay; ntClose();
+  pop.querySelectorAll("[data-ntstu]").forEach(b => b.onclick = () => { const id = b.dataset.ntstu, k = NT.open, pay = +b.dataset.ntpay, rf = +b.dataset.ntrefund; ntClose();
+    if (rf && can("payments") && S.refunds.some(r => r.id === rf)) return openRefund(rf);   // a refund request opens the refund itself
     // A payment still waiting to be verified opens Billing & Payments -> Pending Verification with its row lit up; anything else opens the student.
     if (pay && pageAllowed("billing") && S.payAll.some(p => p.id === pay && p.status === "pending")) openPendingPay(pay); else openDrawer(id, k === "doc" ? "docs" : "pay"); });   // ids are uuids: keep them as text
   pop.querySelectorAll("[data-ntchat]").forEach(b => b.onclick = () => { ntClose(); openChatAlert(+b.dataset.ntchat); });
@@ -9496,6 +9501,7 @@ function ntToast(kind, row, file) {
   const s = file === "log" ? {} : S.students.find(x => x.id === row.student_id); if (!s) return;
   if (!file) { if (/^project1/i.test(row.created_by || "") || String(row.created_by || "").toLowerCase() === String(S.me.email || "").toLowerCase() || !(row.status === "confirmed" || row.status === "pending")) return;
     toast(`New payment: ${s.first_name} ${s.last_name}, ${money2(row.amount)}`); }
+  else if (file === "refund") { if (row.source === "student") toast(`${s.first_name} ${s.last_name} requested a refund`); }
   else if (file === "log") { if (!can("programs") || !ntLogRow(row) || String(row.user_email || "").toLowerCase() === String(S.me.email || "").toLowerCase()) return; const x = ntProgItem(row); toast(`${x.name}: ${x.title}`); }
   else { if (!/^Student:/i.test(row.uploaded_by || "")) return; toast(row.kind === "receipt" ? `${s.first_name} ${s.last_name} uploaded a payment receipt` : `${s.first_name} ${s.last_name} uploaded ${docLabel(row.kind) || "a document"}`); }
 }
