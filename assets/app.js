@@ -1584,6 +1584,13 @@ function docsDue(program, start) {
   const ip = program === "in_person"; if (!start) return ip ? "the 2nd day of class" : "6 days after your start date";
   return new Date(new Date(start + "T12:00:00Z").getTime() + (ip ? 1 : 6) * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" });
 }
+// The student a template preview or test email is filled in with. A template for one program gets a student of that
+// program, so {docs_due} and the like show what its students really get.
+function sampleStudent(program) {
+  const ok = s => s.email && s.cohort_id && !s.withdrawn && !s.dropped, any = S.students.find(ok) || S.students[0] || null;
+  if (!program || !any) return any;
+  return S.students.find(s => ok(s) && s.program === program) || { ...any, program };
+}
 function emailValues(s) {
   const onboarding = (S.settings.onboarding_link && S.settings.onboarding_link.url) || "";
   if (!s) return { staff_name: (S.me && S.me.full_name) || "The CAL ACE team", onboarding_link: onboarding };
@@ -2096,7 +2103,8 @@ function openComposer(o) {
   // Send test to me: one copy to the signed-in staff member, filled in with a real student's details so fields can be checked.
   if ($("m-test")) $("m-test").onclick = async () => {
     const err = $("m-err"), b = $("m-test");
-    const sample = one || ((o.people || []).map(p => p.student).find(Boolean)) || S.students.find(s => s.email && s.cohort_id && !s.withdrawn) || S.students[0] || null;
+    const tid = ($("m-tpl") && $("m-tpl").value) || o.templateId, tpl = (S.templates || []).find(x => String(x.id) === String(tid));
+    const sample = one || ((o.people || []).map(p => p.student).find(Boolean)) || sampleStudent(tpl && tpl.auto_rule && tpl.auto_rule.program);
     const subject = $("m-subject").value.trim(); if (!subject) { err.hidden = false; err.textContent = "Add a subject."; return; }
     b.disabled = true; b.textContent = "Sending test…"; err.hidden = true;
     try {
@@ -2284,7 +2292,7 @@ function openTemplate(id, opts) {
       ${field("t-name", "Template name", t.name, "text", "w")}${field("t-subject", "Subject", t.subject, "text", "w")}</div>
       <div class="f w" style="margin-top:10px"><label>Message</label>${editorHtml("t-ed", t.body_html, t.attachments, auto && auto.fields, auto && auto.only)}</div>
       <p class="small-note">Use <b>Insert field</b> to add details that are filled in for each student, such as {first_name} or {start_date}. Paste images straight into the message, or use Image. ${auto && auto.only ? "These emails can't carry attachments." : "Attachments are stored with the template."}</p></section>
-      <section><h3>Preview <small>with a sample student</small></h3><div class="tpl-preview" id="t-prev"></div></section>
+      <section><h3>Preview <small id="t-prev-who">with a sample student</small></h3><div class="tpl-preview" id="t-prev"></div></section>
     </form>
     <div class="df">${edit ? `<button class="primary" type="button" id="t-save">Save template</button>` : ""}<button class="ghost" type="button" data-close="1">${edit ? "Cancel" : "Close"}</button>
       ${edit && id && !t.auto_key ? `<button class="danger" type="button" id="t-del">Delete template</button>` : ""}<span class="err" id="save-err" hidden></span></div>
@@ -2293,8 +2301,10 @@ function openTemplate(id, opts) {
   const readRule = () => ({ event: $("r-event").value, days: Math.max(0, Math.min(365, Math.round(num($("r-days").value)))), audience: $("r-aud").value, program: $("r-prog").value, missing_only: $("r-missing").checked });
   if (rule) { const sum = () => { $("r-sum").innerHTML = "<b>Sends:</b> " + esc(ruleText(readRule())); }; sum(); ["r-days", "r-event", "r-aud", "r-prog", "r-missing"].forEach(i => { $(i).addEventListener("input", sum); $(i).addEventListener("change", sum); }); }
   if (!edit) $("tf").querySelectorAll("input,textarea,select,button,[contenteditable]").forEach(x => { x.disabled = true; if (x.isContentEditable) x.contentEditable = "false"; });
-  const sample = S.students.find(s => s.email && s.cohort_id) || S.students[0] || null;
-  const preview = () => { $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample, false, auto && auto.sample))}</b></p>${clean(fillEmail(ed.html(), sample, true, auto && (auto.sampleBody || auto.sample)))}`; };
+  const preview = () => {
+    const prog = rule ? $("r-prog").value : "", sample = sampleStudent(prog);
+    $("t-prev-who").textContent = prog ? `with a sample ${lab(PROGRAMS, prog)} student` : "with a sample student";
+    $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample, false, auto && auto.sample))}</b></p>${clean(fillEmail(ed.html(), sample, true, auto && (auto.sampleBody || auto.sample)))}`; };
   preview(); $("tf").addEventListener("input", preview); $("t-ed").addEventListener("keyup", preview);
   $("tf").addEventListener("submit", e => e.preventDefault());
   if ($("t-save")) $("t-save").onclick = async () => {
