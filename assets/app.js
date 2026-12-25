@@ -90,8 +90,10 @@ function can(area, level = 1) { if (!S.me) return false; if (isAdmin()) return t
 function canEditScores() { return isAdmin() || (isInstructor() ? rolesOn() : canFlag("edit_scores") && can("training", 2)); }
 function lmsReleased() { return !!((S.settings || {}).lms_v2 || {}).students; }   // classrooms are on for all students
 function canFlag(f) { return isAdmin() || !!(S.me && !isInstructor() && (S.me.permissions || {})[f]); }
+const availOn = () => !!(window.CalaceAvail && CalaceAvail.usable());
 function pageAllowed(p) {
-  if (isInstructor()) return ["lms", "schedule", "timeclock"].includes(p) || (rolesOn() && INSTRUCTOR_PAGES.includes(p));
+  if (isInstructor()) return ["lms", "schedule", "timeclock"].includes(p) || (p === "availability" && availOn()) || (rolesOn() && INSTRUCTOR_PAGES.includes(p));
+  if (p === "availability") return false;   // everyone else has it as a tab on the Time Clock
   if (p === "home") return can("cna") || can("training") || can("leads") || can("overview");
   if (p === "schedule") return can("schedule");
   if (p === "students") return can("cna") || can("training");
@@ -602,7 +604,10 @@ function renderRail() {
   $("nav-time").setAttribute("aria-current", S.page === "timeclock"); $("nav-time-li").hidden = !pageAllowed("timeclock"); if (window.CalaceTime) CalaceTime.badge();
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
   $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram"); $("nav-lms-li").hidden = !pageAllowed("lms");
-  if (isInstructor()) { $("nav-lms").querySelector("span").lastChild.textContent = "My classes"; $("nav-lms").title = "The start dates assigned to you"; }
+  if (isInstructor()) { $("nav-lms").querySelector("span").lastChild.textContent = "My classes"; $("nav-lms").title = "The classes assigned to you"; }
+  $("nav-avail").setAttribute("aria-current", S.page === "availability"); $("nav-avail-li").hidden = !pageAllowed("availability");
+  $("nav-inbox").setAttribute("aria-current", S.page === "inbox" || S.page === "chat"); $("nav-inbox-li").hidden = !isInstructor() || !pageAllowed("inbox"); if (isInstructor() && (S.page === "inbox" || S.page === "chat")) $("nav-lms").setAttribute("aria-current", "false");
+  if (!isInstructor() && timeOffTab()) CalaceAvail.badge();
   { const n = S.payAll.filter(p => p.status === "pending").length; $("billing-ct").textContent = n ? n + " to verify" : ""; }
   if (!S.comm && pageAllowed("comms")) loadComm();
   const nComm = (S.comm || []).filter(e => !e.read_at && e.direction === "incoming").length, cct = $("comms-ct");
@@ -649,11 +654,12 @@ function renderHeader() {
     portal: ["Announcements", "The announcements students see on their dashboard, and the dashboard link."],
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
     attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
-    lms: isInstructor() ? ["My classes", "Attendance, grades, members, materials and messages for the start dates assigned to you."] : ["Student Management", "Everything for one program and start date: materials, attendance, members, grades, messages and the Student Portal."],
+    lms: isInstructor() ? ["My classes", "Attendance, grades, members, materials and messages for the classes assigned to you."] : ["Student Management", "Everything for one program and start date: materials, attendance, members, grades, messages and the Student Portal."],
     workspace: isInstructor() ? ["Schedule & Records", "Your class's published Program Schedule, and the CDPH records (E276C) to review and sign."] : ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", isInstructor() ? "Modules, slides, videos and reviewers your students see. You can open them; the office makes changes." : "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt" + (isInstructor() ? " or give a student more time." : ", correct a score or give a student more time.")],
-    inbox: ["Inbox", "School email from the shared school mailbox and your own work email. Students' replies from the Student Portal arrive here too."],
+    availability: ["Availability", "Set the hours you can work and ask for time off. The office answers your requests."],
+    inbox: ["Inbox", isInstructor() ? "Your own work email." : "School email from the shared school mailbox and your own work email. Students' replies from the Student Portal arrive here too."],
     chat: ["Chat","Messages with students and staff. Each start date gets its own group chats. Don't share patient names or health details."],
     members: ["Members", isInstructor() ? "Students and instructors on your start date." : "Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
     library: ["Learning Management System", "Programs are the templates for future classrooms."],
@@ -664,12 +670,12 @@ function renderHeader() {
     classes: ["Class Configuration", "Start dates, clinical facilities, seats, and the official RNA, HHA, BLS and CEU class dates."],
     ...(messagesOn() ? { chat: ["Inbox & Chat", "Your email and your chats, side by side."], inbox: ["Inbox & Chat", "Your email and your chats, side by side."] } : {}),
     timeclock: ["Time Clock", "Clock in and out, and see your hours. All times are California time."],
-    schedule: ["Schedule", "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
+    schedule: ["Schedule", isInstructor() ? "The classes, clinicals and events assigned to you. Click a day to see it." : "Classes, clinicals and events by day. Click a day to see it, or an entry to change it."] }[S.page];
   if (plain) {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">${isInstructor() ? "My classes" : "Student Management"}</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || ((S.page === "chat" || S.page === "inbox") && !isInstructor()) || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">${isInstructor() ? "My classes" : "Student Management"}</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3227,7 +3233,7 @@ async function loadStaff() {
 }
 function permsOf(m) { return m.role === "admin" ? Object.fromEntries(AREAS.map(([k]) => [k, 2]).concat([["delete", true], ["export", true], ["verify_payments", true], ["manage_promotions", true], ["approve_refunds", true], ["edit_scores", true]])) : { ...(ROLE_PRESETS[m.role] || {}), ...(m.permissions || {}) }; }
 function accessSummary(m) {
-  if (m.role === "instructor") return window.CalaceRoles ? CalaceRoles.summary(m) : "Assigned start dates only";
+  if (m.role === "instructor") return window.CalaceRoles ? CalaceRoles.summary(m) : "Assigned classes only";
   if (m.role === "admin") return "Everything";
   const p = permsOf(m), e = AREAS.filter(([k]) => num(p[k]) === 2).map(([, l]) => l), v = AREAS.filter(([k]) => num(p[k]) === 1).map(([, l]) => l);
   return [e.length ? "Edit: " + e.join(", ") : "", v.length ? "View: " + v.join(", ") : ""].filter(Boolean).join(" · ") || "No access";
@@ -3306,7 +3312,6 @@ function openStaff(email) {
       <section><div class="fg">${field("st-name", "Full name", m.full_name || "")}
         ${sel("st-role", "Role", m.role, ROLES.filter(([k]) => k !== "admin" || isAdmin()))}</div>
         <p class="small-note" id="st-rolenote">${m.role === "admin" ? "Admins can see and change everything, including this page." : "Changing the role resets the boxes below to that role's starting access."}</p></section>
-      <section id="st-inst" hidden><h3>Assigned start dates</h3><p class="small-note">Instructors open only these classes: attendance, grades, members, program materials, schedule, E276C signing and the class chats. They never see payments, documents, notes or other students.${rolesOn() ? "" : " Nothing opens for them until Instructors & CDPH reviewers is turned on under New features."}</p>${isAdmin() && window.CalaceRoles ? CalaceRoles.picker(m.email) : `<p class="small-note">Only an admin can change these.</p>`}</section>
       <section id="st-access"><h3>Access</h3><table class="perm-table"><thead><tr><th></th><th>None</th><th>View</th><th>Edit</th></tr></thead><tbody id="st-matrix">${matrix(m.role)}</tbody></table>
         <div class="checks" style="margin-top:12px">${chk("st-delete", "Can delete students and sign-ups", !!p.delete)}${chk("st-export", "Can export CSV", !!p.export)}${chk("st-verify", "Can verify payments (confirm Zelle, cash, check)", !!p.verify_payments)}${chk("st-promo", "Can manage promotions & pricing (promo codes, discounts, credits, referral credits)", !!p.manage_promotions)}${chk("st-refund", "Can approve and send refunds", !!p.approve_refunds)}${chk("st-scores", "Can edit quiz scores (needs Edit on Attendance & exams)", !!p.edit_scores)}</div></section>
       <section>${chk("st-active", "Can sign in (untick to turn off their access without removing them)", m.active)}${self ? `<p class="small-note">This is you. The tracker always keeps at least one active admin.</p>` : ""}</section>
@@ -3319,7 +3324,7 @@ function openStaff(email) {
     <div class="df"><button class="primary" type="button" id="st-save">Save access</button><button class="ghost" type="button" data-close="1">Cancel</button>
       ${self ? "" : `<button class="danger" type="button" id="st-del">Remove from staff</button>`}<span class="err" id="save-err" hidden></span></div>
   </div>`;
-  const syncAdmin = () => { const admin = $("st-role").value === "admin", inst = $("st-role").value === "instructor"; $("st-inst").hidden = !inst; $("st-access").hidden = inst; if (inst) $("st-rolenote").textContent = "Instructors have one fixed kind of access, limited to the start dates below."; document.querySelectorAll("#st-matrix input, #st-delete, #st-export, #st-verify, #st-promo, #st-refund, #st-scores").forEach(i => i.disabled = admin); };
+  const syncAdmin = () => { const admin = $("st-role").value === "admin", inst = $("st-role").value === "instructor"; $("st-access").hidden = inst; if (inst) $("st-rolenote").textContent = "Instructors have one fixed kind of access: their own classes, schedule and messages."; document.querySelectorAll("#st-matrix input, #st-delete, #st-export, #st-verify, #st-promo, #st-refund, #st-scores").forEach(i => i.disabled = admin); };
   $("st-role").addEventListener("change", e => {
     const r = e.target.value, pre = r === "admin" ? permsOf({ role: "admin" }) : ROLE_PRESETS[r];
     AREAS.forEach(([k]) => { const i = document.querySelector(`input[name="p-${k}"][value="${num(pre[k])}"]`); if (i) i.checked = true; });
@@ -3376,7 +3381,6 @@ async function saveStaff() {
   $("st-save").disabled = true;
   const { error } = await sb.from("staff").update(patch).eq("email", m.email);
   if (error) { $("st-save").disabled = false; const er = $("save-err"); er.hidden = false; er.textContent = errText(error); return; }
-  if (role === "instructor" && isAdmin() && window.CalaceRoles) { const bad = await CalaceRoles.savePicked(m.email); if (bad) { $("st-save").disabled = false; const er = $("save-err"); er.hidden = false; er.textContent = bad; return; } }
   if (S.me && S.me.email === m.email) Object.assign(S.me, patch);
   closeDrawer(); toast(`Saved access for ${patch.full_name || m.email}`); await loadStaff(); render();
 }
@@ -3512,7 +3516,7 @@ function t12(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); re
 function timeRange(e) { return e.start_time ? t12(e.start_time) + (e.end_time ? " – " + t12(e.end_time) : "") : "All day"; }
 function calEvents(from, to, o) {   // saved entries plus CNA start/end markers, filtered (o: filters to use instead of the calendar's)
   const c = o || S.cal, list = (S.events || []).filter(e => e.day >= from && e.day <= to && (!c.site || String(e.site_id) === c.site) && (!c.inst || (e.instructor || "") === c.inst) && (!c.kind || e.kind === c.kind));
-  if (c.starts && !c.site && !c.inst && (!c.kind || c.kind === "milestone")) S.cohorts.forEach(co => {
+  if (c.starts && !isInstructor() && !c.site && !c.inst && (!c.kind || c.kind === "milestone")) S.cohorts.forEach(co => {
     const prog = lab(PROGRAMS, co.program);
     if (co.start_date >= from && co.start_date <= to) list.push({ id: "s" + co.id, virtual: true, kind: "milestone", day: co.start_date, title: prog + " starts", cohort_id: co.id });
     [["weekday_end", "weekday"], ["weekend_end", "weekend"]].forEach(([k, l]) => { if (co[k] && co[k] >= from && co[k] <= to) list.push({ id: "e" + co.id + k, virtual: true, kind: "milestone", day: co[k], title: `${prog} ${l} class ends`, cohort_id: co.id }); });
@@ -3541,12 +3545,14 @@ function evMeta(e) {
 }
 const CAL_VIEWS = [["cal", "Calendar"], ["inst", "Instructors"], ["events", "Events"]];
 const shiftsOn = () => !!(window.CalaceShifts && CalaceShifts.office());   // the office side of shifts.js
-const calViewTabs = () => `<div class="cc-tabs cal-views" role="tablist" aria-label="Schedule view">${CAL_VIEWS.concat(shiftsOn() ? [["shifts", "Shifts" + (CalaceShifts.todo() ? ` (${CalaceShifts.todo()})` : "")]] : []).map(([k, l]) => `<button type="button" role="tab" data-calview="${k}" aria-selected="${S.cal.view === k}">${l}</button>`).join("")}</div>`;
+const timeOffTab = () => !shiftsOn() && !!(window.CalaceAvail && CalaceAvail.office());   // without Shifts, time-off requests get their own tab
+const calViewTabs = () => isInstructor() ? "" : `<div class="cc-tabs cal-views" role="tablist" aria-label="Schedule view">${CAL_VIEWS.concat(shiftsOn() ? [["shifts", "Shifts" + (CalaceShifts.todo() ? ` (${CalaceShifts.todo()})` : "")]] : [], timeOffTab() ? [["timeoff", "Availability & time off" + (CalaceAvail.waiting() ? ` (${CalaceAvail.waiting()})` : "")]] : []).map(([k, l]) => `<button type="button" role="tab" data-calview="${k}" aria-selected="${S.cal.view === k}">${l}</button>`).join("")}</div>`;
 function wireCalViews(w) { w.querySelectorAll("[data-calview]").forEach(b => b.onclick = () => { S.cal.view = b.dataset.calview; renderSchedule(); }); }
 // Clicking an entry in any view: CNA dates jump to that day on the calendar; official classes open in Class Configuration; the rest open the editor.
 function schedEntryClick(ev) {
   if (!ev) return;
   if (ev.virtual) { S.cal.view = "cal"; S.cal.day = ev.day; S.cal.ym = ev.day.slice(0, 7); renderSchedule(); }
+  else if (ev.pclass && isInstructor()) { S.cal.day = ev.day; S.cal.ym = ev.day.slice(0, 7); renderSchedule(); }
   else if (ev.pclass) { const pc = S.progClasses.find(x => x.id === ev.pclass); if (pc) { S.cc.tab = pc.program; openProgClass(pc.id); } }
   else openEvent(ev.id);
 }
@@ -3640,8 +3646,17 @@ function renderEventsView() {
   w.querySelectorAll("[data-ev]").forEach(b => b.onclick = () => openEvent(+b.dataset.ev));
 }
 
+// An instructor stops receiving changes to an entry once it is given to someone else, so their list is read again now and then.
+async function scheduleRefresh() {
+  if (Date.now() - (S.schedAt || 0) < 60000) return; const first = !S.schedAt; S.schedAt = Date.now(); if (first) return;
+  const [a, b] = await Promise.all([allRows("schedule_events", "day"), sb.from("program_classes").select("*").order("day")]);
+  if (a.data) S.events = a.data; if (b.data) S.progClasses = b.data;
+  if (S.page === "schedule" && !$("layer").innerHTML) { renderRail(); rerenderKeepScroll(); }
+}
 function renderSchedule() {
-  if (S.cal.view === "shifts") { if (shiftsOn()) return CalaceShifts.render(calViewTabs, wireCalViews); S.cal.view = "cal"; }
+  if (isInstructor()) { Object.assign(S.cal, { view: "cal", inst: "", who: "" }); scheduleRefresh(); }
+  if (S.cal.view === "shifts") { if (shiftsOn()) return CalaceShifts.render(calViewTabs, wireCalViews); S.cal.view = timeOffTab() ? "timeoff" : "cal"; }
+  if (S.cal.view === "timeoff") { if (timeOffTab()) return CalaceAvail.page(calViewTabs, wireCalViews); S.cal.view = "cal"; }
   if (S.cal.view === "inst") return renderInstSchedule();
   if (S.cal.view === "events") return renderEventsView();
   const w = $("wrap"), c = S.cal, edit = can("schedule", 2);
@@ -3659,12 +3674,13 @@ function renderSchedule() {
         <h2>${esc(first.toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</h2></div>
       <div class="cal-filters">
         <select class="sel" id="cal-site" aria-label="Facility"><option value="">All facilities</option>${sites.map(x => `<option value="${x.id}"${String(x.id) === c.site ? " selected" : ""}>${esc(x.short_name)}</option>`).join("")}</select>
-        <select class="sel" id="cal-inst" aria-label="Instructor"><option value="">All instructors</option>${insts.map(i => `<option${i === c.inst ? " selected" : ""}>${esc(i)}</option>`).join("")}</select>
+        ${isInstructor() ? "" : `<select class="sel" id="cal-inst" aria-label="Instructor"><option value="">All instructors</option>${insts.map(i => `<option${i === c.inst ? " selected" : ""}>${esc(i)}</option>`).join("")}</select>`}
         <select class="sel" id="cal-kind" aria-label="Type"><option value="">All types</option>${SCHED_KINDS.map(([k, l]) => `<option value="${k}"${k === c.kind ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
-        <label class="cal-tog"><input type="checkbox" id="cal-starts"${c.starts ? " checked" : ""}> Start and end dates</label>
+        ${isInstructor() ? "" : `<label class="cal-tog"><input type="checkbox" id="cal-starts"${c.starts ? " checked" : ""}> Start and end dates</label>`}
         ${edit ? `<button type="button" class="primary" data-cal="add">+ Add to schedule</button>` : ""}
       </div>
     </div>
+    ${isInstructor() && !(S.events || []).length && !(S.progClasses || []).length ? `<div class="empty cal-none"><h3>Nothing assigned to you yet</h3><p>Classes, clinicals and events show here once the office puts your name on them.</p></div>` : ""}
     <div class="cal-wrap">
       <div class="cal-grid" role="grid" aria-label="Calendar">
         ${WEEK_ORDER.map(i => `<div class="cal-wd" role="columnheader">${WEEKDAYS[i]}</div>`).join("")}
@@ -3684,12 +3700,12 @@ function renderSchedule() {
           || `<p class="small-note">${edit ? "Click + to add a class, clinical or event for this day." : "No classes or events this day."}</p>`}</div>
       </aside>
     </div>
-    <div class="cal-key">${SCHED_KINDS.map(([, l, col]) => `<span><i style="background:${col}"></i>${esc(l)}</span>`).join("")}<span><i style="background:var(--accent-ink)"></i>CNA start or end date</span></div>
+    <div class="cal-key">${SCHED_KINDS.map(([, l, col]) => `<span><i style="background:${col}"></i>${esc(l)}</span>`).join("")}${isInstructor() ? "" : `<span><i style="background:var(--accent-ink)"></i>CNA start or end date</span>`}</div>
   </div>`;
   wireCalViews(w);
   const setF = (k, v) => { S.cal[k] = v; renderSchedule(); };
-  $("cal-site").onchange = e => setF("site", e.target.value); $("cal-inst").onchange = e => setF("inst", e.target.value);
-  $("cal-kind").onchange = e => setF("kind", e.target.value); $("cal-starts").onchange = e => setF("starts", e.target.checked);
+  $("cal-site").onchange = e => setF("site", e.target.value); if ($("cal-inst")) $("cal-inst").onchange = e => setF("inst", e.target.value);
+  $("cal-kind").onchange = e => setF("kind", e.target.value); if ($("cal-starts")) $("cal-starts").onchange = e => setF("starts", e.target.checked);
   w.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => {
     const a = b.dataset.cal, d = new Date(y, m - 1, 1);
     if (a === "prev" || a === "next") { d.setMonth(d.getMonth() + (a === "prev" ? -1 : 1)); S.cal.ym = iso(d).slice(0, 7); S.cal.day = S.cal.ym === ISO_TODAY.slice(0, 7) ? ISO_TODAY : S.cal.ym + "-01"; renderSchedule(); }
@@ -3843,7 +3859,7 @@ function renderLms() {
   const w = $("wrap"); if (!w || S.page !== "lms") return;
   if (isInstructor()) {
     if (!S.loaded) { w.innerHTML = `<div class="skel"><i></i><i></i></div>`; return; }
-    if (!rolesOn() || !S.cohorts.length) { w.innerHTML = `<div class="empty tc-soon">${icon("book")}<h3>${rolesOn() ? "No classes assigned yet" : "Coming Soon"}</h3><p>${rolesOn() ? "The office assigns start dates to you. Once they do, your classes show here." : "Your classes will open here: attendance, grades, members and program materials. The office will let you know when it's ready."}</p></div>`; rosterRefresh(render); return; }
+    if (!rolesOn() || !S.cohorts.length) { w.innerHTML = `<div class="empty tc-soon">${icon("book")}<h3>${rolesOn() ? "No classes assigned yet" : "Coming Soon"}</h3><p>${rolesOn() ? "The office assigns classrooms to you. Once they do, your classes show here." : "Your classes will open here: attendance, grades, members and program materials. The office will let you know when it's ready."}</p></div>`; rosterRefresh(render); return; }
     rosterRefresh(renderLms);
   }
   const { coh } = lmsCohorts(), roster = coh ? lmsRoster(coh.id) : [];
@@ -3860,7 +3876,7 @@ function renderLms() {
     ...(isInstructor() ? [] : [["portal", "Announcements", "School and cohort updates, and the student dashboard link", "sparkle", pageAllowed("portal") ? "portal" : null, S.announcements ? `${nAnn} ${nAnn === 1 ? "announcement" : "announcements"} showing` : ""]]),
     ...(messagesOn() && pageAllowed("inbox") ? [["inbox", "Inbox & Chat", "Your email and your chats, side by side", "inbox", "inbox", [S.chatUnread ? `${S.chatUnread} unread chat` : "", S.inboxUnread ? `${S.inboxUnread} unread email` : ""].filter(Boolean).join(" · ")]] : [
     ["chat", "Chat", "Groups, direct messages, support", "chat", pageAllowed("chat") ? "chat" : null, S.chatUnread ? `${S.chatUnread} unread` : ""],
-    ["inbox", "Inbox", "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""]]),
+    ["inbox", "Inbox", isInstructor() ? "Your work email" : "School email: inbox, sent, drafts", "inbox", pageAllowed("inbox") ? "inbox" : null, S.inboxUnread ? `${S.inboxUnread} unread` : ""]]),
   ];
   const card = ([k, t, d, ic, page, live]) => page
     ? `<button type="button" class="lms-card" data-page="${page}" data-lms="${k}"><span class="lms-ic">${icon(ic)}</span><span class="lms-tx"><b>${esc(t)}</b><small>${esc(d)}</small>${live ? `<em>${esc(live)}</em>` : ""}</span>${icon("arrow", "ic lms-go")}</button>`
@@ -5341,9 +5357,9 @@ async function lcMembersTab(t, r, roster) {
   const mine = (LC.members || []).filter(m => m.classroom_id === r.id);
   const added = mine.filter(m => m.kind === "student" && !m.removed_at), insts = mine.filter(m => m.kind === "instructor" && !m.removed_at);
   const sorted = roster.slice().sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
-  t.innerHTML = `<div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${LC.sched[key].length + insts.length}</h3><p class="small-note">From this start date's published Program Schedule, plus anyone added to this classroom.</p></div>${admin ? `<button class="ghost" type="button" id="lm-addi">+ Add Instructor</button>` : ""}</div>
-      <ul class="mem-list">${LC.sched[key].map(n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span><span><b>${esc(n)}</b><small>On the Program Schedule</small></span><span class="pill ok">From schedule</span></li>`).join("")}
-        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}: ${esc(m.reason)}</small></span><span class="pill go">Added by hand</span>${admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
+  t.innerHTML = `<div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${LC.sched[key].length + insts.length}</h3><p class="small-note">Assigned instructors can open this classroom in their portal. Names from the Program Schedule are shown for reference only.</p></div>${admin ? `<button class="ghost" type="button" id="lm-addi">+ Add Instructor</button>` : ""}</div>
+      <ul class="mem-list">${LC.sched[key].map(n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span><span><b>${esc(n)}</b><small>On the Program Schedule</small></span><span class="pill off">From schedule</span></li>`).join("")}
+        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}${m.reason ? ": " + esc(m.reason) : ""}</small></span><span class="pill ok">Assigned</span>${admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
       ${LC.sched[key].length + insts.length ? "" : `<p class="small-note">No instructors yet.</p>`}</div>
     <div class="ws-card"><div class="ws-check-h"><div><h3>Students · ${sorted.length}</h3><p class="small-note">Paid, active students on this start date, schedule and site, kept in step with enrollment. A student added by hand also shows in the gradebook.</p></div>${admin ? `<button class="ghost" type="button" id="lm-adds">+ Add Student</button>` : ""}</div>
       ${sorted.length ? `<table class="ws-tpls mem-tbl"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Clinical site</th><th></th></tr></thead><tbody>${sorted.map(s => { const m = added.find(x => x.student_id === s.id);
@@ -5352,37 +5368,60 @@ async function lcMembersTab(t, r, roster) {
   if (!admin) return;
   t.querySelectorAll("[data-lmrm]").forEach(b => b.onclick = async () => {
     const m = LC.members.find(x => x.id === +b.dataset.lmrm);
-    const why = await askText({ title: "Remove from this classroom?", text: m.kind === "student" ? "They stop showing in this classroom. Their scores and attendance are kept." : "They stop showing as an instructor here.", ok: "Remove", danger: true }); if (!why) return;
+    const why = await askText({ title: "Remove from this classroom?", text: m.kind === "student" ? "They stop showing in this classroom. Their scores and attendance are kept." : "They can't open this classroom any more, unless they're assigned to another classroom of the same class.", ok: "Remove", danger: true }); if (!why) return;
     const { error } = await sb.from("lms_members").update({ removed_at: new Date().toISOString(), removed_reason: why }).eq("id", m.id); if (error) return toast(errText(error));
     await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast("Removed. It's in the log.");
   });
-  $("lm-addi").onclick = () => lcMemberDrawer(r, "instructor", roster);
-  $("lm-adds").onclick = () => lcMemberDrawer(r, "student", roster);
+  $("lm-addi").onclick = () => lcInstructorDrawer(r);
+  $("lm-adds").onclick = () => lcMemberDrawer(r, roster);
 }
-function lcMemberDrawer(r, kind, roster) {
-  const isS = kind === "student", inRoster = new Set(roster.map(s => s.id));
+function lcMemberDrawer(r, roster) {
+  const inRoster = new Set(roster.map(s => s.id));
   const pool = S.students.filter(s => !inRoster.has(s.id) && !s.withdrawn && !s.dropped).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
-  const names = [...new Set((S.events || []).map(e => e.instructor).concat(LC.sched[`${r.cohort_id}|${r.track}`] || []).filter(Boolean))].sort();
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
-    <div class="dh"><div><h2 id="dh-title">Add ${isS ? "a student" : "an instructor"}</h2><p>${esc(r.name)} · ${esc(lcSiteName(r.site_id))}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="dh"><div><h2 id="dh-title">Add a student</h2><p>${esc(r.name)} · ${esc(lcSiteName(r.site_id))}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     <form class="db" autocomplete="off"><section><div class="fg">
-      ${isS ? `<div class="f w"><label for="mm-q">Find the student</label><input id="mm-q" type="search" placeholder="Type a name"><select id="mm-s" size="8" class="mem-pick">${pool.slice(0, 600).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}${s.cohort_id ? " · " + esc(fmtDate((S.cohorts.find(c => c.id === s.cohort_id) || {}).start_date || "")) : ""}</option>`).join("")}</select></div>`
-        : `<div class="f"><label for="mm-name">Name</label><input id="mm-name" list="mm-names"><datalist id="mm-names">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>${field("mm-email", "Email (optional)", "", "email")}`}
-      <div class="f w"><label for="mm-why">Reason (kept in the log)</label><input id="mm-why" placeholder="${isS ? "For example: transferred from the Oct 6 start date" : "For example: covering clinicals this week"}"></div>
+      <div class="f w"><label for="mm-q">Find the student</label><input id="mm-q" type="search" placeholder="Type a name"><select id="mm-s" size="8" class="mem-pick">${pool.slice(0, 600).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}${s.cohort_id ? " · " + esc(fmtDate((S.cohorts.find(c => c.id === s.cohort_id) || {}).start_date || "")) : ""}</option>`).join("")}</select></div>
+      <div class="f w"><label for="mm-why">Reason (kept in the log)</label><input id="mm-why" placeholder="For example: transferred from the Oct 6 start date"></div>
     </div></section></form>
     <div class="df"><button class="primary" type="button" id="mm-save">Add</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
-  if (isS) $("mm-q").oninput = () => { const q = $("mm-q").value.toLowerCase(); [...$("mm-s").options].forEach(o => o.hidden = !!q && !o.textContent.toLowerCase().includes(q)); };
+  $("mm-q").oninput = () => { const q = $("mm-q").value.toLowerCase(); [...$("mm-s").options].forEach(o => o.hidden = !!q && !o.textContent.toLowerCase().includes(q)); };
   $("mm-save").onclick = async () => {
     const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
     const why = $("mm-why").value.trim(); if (!why) return fail("Add the reason.");
-    const row = { cohort_id: r.cohort_id, track: r.track === "in_person" ? null : r.track, classroom_id: r.id, kind, reason: why };
-    if (isS) { row.student_id = $("mm-s").value; if (!row.student_id) return fail("Pick the student."); }
-    else { row.name = $("mm-name").value.trim(); row.email = $("mm-email").value.trim() || null; if (!row.name) return fail("Enter the instructor's name."); }
-    const { error } = await sb.from("lms_members").insert(row); if (error) return fail(errText(error));
-    closeDrawer(); await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast(`${isS ? "Student" : "Instructor"} added. It's in the log.`);
+    const id = $("mm-s").value; if (!id) return fail("Pick the student.");
+    const { error } = await sb.from("lms_members").insert({ cohort_id: r.cohort_id, track: r.track === "in_person" ? null : r.track, classroom_id: r.id, kind: "student", reason: why, student_id: id }); if (error) return fail(errText(error));
+    closeDrawer(); await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast("Student added. It's in the log.");
   };
-  setTimeout(() => (isS ? $("mm-q") : $("mm-name")).focus(), 50);
+  setTimeout(() => $("mm-q").focus(), 50);
+}
+// Instructors come from the staff list; the database fills in the name and email and allows each person once per classroom.
+async function lcInstructorDrawer(r) {
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Add an instructor</h2><p>${esc(r.name)} · ${esc(lcSiteName(r.site_id))}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <form class="db" id="mi-form" autocomplete="off"><section id="mi-body"><p class="small-note">Loading instructors…</p></section></form>
+    <div class="df"><button class="primary" type="submit" form="mi-form" id="mi-save" disabled>Add</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" role="alert" hidden></span></div></div>`;
+  const fail = m => { const e = $("save-err"); if (!e) return; e.hidden = !m; e.textContent = m; };
+  $("mi-form").onsubmit = e => e.preventDefault();
+  const { data, error } = await sb.from("staff").select("email, full_name").eq("role", "instructor").eq("active", true).order("full_name");
+  if (!$("mi-body")) return;
+  if (error) { $("mi-body").innerHTML = `<p class="small-note">The instructor list didn't load. Close this and try again.</p>`; return fail(errText(error)); }
+  const has = m => (LC.members || []).some(x => x.classroom_id === r.id && x.kind === "instructor" && !x.removed_at && String(x.email || "").toLowerCase() === m.email), okMail = m => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email || "");
+  if (!data.length) { $("mi-body").innerHTML = `<p class="small-note">No active staff have the Instructor role yet. Add them on Staff &amp; permissions first.</p>`; return; }
+  $("mi-body").innerHTML = `<div class="fg"><div class="f w"><label for="mi-who">Instructor</label><select id="mi-who"><option value="">Choose an instructor</option>${data.map((m, i) => `<option value="${i}"${has(m) ? " disabled" : ""}>${esc(m.full_name || m.email)}${has(m) ? " (already assigned)" : ""}</option>`).join("")}</select></div>
+    <div class="f w"><label for="mi-mail">Work email</label><input id="mi-mail" type="email" readonly required aria-describedby="mi-note" placeholder="Fills in when you choose an instructor"></div></div>
+    <p class="small-note" id="mi-note">Comes from their staff record.${data.every(has) ? " Every active instructor is already assigned to this classroom." : ""}</p>`;
+  const pick = () => data[$("mi-who").value === "" ? -1 : +$("mi-who").value];
+  $("mi-who").onchange = () => { const m = pick(); fail(""); $("mi-mail").value = m && okMail(m) ? m.email : ""; $("mi-save").disabled = !m || !okMail(m); if (m && !okMail(m)) fail("This instructor has no work email. Update their staff record on Staff & permissions first."); };
+  $("mi-form").onsubmit = async e => {
+    e.preventDefault(); const m = pick(); if (!m || $("mi-save").disabled) return; $("mi-save").disabled = true; fail("");
+    const { error } = await sb.from("lms_members").insert({ cohort_id: r.cohort_id, track: r.track === "in_person" ? null : r.track, classroom_id: r.id, kind: "instructor", name: m.full_name || m.email, email: m.email });
+    if (error) { if ($("mi-save")) $("mi-save").disabled = false; return fail(error.code === "23505" ? `${m.full_name || m.email} is already assigned to this classroom.` : errText(error)); }
+    closeDrawer(); await lcLoad(true); S.lmsMembers = null; renderClassroom(); toast(`${m.full_name || m.email} assigned to this classroom.`);
+  };
+  $("mi-who").focus();
 }
 
 // A Library program's own page: its Learning Hub, the template every new classroom copies.
@@ -6912,10 +6951,10 @@ async function renderMembers() {
   w.innerHTML = `<div class="mem-page">
     ${S.lmsMembersMissing ? `<p class="warn-note">Run the Members SQL in Supabase to add members by hand.</p>` : ""}
     <div class="att-bar lms-bar">${lmsPicker()}</div>
-    <div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${schedInst.length + insts.length}</h3><p class="small-note">From the instructors on this start date's published Program Schedule, plus any added here.</p></div>${edit && coh ? `<button class="ghost" type="button" id="mem-addi">+ Add instructor</button>` : ""}</div>
+    <div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${schedInst.length + insts.length}</h3><p class="small-note">From the instructors on this start date's published Program Schedule, plus those assigned in the classroom.${edit ? " Assign instructors in the classroom's Class Members." : ""}</p></div></div>
       <ul class="mem-list">${schedInst.map(([n, c]) => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span><span><b>${esc(n)}</b><small>${c} ${c === 1 ? "item" : "items"} on the schedule</small></span><span class="pill ok">From schedule</span></li>`).join("")}
-        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}: ${esc(m.reason)}</small></span><span class="pill go">Added by hand</span>${edit ? `<button class="lnk danger" type="button" data-memrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
-      ${schedInst.length + insts.length ? "" : `<p class="small-note">No instructors yet. Add them to the Program Schedule items, or add one here.</p>`}</div>
+        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}${m.reason ? ": " + esc(m.reason) : ""}</small></span><span class="pill ok">Assigned</span>${isAdmin() ? `<button class="lnk danger" type="button" data-memrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
+      ${schedInst.length + insts.length ? "" : `<p class="small-note">No instructors yet.</p>`}</div>
     <div class="ws-card"><div class="ws-check-h"><div><h3>Students · ${roster.length}</h3><p class="small-note">Everyone paid and active on this start date and schedule, kept in step with enrollment.${edit ? " Add an exception by hand (for example a transfer still being paid) with a reason." : ""}</p></div>${edit && coh ? `<button class="ghost" type="button" id="mem-adds">+ Add student</button>` : ""}</div>
       ${roster.length ? `<table class="ws-tpls mem-tbl"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Clinical facility</th><th></th></tr></thead><tbody>${roster.map(s => { const m = added.find(x => x.student_id === s.id);
         return `<tr><td>${stuLink(s.id, s.last_name + ", " + s.first_name)}${m ? ` <span class="pill go" title="${esc("Added by " + m.added_by + ": " + m.reason)}">Added by hand</span>` : ""}</td><td>${esc(s.student_code || "")}</td><td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}</td><td>${esc(siteName(s))}</td>
@@ -6929,36 +6968,32 @@ async function renderMembers() {
   const done = async msg => { closeDrawer(); await lmsMembersLoad(); renderMembers(); toast(msg); };
   w.querySelectorAll("[data-memrm]").forEach(b => b.onclick = async () => {
     const m = S.lmsMembers.find(x => x.id === +b.dataset.memrm);
-    const why = await askText({ title: "Remove from this start date?", text: m.kind === "student" ? "They stop showing in this start date's LMS lists. Their scores and attendance are kept." : "They stop showing as an instructor here.", ok: "Remove", danger: true }); if (!why) return;
+    const why = await askText({ title: "Remove from this start date?", text: m.kind === "student" ? "They stop showing in this start date's LMS lists. Their scores and attendance are kept." : "They can't open this classroom any more, unless they're assigned to another classroom of the same class.", ok: "Remove", danger: true }); if (!why) return;
     const { error } = await sb.from("lms_members").update({ removed_at: new Date().toISOString(), removed_reason: why }).eq("id", m.id); if (error) return toast(errText(error));
     await done("Removed. It's in the log.");
   });
-  if ($("mem-addi")) $("mem-addi").onclick = () => memDrawer("instructor");
-  if ($("mem-adds")) $("mem-adds").onclick = () => memDrawer("student");
-  async function memDrawer(kind) {
-    const isS = kind === "student", inRoster = new Set(roster.map(s => s.id));
+  if ($("mem-adds")) $("mem-adds").onclick = () => memDrawer();
+  async function memDrawer() {
+    const inRoster = new Set(roster.map(s => s.id));
     const pool = S.students.filter(s => !inRoster.has(s.id) && !s.withdrawn && !s.dropped).sort((a, b) => a.last_name.localeCompare(b.last_name));
-    const names = [...new Set((S.events || []).map(e => e.instructor).concat(S.memInst || []).filter(Boolean))].sort();
     $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
     <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
-      <div class="dh"><div><h2 id="dh-title">Add ${isS ? "a student" : "an instructor"}</h2><p>${esc(lab(PROGRAMS, ATTN.program))} · ${esc(fmtDate(coh.start_date))}${ATTN.program === "hybrid" ? " · " + esc(ATTN.track === "weekend" ? "Weekend" : "Weekday") : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+      <div class="dh"><div><h2 id="dh-title">Add a student</h2><p>${esc(lab(PROGRAMS, ATTN.program))} · ${esc(fmtDate(coh.start_date))}${ATTN.program === "hybrid" ? " · " + esc(ATTN.track === "weekend" ? "Weekend" : "Weekday") : ""}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
       <form class="db" autocomplete="off"><section><div class="fg">
-        ${isS ? `<div class="f w"><label for="mm-q">Find the student</label><input id="mm-q" type="search" placeholder="Type a name"><select id="mm-s" size="8" class="mem-pick">${pool.slice(0, 400).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}${s.cohort_id ? " · " + esc(fmtDate((S.cohorts.find(c => c.id === s.cohort_id) || {}).start_date || "")) : ""}</option>`).join("")}</select></div>`
-          : `<div class="f"><label for="mm-name">Name</label><input id="mm-name" list="mm-names"><datalist id="mm-names">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>${field("mm-email", "Email (optional)", "", "email")}`}
-        <div class="f w"><label for="mm-why">Reason (kept in the log)</label><input id="mm-why" placeholder="${isS ? "For example: transferred from the Oct 6 start date" : "For example: covering clinicals at Sample Hospital"}"></div>
+        <div class="f w"><label for="mm-q">Find the student</label><input id="mm-q" type="search" placeholder="Type a name"><select id="mm-s" size="8" class="mem-pick">${pool.slice(0, 400).map(s => `<option value="${esc(s.id)}">${esc(s.last_name + ", " + s.first_name)}${s.cohort_id ? " · " + esc(fmtDate((S.cohorts.find(c => c.id === s.cohort_id) || {}).start_date || "")) : ""}</option>`).join("")}</select></div>
+        <div class="f w"><label for="mm-why">Reason (kept in the log)</label><input id="mm-why" placeholder="For example: transferred from the Oct 6 start date"></div>
       </div></section></form>
       <div class="df"><button class="primary" type="button" id="mm-save">Add</button><button class="ghost" type="button" data-close="1">Cancel</button><span class="err" id="save-err" hidden></span></div></div>`;
-    if (isS) $("mm-q").oninput = () => { const q = $("mm-q").value.toLowerCase(); [...$("mm-s").options].forEach(o => o.hidden = !!q && !o.textContent.toLowerCase().includes(q)); };
+    $("mm-q").oninput = () => { const q = $("mm-q").value.toLowerCase(); [...$("mm-s").options].forEach(o => o.hidden = !!q && !o.textContent.toLowerCase().includes(q)); };
     $("mm-save").onclick = async () => {
       const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; };
       const why = $("mm-why").value.trim(); if (!why) return fail("Add the reason.");
-      const row = { cohort_id: ATTN.cohort, track: ATTN.program === "in_person" ? null : ATTN.track, kind, reason: why };
-      if (isS) { row.student_id = $("mm-s").value; if (!row.student_id) return fail("Pick the student."); }
-      else { row.name = $("mm-name").value.trim(); row.email = $("mm-email").value.trim() || null; if (!row.name) return fail("Enter the instructor's name."); }
+      const row = { cohort_id: ATTN.cohort, track: ATTN.program === "in_person" ? null : ATTN.track, kind: "student", reason: why };
+      row.student_id = $("mm-s").value; if (!row.student_id) return fail("Pick the student.");
       const { error } = await sb.from("lms_members").insert(row); if (error) return fail(errText(error));
-      await done(`${isS ? "Student" : "Instructor"} added. It's in the log.`);
+      await done("Student added. It's in the log.");
     };
-    setTimeout(() => (isS ? $("mm-q") : $("mm-name")).focus(), 50);
+    setTimeout(() => $("mm-q").focus(), 50);
   }
 }
 
@@ -8900,6 +8935,7 @@ function lmsBadge() {
   const n = +S.chatUnread || 0;
   const ct = $("lms-ct"); if (ct) { ct.textContent = n ? (n > 99 ? "99+" : String(n)) : ""; ct.classList.toggle("warn", !!n); ct.title = n ? `${n} unread chat` : ""; }
   document.title = n ? `(${n > 99 ? "99+" : n}) ${BASE_TITLE}` : BASE_TITLE;
+  { const u = +S.inboxUnread || 0, ic = $("inbox-ct"); if (ic) { ic.textContent = u ? (u > 99 ? "99+" : String(u)) : ""; ic.classList.toggle("warn", !!u); ic.title = u ? `${u} unread email` : ""; } }
   if (S.page === "lms") renderLms();
 }
 
@@ -8918,14 +8954,14 @@ function startInbox() {
     isAdmin: isAdmin(), ask: askConfirm, prompt: askText }).catch(() => {});
 }
 function renderInbox() {
-  const w = $("wrap"); if (!w || S.page !== "inbox") return; if (messagesOn()) return renderWorkspace();
+  const w = $("wrap"); if (!w || S.page !== "inbox") return; if (messagesOn()) return renderSideBySide();
   if (!window.CalaceInbox) { w.innerHTML = `<div class="empty"><h3>Inbox didn't load</h3><p>Reload the page and try again.</p></div>`; return; }
   if (S.inboxOn && $("inbox-host")) return;
   w.innerHTML = `<div class="inbox-page" id="inbox-host"></div>`;
   CalaceInbox.mount($("inbox-host")); S.inboxOn = true;
 }
 function renderChat() {
-  const w = $("wrap"); if (!w || S.page !== "chat") return; if (messagesOn()) return renderWorkspace();
+  const w = $("wrap"); if (!w || S.page !== "chat") return; if (messagesOn()) return renderSideBySide();
   if (!window.CalaceChat) { w.innerHTML = `<div class="empty"><h3>Chat didn't load</h3><p>Reload the page and try again.</p></div>`; return; }
   if (S.chatOn && $("chat-host")) return;   // already showing: Chat keeps itself up to date
   w.innerHTML = `<div class="chat-page" id="chat-host"></div>`;
@@ -8935,7 +8971,7 @@ function renderChat() {
 const MW = { min: { inbox: false, chat: false }, max: "", ro: null };
 const MW_NAME = { inbox: "Inbox", chat: "Chat" };
 function mwShow(k) { MW.min[k] = false; if (MW.max && MW.max !== k) MW.max = ""; }   // asked for this half: make sure it's visible
-function renderWorkspace() {
+function renderSideBySide() {
   const w = $("wrap");
   if (!$("mw")) {
     if (S.chatOn && window.CalaceChat) CalaceChat.unmount(); if (S.inboxOn && window.CalaceInbox) CalaceInbox.unmount();
@@ -8978,7 +9014,7 @@ function renderMain() {
     if (S.chatOn) CalaceChat.unmount(); if (S.inboxOn) CalaceInbox.unmount(); S.chatOn = S.inboxOn = false; if (MW.ro) MW.ro.disconnect(); $("mw").remove();
   }
   if (!chatShown() && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock" || S.page === "availability") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   refreshNotif();
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
@@ -10042,7 +10078,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "timeclock" || t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "timeclock" || t.dataset.page === "availability" || t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
@@ -10258,8 +10294,8 @@ async function start(session) {
   if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
   try {
     await loadAll();
-    if (/^#(timeclock|schedule)$/.test(location.hash)) { const p = location.hash.slice(1); if (pageAllowed(p)) { S.page = p; if (p === "schedule") S.cal.view = "shifts"; } history.replaceState(null, "", location.pathname); }   // links in shift messages
-    render(); subscribe(); if (!isInstructor()) { loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); } if (!isInstructor() || rolesOn()) { startChat(); startInbox(); } if (window.CalaceTime) CalaceTime.start(); if (window.CalaceShifts) CalaceShifts.start();
+    if (/^#(timeclock|schedule|availability)$/.test(location.hash)) { const p = location.hash.slice(1); if (pageAllowed(p)) { S.page = p; if (p === "schedule") S.cal.view = "shifts"; } history.replaceState(null, "", location.pathname); }   // links in shift messages
+    render(); subscribe(); if (!isInstructor()) { loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); } if (!isInstructor() || rolesOn()) { startChat(); startInbox(); } if (window.CalaceTime) CalaceTime.start(); if (window.CalaceShifts) CalaceShifts.start(); if (window.CalaceAvail) CalaceAvail.start();
     if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if ($("mw")) CalaceInbox.mount($("inbox-host")); else if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
@@ -10273,7 +10309,7 @@ async function start(session) {
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
 if (window.CalaceRoles) CalaceRoles.init({ sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
-if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, roleName: r => lab(ROLES, r) });
+if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, rail: () => renderRail(), pageAllowed, roleName: r => lab(ROLES, r) });
 
 let started = false, appStarted = false;
 sb.auth.onAuthStateChange((event, session) => {

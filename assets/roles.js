@@ -1,5 +1,5 @@
 /* Instructors and CDPH reviewers.
-   - Staff & permissions: which start dates an instructor has, and the CDPH reviewers list (admins only).
+   - Staff & permissions: the CDPH reviewers list (admins only). Instructors are assigned in a classroom's Class Members.
    - The read-only page a CDPH reviewer sees after signing in.
    The rules themselves are in the database (migration 20261216000005_roles.sql); this file only shows them.
    Everything stays closed until an admin turns on "Instructors & CDPH reviewers" under New features. */

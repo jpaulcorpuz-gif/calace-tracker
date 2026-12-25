@@ -10,6 +10,8 @@ const esc = v => C.esc(v), num = v => +v || 0;
 /* ---------------- switch, dates and hours ---------------- */
 const SH = () => window.CalaceShifts && CalaceShifts.usable() ? CalaceShifts : null;   // shifts.js, when that switch is on
 const AV = () => window.CalaceAvail && CalaceAvail.usable() ? CalaceAvail : null;   // availability.js, when that switch is on
+const own = () => C.S.page === "availability";   // the Instructor Portal has Availability as a page of its own
+const here = () => C.S.page === "timeclock" || own();
 const state = () => ((C.S.settings || {}).features || {}).time_clock || "off";
 const usable = () => state() === "on" || (state() === "admins" && C.isAdmin());
 const fmt = (o, l = "en-US") => new Intl.DateTimeFormat(l, { timeZone: TZ, ...o });
@@ -42,7 +44,7 @@ async function load(quiet) {
   if (!usable()) return;
   const n = ++seq, [p_from, p_to] = range();
   try {
-    const [me, team] = await Promise.all([rpc("time_me", { p_from, p_to }), C.can("timepay") ? rpc("time_team", { p_from, p_to }) : null, SH() ? SH().loadMine() : null, AV() && T.tab === "avail" ? AV().loadMine() : null]);
+    const [me, team] = await Promise.all([rpc("time_me", { p_from, p_to }), C.can("timepay") ? rpc("time_team", { p_from, p_to }) : null, SH() ? SH().loadMine() : null, AV() && (T.tab === "avail" || own()) ? AV().loadMine() : null]);
     if (n !== seq) return;
     T.me = me; T.team = team; T.err = ""; T.skew = new Date(me.now) - Date.now();
   } catch (e) { if (n !== seq) return; if (!quiet || !T.me) T.err = e.message; }
@@ -75,18 +77,19 @@ const NOPOS = { p_lat: null, p_lng: null, p_acc: null };
 function render() {
   clearInterval(tick); clearInterval(poll);
   if (!C.S.loaded) { $("wrap").innerHTML = `<div class="skel" aria-label="Loading"><i></i><i></i><i></i></div>`; return; }
-  if (usable()) { if (!T.me) load(); poll = setInterval(() => { if (C.S.page !== "timeclock") { clearInterval(poll); clearInterval(tick); return; } if (!document.hidden) load(true); }, 60000); }
+  if (usable()) { if (!T.me) load(); poll = setInterval(() => { if (!here()) { clearInterval(poll); clearInterval(tick); return; } if (!document.hidden) load(true); }, 60000); }
   draw();
 }
 function draw() {
-  const w = $("wrap"); if (!w || C.S.page !== "timeclock") return;
+  const w = $("wrap"); if (!w || !here()) return;
   clearInterval(tick);
   if (!usable()) {
     w.innerHTML = `<div class="empty"><span class="tc-soon">${C.icon("clock")}</span><h3>Time Clock is coming soon</h3><p>You'll clock in and out here and see your own hours. It opens once CAL ACE turns it on.</p>${C.isAdmin() ? `<button class="ghost" type="button" data-page="staff">Open Staff &amp; permissions to turn it on</button>` : ""}</div>`;
     return;
   }
   if (!T.me) { w.innerHTML = T.err ? `<div class="empty"><h3>Your time clock couldn't load</h3><p>${esc(T.err)}</p><button class="ghost" type="button" id="tc-again">Try again</button></div>` : `<div class="skel" aria-label="Loading"><i></i><i></i><i></i></div>`; if ($("tc-again")) $("tc-again").onclick = () => { T.err = ""; draw(); load(); }; return; }
-  const tabs = [["me", "My time"]].concat(AV() ? [["avail", "Availability"]] : [], T.team ? [["all", "Everyone"], ["req", "Requests" + (T.team.pending.length ? ` (${T.team.pending.length})` : "")]] : [], T.team && C.can("timepay", 2) ? [["setup", "Setup"]] : []);
+  if (own() && AV()) { w.innerHTML = `<div class="tc">${AV().view()}</div>`; AV().wire(w); return; }
+  const tabs = [["me", "My time"]].concat(AV() && !C.pageAllowed("availability") ? [["avail", "Availability"]] : [], T.team ? [["all", "Everyone"], ["req", "Requests" + (T.team.pending.length ? ` (${T.team.pending.length})` : "")]] : [], T.team && C.can("timepay", 2) ? [["setup", "Setup"]] : []);
   if (!tabs.some(t => t[0] === T.tab)) T.tab = "me";
   w.innerHTML = `<div class="tc">${state() === "admins" ? `<p class="small-note warn-note">Testing: only admins can see and use the Time Clock right now.</p>` : ""}
     ${tabs.length > 1 ? `<div class="tabs" role="group" aria-label="Time Clock">${tabs.map(([k, l]) => `<button type="button" data-tctab="${k}" aria-pressed="${T.tab === k}">${l}</button>`).join("")}</div>` : ""}
@@ -333,7 +336,7 @@ function wireSwitches() {
     C.render();
   });
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && C && C.S.page === "timeclock" && usable()) load(true); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && C && here() && usable()) load(true); });
 const kit = { rpc, act, dialog, sw, usable, time, long, day, hm, now, today, plus, badge, redraw: () => { badge(); draw(); } };
 window.CalaceTime = { init(c) { C = c; if (window.CalaceShifts) CalaceShifts.init(c, kit); if (window.CalaceAvail) CalaceAvail.init(c, kit); }, start() { badge(); if (usable()) load(true); }, render, badge, switches, wireSwitches };
 })();

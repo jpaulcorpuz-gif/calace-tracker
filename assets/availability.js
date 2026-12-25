@@ -1,12 +1,14 @@
 /* Availability and time off (Dec 14 handoff, part 4). Two places: the Availability tab on the Time Clock page (usual week, single days,
-   time off) and the Time off tab on Schedule > Shifts (answer requests, see who can work). Every rule is checked again by the avail_*
+   time off; a page of its own for instructors) and the Time off tab on Schedule > Shifts (answer requests, see who can work), or a tab of its
+   own on the Schedule when Shifts is off. Works without Shifts. Every rule is checked again by the avail_*
    database functions. Uses the Time Clock's dialog and California-time helpers. */
 (() => {
 "use strict";
 let C = null, K = null, M = null, B = null, mErr = "", bErr = "", V = { ym: "", sel: new Set(), hide: new Set(), from: "", to: "", page: 0 }, seqM = 0, seqB = 0;
 const $ = id => document.getElementById(id), esc = v => C.esc(v), many = (n, one, more) => n + " " + (n === 1 ? one : more || one + "s");
 const feats = () => (C.S.settings || {}).features || {}, state = () => feats().availability || "off", SH = () => window.CalaceShifts;
-const usable = () => !!C && !!SH() && SH().usable() && (state() === "on" || (state() === "admins" && C.isAdmin()));
+const shifts = () => !!SH() && SH().usable();
+const usable = () => !!C && !!K && K.usable() && (state() === "on" || (state() === "admins" && C.isAdmin()));
 const office = () => usable() && C.can("schedule", 2);
 const WD = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const noon = d => d + "T20:00:00Z", dl = d => K.long(noon(d)), dow = d => (new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7;
@@ -27,7 +29,7 @@ const onDay = d => M.days[d] || (M.week ? M.week[dow(d)] : null), offOn = d => M
 function view() {
   if (!V.ym) V.ym = K.today().slice(0, 7);
   if (!M) { if (!mErr) reload(); return mErr ? `<p class="tc-err" role="alert">${esc(mErr)}</p>` : `<div class="skel" aria-label="Loading"><i></i><i></i><i></i></div>`; }
-  const g = grid(), t = K.today(), offers = SH().offers(), show = k => !V.hide.has(k), n = V.sel.size;
+  const g = grid(), t = K.today(), offers = shifts() ? SH().offers() : [], show = k => !V.hide.has(k), n = V.sel.size;
   const cell = d => {
     const a = onDay(d), o = offOn(d), sh = M.shifts.filter(s => s.day === d), op = offers.filter(s => K.day(s.starts) === d), past = d < t, sel = V.sel.has(d);
     const cls = [d.slice(0, 7) !== V.ym ? "out" : "", d === t ? "today" : "", sel ? "picked" : "", show("avail") && a && !(o && o.status === "approved") ? (a.on ? "on" : "no") : ""].filter(Boolean).join(" ");
@@ -40,7 +42,7 @@ function view() {
     <section class="ov-sec"><div class="tc-head"><div class="av-nav"><button type="button" class="cal-arrow" data-avnav="-1" aria-label="Previous month"${V.ym <= t.slice(0, 7) ? " disabled" : ""}>‹</button><h2>${esc(title)}</h2><button type="button" class="cal-arrow" data-avnav="1" aria-label="Next month">›</button></div>
         <div class="tc-tools">${M.week ? `<button class="ghost" type="button" data-avweek="1">My usual week</button>` : ""}<button class="ghost" type="button" data-avoff="1">Ask for time off</button></div></div>
       <div class="av-cal"><div class="av-wd" aria-hidden="true">${WD.map(d => `<span>${d.slice(0, 3)}</span>`).join("")}</div><div class="av-g">${g.map(cell).join("")}</div></div>
-      <div class="av-legs" role="group" aria-label="Show on the calendar">${leg("avail", "When I can work")}${leg("shifts", "My shifts")}${leg("off", "Time off")}${leg("open", "Available shifts")}</div>
+      <div class="av-legs" role="group" aria-label="Show on the calendar">${leg("avail", "When I can work")}${leg("shifts", "My shifts")}${leg("off", "Time off")}${shifts() ? leg("open", "Available shifts") : ""}</div>
       ${n ? `<div class="av-bar" role="region" aria-label="Selected days"><b>${many(n, "day")} selected</b><span class="av-t"><input type="time" id="av-from" value="${esc(V.from || "09:00")}" aria-label="From"> to <input type="time" id="av-to" value="${esc(V.to || "17:00")}" aria-label="To"></span>
         <button class="primary sm" type="button" data-avset="on">Available</button><button class="ghost sm" type="button" data-avset="off">Not available</button><button class="ghost sm" type="button" data-avset="reset">Usual hours</button><button class="ghost sm" type="button" data-avoff="sel">Ask for time off</button><button class="ghost sm" type="button" data-avclear="1">Clear</button></div>`
       : `<p class="small-note">Tap one or more days to set your hours, mark them not available, or ask for time off.</p>`}</section>
@@ -96,10 +98,19 @@ function board() {
 function wireBoard(w, again) {
   const by = (a, f) => w.querySelectorAll(`[data-${a}]`).forEach(b => b.onclick = () => f(b.dataset[a], b)), find = id => B.off.find(o => o.id === +id);
   const go = async (fn, done) => { try { await fn(); C.toast(done); } catch (e) { C.toast(e.message); } await loadBoard(); again(); };
-  by("offyes", async id => { const o = find(id); if (o.shifts.length && !(await C.askConfirm({ title: `Approve with ${many(o.shifts.length, "shift")} still assigned?`, text: `${o.name} stays on ${o.shifts.length === 1 ? "that shift" : "those shifts"} until you change ${o.shifts.length === 1 ? "it" : "them"} on the Confirmations tab.`, ok: "Approve" }))) return; go(() => K.rpc("avail_off_decide", { p_id: o.id, p_approve: true, p_note: null }), "Approved. They've been told."); });
+  by("offyes", async id => { const o = find(id); if (o.shifts.length && !(await C.askConfirm({ title: `Approve with ${many(o.shifts.length, "shift")} still assigned?`, text: `${o.name} stays on ${o.shifts.length === 1 ? "that shift" : "those shifts"} until you change ${o.shifts.length === 1 ? "it" : "them"} ${shifts() ? "on the Confirmations tab" : "on the Schedule"}.`, ok: "Approve" }))) return; go(() => K.rpc("avail_off_decide", { p_id: o.id, p_approve: true, p_note: null }), "Approved. They've been told."); });
   by("offno", async id => { const o = find(id), back = o.status === "approved", why = await C.askText({ title: back ? "Take back this approval?" : "Decline this time off?", text: `${o.name}, ${range(o.start_day, o.end_day)}. They get your reason in a message.`, label: "Reason", ok: back ? "Take back" : "Decline", danger: true }); if (why) go(() => K.rpc("avail_off_decide", { p_id: o.id, p_approve: false, p_note: String(why) }), back ? "Approval taken back." : "Declined."); });
   by("avpage", async n => { V.page += +n; await loadBoard(); again(); });
 }
+
+/* Without Shifts: the board as its own tab on the Schedule. */
+function badge() { const c = $("sched-ct"), n = waiting(); if (c && n) { c.textContent = String(n); c.className = "ct warn"; c.title = many(n, "time-off request") + " to answer"; } else if (c) { c.className = "ct"; c.title = ""; } }
+function page(tabs, wireTabs) {
+  const w = $("wrap"), on = () => C.S.page === "schedule" && C.S.cal.view === "timeoff", draw = () => { if (!on()) return; w.innerHTML = `<div class="cal-page tc">${tabs()}${board()}</div>`; wireTabs(w); if (B) wireBoard(w, () => { C.rail(); draw(); }); };
+  draw(); if (Date.now() - boardAt > 15000) { boardAt = Date.now(); loadBoard().then(() => { if (!$("layer").innerHTML) { C.rail(); draw(); } }); }
+}
+let boardAt = 0;
+function start() { if (office() && !shifts()) { const go = () => loadBoard().then(() => C.rail()); go(); clearInterval(start.t); start.t = setInterval(() => { if (!document.hidden && office() && !shifts()) go(); }, 300000); } }
 
 /* ---------------- a hint while typing a Schedule entry ---------------- */
 function wireEvent(daysOf) {
@@ -111,15 +122,15 @@ function wireEvent(daysOf) {
 
 /* ---------------- on/off switch ---------------- */
 const STATES = [["off", "Off"], ["admins", "Admins only"], ["on", "On"]];
-const switchRow = () => `<div class="tc-rule"><div><b>Availability and time off</b><small>People set the hours they can work and ask for time off on the Time Clock page. The office answers on Schedule → Shifts. ${feats().shifts && feats().shifts !== "off" ? "Approved time off blocks new shifts for that person." : "Needs Shifts to be on."}</small></div>
+const switchRow = () => `<div class="tc-rule"><div><b>Availability and time off</b><small>People set the hours they can work and ask for time off on the Time Clock page. The office answers on the Schedule. ${(feats().time_clock || "off") === "off" ? "Needs the Time Clock to be on." : "Works with or without Shifts."}</small></div>
     <div class="tabs" role="group" aria-label="Availability and time off">${STATES.map(([k, l]) => `<button type="button" data-avfeat="${k}" aria-pressed="${state() === k}">${l}</button>`).join("")}</div></div>`;
 function wireSwitch() {
   document.querySelectorAll("#feat [data-avfeat]").forEach(b => b.onclick = async () => {
     const k = b.dataset.avfeat; if (k === state()) return;
     if (k === "on" && !(await C.askConfirm({ title: "Turn on Availability for everyone?", text: "Staff and instructors can set their hours and ask for time off. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" }))) return;
-    try { C.S.settings.features = await K.rpc("set_feature", { p_key: "availability", p_state: k }); C.toast("Availability: " + STATES.find(s => s[0] === k)[1] + "."); M = B = null; SH().start(); } catch (e) { C.toast(e.message); }
+    try { C.S.settings.features = await K.rpc("set_feature", { p_key: "availability", p_state: k }); C.toast("Availability: " + STATES.find(s => s[0] === k)[1] + "."); M = B = null; if (shifts()) SH().start(); start(); } catch (e) { C.toast(e.message); }
     C.render();
   });
 }
-window.CalaceAvail = { init(c, k) { C = c; K = k; }, usable, office, loadMine, loaded: () => !!M, view, wire, loadBoard, waiting, board, wireBoard, wireEvent, switchRow, wireSwitch };
+window.CalaceAvail = { init(c, k) { C = c; K = k; }, usable, office, loadMine, loaded: () => !!M, view, wire, loadBoard, waiting, badge, page, start, board, wireBoard, wireEvent, switchRow, wireSwitch };
 })();
