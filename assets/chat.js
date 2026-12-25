@@ -78,12 +78,14 @@
     // Browsers slow down hidden tabs and can drop the live connection, so check the inbox now and then while hidden.
     setInterval(() => { if (document.visibilityState === "hidden") loadInbox().catch(() => {}); }, C.staff ? 60e3 : 180e3);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (C.open) markRead(); soon("inbox", loadInbox, 300); } });
+    window.addEventListener("focus", () => { if (C.open) markRead(); });
   }
   async function loadInbox() {
     const list = await rpc("chat_inbox"), before = C.inbox; C.inbox = Array.isArray(list) ? list : [];
     // A message from the other side (student or staff) that didn't arrive live: a first message to School Support, or one sent while disconnected.
     if (C.ready && C.inbox.some(c => !c.muted && fromOther(c) && !watching(c.id) && (+c.unread || 0) > (+(before.find(x => x.id === c.id) || {}).unread || 0))) chime();
-    if (C.open) { const c = C.inbox.find(x => x.id === C.open.id); if (c) C.open = { ...C.open, title: c.title, locked: c.locked, muted: c.muted }; }
+    if (C.open) { const c = C.inbox.find(x => x.id === C.open.id); if (c) { const moved = c.room !== C.open.room; C.open = { ...C.open, title: c.title, locked: c.locked, muted: c.muted, marked: c.marked, left: c.left, room: c.room }; if (moved) joinRoom(); }
+      else if (C.ready && isGrp(C.open)) { C.open = null; C.info = false; leaveRoom(); render(); } }   // left or moved out of this group in another window
     if (C.staff && !C.teacher) await loadReports();
     badge(); renderList(); if (C.view === "reports") renderMain(); else { renderHead(); renderCompose(true); }
   }
@@ -102,7 +104,8 @@
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages" }, p => onMessage(p.new, true))
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_messages" }, p => onMessage(p.new, false))
       .on("postgres_changes", { event: "*", schema: "public", table: "chat_conversations" }, () => soon("inbox", () => loadInbox().catch(() => {}), 700))
-      .on("postgres_changes", { event: "*", schema: "public", table: "chat_members" }, p => onMember(p.new));
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_members" }, p => onMember(p.new))
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_marks" }, () => soon("inbox", () => loadInbox().catch(() => {}), 500));
     if (C.staff && !C.teacher) ch.on("postgres_changes", { event: "*", schema: "public", table: "chat_reports" }, () => soon("reports", async () => { await loadReports(); badge(); renderList(); if (C.view === "reports") renderMain(); }, 500));
     ch.subscribe(st => { if (st === "SUBSCRIBED" && C.ready) soon("inbox", () => loadInbox().catch(() => {}), 300); });
     C.live = ch;
@@ -110,6 +113,13 @@
   const shown = () => !!(C.el && C.el.getClientRects().length && document.visibilityState === "visible");
   // Is this chat on screen right now, in the window being used?
   const watching = id => !!(C.open && C.open.id === id && shown() && document.hasFocus());
+  // The newest message that is really in view in the open chat (0 when none is).
+  function topSeen() {
+    const box = $("chx-msgs"); if (!box || !box.getClientRects().length) return 0;
+    const end = box.getBoundingClientRect().bottom - 12;
+    for (let i = C.msgs.length - 1; i >= 0; i--) { const el = $("chx-m-" + C.msgs[i].id); if (el && el.getBoundingClientRect().top < end) return C.msgs[i].id; }
+    return 0;
+  }
   // Did the other side write last (a student for staff, staff for a student)? Only for support and direct chats
   // (staff see a support chat as "Support · <student>").
   const fromOther = c => c.kind === "dm" ? !!(c.other && c.other.kind !== C.me.kind && c.last_sender === c.title)
@@ -131,19 +141,20 @@
   function onMessage(m, isNew) {
     if (!m || !m.id) return;
     const conv = C.inbox.find(c => c.id === m.conversation_id), here = C.open && C.open.id === m.conversation_id;
+    const box = here && $("chx-msgs"), atEnd = !!box && box.scrollHeight - box.scrollTop - box.clientHeight < 120, reading = here && atEnd && watching(m.conversation_id);
     if (here) {
       const i = C.msgs.findIndex(x => x.id === m.id);
       if (i >= 0) C.msgs[i] = m; else if (isNew) C.msgs.push(m);
       if (isNew && !C.people.has(m.sender_id) && m.sender_id !== C.me.id) soon("people", refreshPeople, 200);
-      if (isNew) C.typing.delete(m.sender_id);
-      const box = $("chx-msgs"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+      if (isNew && C.typing.delete(m.sender_id)) renderTyping();
       renderThread(isNew && (m.sender_id === C.me.id || atEnd));
-      if (isNew && m.sender_id !== C.me.id && shown()) markRead();
+      if (isNew && m.sender_id !== C.me.id) markRead();
     }
     if (!conv) { if (isNew) soon("inbox", () => loadInbox().catch(() => {}), 500); return; }
+    if (conv.left) return;
     if (isNew) {
       conv.last_at = m.created_at; conv.last_text = m.sticker ? "Sticker" : m.body.slice(0, 140) || fileWord(m.files); conv.last_sender = m.sender_id === C.me.id ? C.me.name : nameOf(m.sender_id); conv.has_messages = true;
-      if (m.sender_id !== C.me.id && !(here && shown()) && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; }
+      if (m.sender_id !== C.me.id && !reading && (conv.joined || conv.kind === "support")) { conv.unread = (+conv.unread || 0) + 1; }
       if (m.sender_id !== C.me.id) alertFor(m, conv, here && shown());
       C.inbox.sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
     }
@@ -151,8 +162,9 @@
   }
   function onMember(r) {
     if (!r) return;
-    if (C.open && r.conversation_id === C.open.id) { const p = C.people.get(r.person_id); if (p) { p.last_read = r.last_read; renderThread(false); } }
-    if (r.person_id === C.me.id) { const c = C.inbox.find(x => x.id === r.conversation_id); if (c) { c.muted = r.muted; c.joined = true; badge(); renderList(); } }
+    if (C.open && r.conversation_id === C.open.id) { const p = C.people.get(r.person_id); if (!p) soon("people", refreshPeople, 200); else { const was = p.left; p.last_read = r.seen_upto; p.left = !!r.left_at; renderThread(false); if (was !== p.left) { C.roster.forEach(x => { if (x.id === p.id) x.left = p.left; }); renderInfo(); } } }
+    // Your own row: read, muted, left or added back, perhaps in another window.
+    if (r.person_id === C.me.id) { const c = C.inbox.find(x => x.id === r.conversation_id); if (c) { c.muted = r.muted; c.joined = true; badge(); renderList(); } soon("inbox", () => loadInbox().catch(() => {}), 700); }
   }
   let actx = null;
   // Browsers only allow sound after the first click or key press on the page.
@@ -207,17 +219,18 @@
     </div>`;
     wire(); renderList(); renderMain(); renderInfo();
   }
+  const isGrp = c => c.kind === "cohort" || c.kind === "clinical";
   function kindOf(c) { return c.kind === "cohort" || c.kind === "clinical" ? "groups" : c.kind === "dm" ? "direct" : "support"; }
   function renderList() {
     const ul = $("chx-convs"); if (!ul || !C.el) return;
     const q = C.q.trim().toLowerCase();
-    const list = C.inbox.filter(c => (C.view === "all" || C.view === "reports" ? (!C.staff || C.teacher || c.kind === "dm" || c.has_messages || c.joined) : kindOf(c) === C.view) && (!q || String(c.title || "").toLowerCase().includes(q)));
+    const list = C.inbox.filter(c => (!c.left || C.view === "groups") && (C.view === "all" || C.view === "reports" ? (!C.staff || C.teacher || c.kind === "dm" || c.has_messages || c.joined) : kindOf(c) === C.view) && (!q || String(c.title || "").toLowerCase().includes(q)));
     ul.innerHTML = list.map(c => {
       const av = c.kind === "dm" ? `<span class="chx-av" style="--h:${hue((c.other && c.other.id) || c.id)}">${esc(ini(c.title))}</span>` : `<span class="chx-av grp">${ic(c.kind === "support" ? "help" : "group")}</span>`;
-      const last = c.last_text ? `${c.kind !== "dm" && c.last_sender ? esc(c.last_sender === C.me.name ? "You" : String(c.last_sender).split(" ")[0]) + ": " : ""}${esc(c.last_text)}` : c.kind === "support" ? "Questions for the CAL ACE office" : c.kind === "dm" ? "No messages yet" : "Group chat";
+      const last = c.left ? "You left this group" : c.last_text ? `${c.kind !== "dm" && c.last_sender ? esc(c.last_sender === C.me.name ? "You" : String(c.last_sender).split(" ")[0]) + ": " : ""}${esc(c.last_text)}` : c.kind === "support" ? "Questions for the CAL ACE office" : c.kind === "dm" ? "No messages yet" : "Group chat";
       return `<li><button type="button" class="chx-conv${C.open && C.open.id === c.id ? " on" : ""}${+c.unread ? " new" : ""}" data-conv="${c.id}">${av}
         <span class="chx-ct"><b>${esc(c.title || "Conversation")}${c.other && c.other.kind === "staff" ? ` <em>Staff</em>` : ""}</b><small>${last}</small></span>
-        <span class="chx-cm"><small>${esc(when(c.last_sender ? c.last_at : ""))}</small>${c.locked ? ic("lock", "chx-ic sm") : ""}${c.muted ? ic("mute", "chx-ic sm") : ""}${+c.unread ? `<i class="chx-n">${+c.unread > 99 ? "99+" : +c.unread}</i>` : ""}</span></button></li>`;
+        <span class="chx-cm"><small>${esc(when(c.last_sender ? c.last_at : ""))}</small>${c.locked ? ic("lock", "chx-ic sm") : ""}${c.muted ? ic("mute", "chx-ic sm") : ""}${+c.unread ? c.marked && +c.unread === 1 ? `<i class="chx-n dot" title="Marked as unread"><span class="chx-vh">Marked as unread</span></i>` : `<i class="chx-n">${+c.unread > 99 ? "99+" : +c.unread}</i>` : ""}</span></button><button type="button" class="chx-ib chx-cmore" data-cm="${c.id}" aria-label="Options for ${esc(c.title || "this chat")}" title="Options">${ic("more")}</button></li>`;
     }).join("") || `<li class="chx-none">${q ? "No chats match." : C.view === "direct" ? "No direct messages yet. Press the pencil to start one." : C.view === "support" ? "No School Support messages yet." : "No chats yet."}</li>`;
   }
   function renderMain() {
@@ -227,12 +240,13 @@
     box.innerHTML = `<header class="chx-th" id="chx-th"></header><div class="chx-pins" id="chx-pins" hidden></div>
       <div class="chx-msgs" id="chx-msgs" tabindex="0" aria-label="Messages"></div><div class="chx-typing" id="chx-typing" aria-live="polite"></div>
       <footer class="chx-compose" id="chx-compose"></footer>`;
+    $("chx-msgs").onscroll = () => markRead();
     renderHead(); renderCompose(); renderThread(true);   // composer first: it sets the thread's height
   }
   function subLine() {
     const o = C.open; if (!o) return "";
     if (o.kind === "dm") { const other = [...C.people.values()].find(p => p.id !== C.me.id); return other && C.online.has(other.id) ? "Online" : other && other.kind === "staff" ? "CAL ACE staff" : "Direct message"; }
-    const n = C.roster.filter(p => p.kind === "student").length, on = [...C.online].filter(id => id !== C.me.id).length;
+    const n = C.roster.filter(p => p.kind === "student" && !p.left).length, on = [...C.online].filter(id => id !== C.me.id).length;
     if (o.kind === "support") return C.staff ? "School Support · the student and CAL ACE staff" : "CAL ACE staff answer here";
     return `${o.kind === "clinical" ? "Clinical group" : "Start-date group"} · ${n} ${n === 1 ? "student" : "students"}${on ? ` · ${on} online` : ""}${o.locked ? " · only staff can post" : ""}`;
   }
@@ -241,7 +255,8 @@
     h.innerHTML = `<button type="button" class="chx-ib chx-back" data-x="back" aria-label="Back to chats">${ic("back")}</button>
       <div class="chx-tt"><b>${esc(C.open.title || "Conversation")}</b><small id="chx-sub">${esc(subLine())}</small></div>
       <button type="button" class="chx-ib" data-x="find" title="Search this chat" aria-label="Search this chat">${ic("find")}</button>
-      <button type="button" class="chx-ib" data-x="info" title="Details" aria-label="Details" aria-pressed="${C.info}">${ic("info")}</button>`;
+      <button type="button" class="chx-ib" data-x="info" title="Details" aria-label="Details" aria-pressed="${C.info}">${ic("info")}</button>
+      <button type="button" class="chx-ib" data-cm="${C.open.id}" title="Options" aria-label="Options for this chat">${ic("more")}</button>`;
   }
   function msgHtml(m, cont) {
     const mine = m.sender_id === C.me.id, p = C.people.get(m.sender_id) || { name: "Someone", kind: "student" }, del = !!m.deleted_at, grp = C.open.kind !== "dm";
@@ -347,12 +362,11 @@
       const cont = !!prev && prev.sender_id === m.sender_id && dayKey(prev.created_at) === dayKey(m.created_at) && new Date(m.created_at) - new Date(prev.created_at) < 5 * 60e3;
       h += msgHtml(m, cont); prev = m;
     });
-    // Read receipts under the last message, when it's yours.
+    // The receipt under the last message, when it's yours: Sent once saved, Seen once someone had it open on screen.
     const last = C.msgs[C.msgs.length - 1];
     if (last && last.sender_id === C.me.id && !last.deleted_at) {
-      const seen = [...C.people.values()].filter(p => p.id !== C.me.id && +p.last_read >= last.id);
-      if (C.open.kind === "dm") h += seen.length ? `<p class="chx-seen">Seen</p>` : "";
-      else if (seen.length) h += `<p class="chx-seen" title="${esc(seen.map(p => p.name).join(", "))}">Seen by ${seen.length}</p>`;
+      const seen = [...C.people.values()].filter(p => p.id !== C.me.id && !p.left && +p.last_read >= last.id);
+      h += `<p class="chx-seen">${!seen.length ? "Sent" : C.open.kind === "dm" ? "Seen" : `<button type="button" class="chx-lnk" data-x="seenby" data-ids="${seen.map(p => p.id).join(",")}">Seen by ${seen.length}</button>`}</p>`;
     }
     box.innerHTML = h;
     box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - box.clientHeight - fromBottom;
@@ -367,11 +381,12 @@
   }
   function renderTyping() {
     const el = $("chx-typing"); if (!el) return;
-    const now = Date.now(), who = [...C.typing].filter(([, t]) => now - t < 4500).map(([id]) => nameOf(id).split(" ")[0]);
-    el.textContent = who.length ? `${who.slice(0, 2).join(" and ")}${who.length > 2 ? " and others" : ""} ${who.length === 1 ? "is" : "are"} typing…` : "";
+    const now = Date.now(), who = [...C.typing].filter(([id, t]) => now - t < 4500 && C.people.has(id) && !C.people.get(id).left).map(([id]) => nameOf(id).split(" ")[0]);
+    el.textContent = who.length && C.open && C.open.kind === "dm" ? "Typing…" : who.length ? `${who.slice(0, 2).join(" and ")}${who.length > 2 ? " and others" : ""} ${who.length === 1 ? "is" : "are"} typing…` : "";
   }
   function renderCompose(keep) {
     const f = $("chx-compose"); if (!f || !C.open) return;
+    if (C.open.left) { f.innerHTML = `<p class="chx-locked">You left this group. <button type="button" class="chx-lnk" data-x="rejoin">Rejoin</button></p>`; return; }
     if (keep && $("chx-in") && !!C.open.locked === !!f.dataset.locked) return;
     const draft = $("chx-in") ? $("chx-in").value : C.drafts.get(C.open.id) || "";
     if (C.open.locked && !C.staff) { f.dataset.locked = "1"; f.innerHTML = `<p class="chx-locked">${ic("lock", "chx-ic sm")} Only staff can post in this group right now.</p>`; return; }
@@ -385,7 +400,7 @@
     const pk = $("chx-pick"); if (pk) pk.onchange = () => { attach([...pk.files]); pk.value = ""; };
     const ta = $("chx-in"); ta.onpaste = e => { const l = [...((e.clipboardData || {}).files || [])]; if (l.length && C.me.files) { e.preventDefault(); attach(l); } };
     ta.value = C.edit && !keep ? C.edit.body : draft; grow(ta);
-    ta.oninput = () => { grow(ta); if (!C.edit) C.drafts.set(C.open.id, ta.value); typingPing(); };
+    ta.oninput = () => { grow(ta); if (!C.edit) C.drafts.set(C.open.id, ta.value); if (ta.value.trim()) typingPing(); else typingStop(); };
     ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape" && (C.reply || C.edit)) { e.preventDefault(); C.reply = C.edit = null; renderCompose(); } };
   }
   const grow = ta => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
@@ -393,7 +408,8 @@
     const el = $("chx-info"); if (!el) return;
     if (!C.info || !C.open || C.view === "reports") { el.innerHTML = ""; return; }
     const o = C.open, grp = o.kind === "cohort" || o.kind === "clinical";
-    const ppl = C.roster.slice().sort((a, b) => (a.kind === "staff" ? 0 : 1) - (b.kind === "staff" ? 0 : 1) || String(a.name).localeCompare(String(b.name)));
+    const gone = C.staff && !C.teacher && grp ? C.roster.filter(p => p.left && p.id !== C.me.id) : [];
+    const ppl = C.roster.filter(p => !p.left).sort((a, b) => (a.kind === "staff" ? 0 : 1) - (b.kind === "staff" ? 0 : 1) || String(a.name).localeCompare(String(b.name)));
     const pins = C.msgs.filter(m => m.pinned_at && !m.deleted_at);
     const who = o.kind === "dm" ? "Only the two of you can read this chat. If you report a message, a copy goes to CAL ACE staff." : o.kind === "support" ? "CAL ACE staff can read and answer this chat." : "Everyone in this group and CAL ACE staff can read it.";
     el.innerHTML = `<div class="chx-ih"><b>Details</b><button type="button" class="chx-ib" data-x="info" aria-label="Close details">${ic("x")}</button></div>
@@ -403,6 +419,7 @@
         <div class="chx-isec"><b>Search this chat</b><input type="search" id="chx-find" placeholder="Words in a message" value="${esc(C.find)}"><div id="chx-found">${foundHtml()}</div></div>
         ${pins.length ? `<div class="chx-isec"><b>Pinned</b>${pins.map(m => `<button type="button" class="chx-hit" data-jump="${m.id}"><small>${esc(nameOf(m.sender_id))} · ${esc(when(m.created_at))}</small>${esc(preview(m).slice(0, 140))}</button>`).join("")}</div>` : ""}
         <div class="chx-isec"><b>${grp ? `People · ${ppl.length}` : "People"}</b><ul class="chx-ppl">${ppl.map(p => `<li><span class="chx-av" style="--h:${hue(p.id || 7)}">${esc(ini(p.name))}</span><span>${esc(p.name)}${p.id === C.me.id ? " (you)" : ""}${p.kind === "staff" ? ` <em>Staff</em>` : ""}</span>${p.id && C.online.has(p.id) ? `<i class="chx-on" title="Online"></i>` : ""}</li>`).join("")}</ul></div>
+        ${gone.length ? `<div class="chx-isec"><b>Left the group · ${gone.length}</b><ul class="chx-ppl">${gone.map(p => `<li><span class="chx-av" style="--h:${hue(p.id)}">${esc(ini(p.name))}</span><span>${esc(p.name)}</span><button type="button" class="chx-lnk" data-back="${p.id}" aria-label="Add ${esc(p.name)} back">Add back</button></li>`).join("")}</ul></div>` : ""}
       </div>`;
     const fi = $("chx-find"); fi.oninput = () => soon("find", () => findIn(fi.value), 300);
     $("chx-mute").onchange = async e => { try { await rpc("chat_mute", { p_conv: o.id, p_on: e.target.checked }); o.muted = e.target.checked; const c = C.inbox.find(x => x.id === o.id); if (c) c.muted = o.muted; badge(); renderList(); } catch (er) { note(er.message); } };
@@ -439,7 +456,7 @@
     dropAtt(); C.reply = C.edit = null; C.msgs = []; C.more = false; C.typing.clear(); C.online.clear(); C.find = ""; C.found = null; C.sel = null;
     const { data } = await C.sb.from("chat_messages").select("*").eq("conversation_id", id).order("id", { ascending: false }).limit(50);
     C.msgs = (data || []).reverse(); C.more = (data || []).length === 50;
-    if (c.id) { c.unread = 0; c.joined = true; }
+    if (c.id) c.joined = true;
     render(); joinRoom(); markRead(); badge();
     requestAnimationFrame(() => { const b = $("chx-msgs"); if (b) b.scrollTop = b.scrollHeight; });   // after the composer and pins settle
     const ta = $("chx-in"); if (ta && matchMedia("(pointer:fine)").matches) ta.focus();
@@ -464,9 +481,14 @@
   let markBusy = false;
   function markRead() {
     soon("read", async () => {
-      if (!C.open || !C.msgs.length || markBusy || !shown()) return;
-      const top = C.msgs[C.msgs.length - 1].id; if (top <= (+C.open.last_read || 0)) return;
-      markBusy = true; try { await rpc("chat_read", { p_conv: C.open.id, p_upto: top }); C.open.last_read = top; const c = C.inbox.find(x => x.id === C.open.id); if (c) { c.unread = 0; c.joined = true; } badge(); renderList(); } catch (e) {} markBusy = false;
+      // Only while this chat is on screen in the window being used, and only as far as the messages in view.
+      if (!C.open || C.open.left || !C.msgs.length || markBusy || !watching(C.open.id)) return;
+      const o = C.open, top = topSeen(), c = C.inbox.find(x => x.id === o.id);
+      if (!top || (top <= (+o.seen || 0) && !o.marked && !(c && +c.unread && top === C.msgs[C.msgs.length - 1].id))) return;
+      markBusy = true;
+      try { await rpc("chat_read", { p_conv: o.id, p_upto: top }); o.seen = Math.max(+o.seen || 0, top); o.marked = false;
+        if (C.open && C.open.id === o.id) { C.open.seen = o.seen; C.open.marked = false; if (c) { c.marked = false; c.joined = true; c.unread = C.msgs.filter(m => m.id > o.seen && m.sender_id !== C.me.id && !m.deleted_at).length; } }
+        badge(); renderList(); } catch (e) {} markBusy = false;
     }, 400);
   }
   function upsert(m) { if (!m || !C.open || m.conversation_id !== C.open.id) return; const i = C.msgs.findIndex(x => x.id === m.id); if (i >= 0) C.msgs[i] = m; else C.msgs.push(m); }
@@ -475,7 +497,7 @@
     const ta = $("chx-in"), text = stk ? "" : (ta ? ta.value.trim() : "");
     const withFiles = !stk && !C.edit && C.att.length > 0;
     if (!stk && !text && !withFiles) return;
-    C.busy = true; const btn = C.el.querySelector(".chx-send"), tray = C.el.querySelector(".chx-tray p"); if (btn) btn.disabled = true; if (withFiles && tray) tray.textContent = "Sending…";
+    typingStop(); C.busy = true; const btn = C.el.querySelector(".chx-send"), tray = C.el.querySelector(".chx-tray p"); if (btn) btn.disabled = true; if (withFiles && tray) tray.textContent = "Sending…";
     try {
       if (C.edit && !stk) { upsert(await rpc("chat_edit", { p_msg: C.edit.id, p_body: text })); C.edit = null; }
       else if (withFiles) { upsert(await sendFiles(text)); C.reply = null; dropAtt(); }
@@ -489,15 +511,20 @@
     if (!C.roomCh || Date.now() - C.lastTyping < 2500) return; C.lastTyping = Date.now();
     C.roomCh.send({ type: "broadcast", event: "typing", payload: { id: C.me.id } }).catch(() => {});
   }
+  function typingStop() {
+    if (!C.roomCh || !C.lastTyping) return; C.lastTyping = 0;
+    C.roomCh.send({ type: "broadcast", event: "typing-stop", payload: { id: C.me.id } }).catch(() => {});
+  }
   function joinRoom() {
-    leaveRoom(); if (!C.open || !C.open.room || !C.el) return;
+    leaveRoom(); if (!C.open || !C.open.room || !C.el || C.open.left) return;
     const ch = C.sb.channel("chat-room-" + C.open.room, { config: { presence: { key: String(C.me.id) }, broadcast: { self: false } } });
     ch.on("broadcast", { event: "typing" }, ({ payload }) => { if (!payload || payload.id === C.me.id) return; C.typing.set(payload.id, Date.now()); renderTyping(); soon("typing", renderTyping, 4600); })
+      .on("broadcast", { event: "typing-stop" }, ({ payload }) => { if (payload && C.typing.delete(payload.id)) renderTyping(); })
       .on("presence", { event: "sync" }, () => { C.online = new Set(Object.keys(ch.presenceState()).map(Number)); const s = $("chx-sub"); if (s) s.textContent = subLine(); renderInfo(); })
       .subscribe(st => { if (st === "SUBSCRIBED") ch.track({ at: Date.now() }).catch(() => {}); });
     C.roomCh = ch;
   }
-  function leaveRoom() { if (C.roomCh) { try { C.sb.removeChannel(C.roomCh); } catch (e) {} C.roomCh = null; } C.online = new Set(); }
+  function leaveRoom() { typingStop(); C.typing.clear(); if (C.roomCh) { try { C.sb.removeChannel(C.roomCh); } catch (e) {} C.roomCh = null; } C.online = new Set(); }
   async function openSupport(studentId) {
     try { const id = await rpc("chat_support_for", { p_student: studentId }); await loadInbox(); C.view = "all"; await openConv(id); } catch (e) { note(e.message); }
   }
@@ -548,7 +575,7 @@
 
   // ---------------------------------------------------------------- small pop-ups
   function closePop() { const p = document.querySelector(".chx-pop"); if (p) p.remove(); document.removeEventListener("mousedown", popAway, true); document.removeEventListener("keydown", popKey, true); }
-  function popAway(e) { if (!e.target.closest(".chx-pop") && !e.target.closest("[data-x=emoji],[data-x=sticker],[data-act]")) closePop(); }
+  function popAway(e) { if (!e.target.closest(".chx-pop") && !e.target.closest("[data-x=emoji],[data-x=sticker],[data-act],[data-cm]")) closePop(); }
   function popKey(e) { if (e.key === "Escape") { e.preventDefault(); closePop(); } }
   function pop(anchor, html, cls) {
     closePop(); const host = $("chx"); if (!host) return null;
@@ -612,8 +639,26 @@
       } catch (er) { note(er.message); }
     };
   }
+  // A chat's own menu, in the list and at the top of the open chat.
+  function convMenu(anchor, c) {
+    const items = c.left ? [["rejoin", "Rejoin group"]] : [["unread", "Mark as unread", c.has_messages && !(+c.unread)], ["mute", c.muted ? "Unmute conversation" : "Mute conversation", true], ["leave", "Leave group", isGrp(c)]].filter(x => x[2]);
+    const p = pop(anchor, items.map(([k, l]) => `<button type="button" class="chx-mi${k === "leave" ? " warn" : ""}" data-mi="${k}">${l}</button>`).join(""), "menu");
+    if (!p) return;
+    p.onclick = async e => {
+      const b = e.target.closest("[data-mi]"); if (!b) return; const k = b.dataset.mi; closePop();
+      try {
+        if (k === "unread") { clearTimeout(C.timers.read); if (C.open && C.open.id === c.id) { C.open = null; C.info = false; leaveRoom(); } await rpc("chat_unread", { p_conv: c.id }); await loadInbox(); render(); }   // back to the list: staying in the chat would read it again
+        else if (k === "mute") { await rpc("chat_mute", { p_conv: c.id, p_on: !c.muted }); c.muted = !c.muted; if (C.open && C.open.id === c.id) C.open.muted = c.muted; badge(); renderList(); renderInfo(); note(c.muted ? "Muted. You won't get alerts from this chat." : "Alerts are back on."); }
+        else if (k === "rejoin") await rejoin(c.id);
+        else if (k === "leave" && await ask({ title: `Leave ${c.title}?`, text: C.staff && !C.teacher ? "You stop getting its messages and alerts. The chat stays for everyone else, and your classes don't change. You can rejoin from Groups." : "You stop getting its messages and alerts, and it leaves your list. Your class doesn't change. Only CAL ACE staff can add you back.", ok: "Leave group", danger: true })) {
+          await rpc("chat_leave", { p_conv: c.id }); if (C.open && C.open.id === c.id) { C.open = null; C.info = false; leaveRoom(); }
+          await loadInbox(); render(); note("You left the group."); }
+      } catch (er) { note(er.message); }
+    };
+  }
+  async function rejoin(id) { await rpc("chat_add_back", { p_conv: id, p_person: C.me.id }); await loadInbox(); await openConv(id); }
   function forward(anchor, m) {
-    const list = C.inbox.filter(c => c.id !== C.open.id && (!c.locked || C.staff) && (c.has_messages || c.joined || c.kind !== "cohort" && c.kind !== "clinical"));
+    const list = C.inbox.filter(c => c.id !== C.open.id && !c.left && (!c.locked || C.staff) && (c.has_messages || c.joined || c.kind !== "cohort" && c.kind !== "clinical"));
     const p = pop(anchor, `<b class="chx-ph">Forward to</b><div class="chx-whos">${list.map(c => `<button type="button" class="chx-hit" data-fwd="${c.id}"><b>${esc(c.title)}</b></button>`).join("") || `<p class="chx-note2">No other chats yet.</p>`}</div>`, "wide");
     if (!p) return;
     p.onclick = async e => { const b = e.target.closest("[data-fwd]"); if (!b) return; closePop();
@@ -636,6 +681,8 @@
       const d = t.dataset;
       if (d.view) { C.view = d.view; if (C.view === "reports") { C.info = false; leaveRoom(); } render(); if (C.view !== "reports" && C.open) joinRoom(); return; }
       if (d.conv) return openConv(+d.conv);
+      if (d.cm) { const c = C.inbox.find(x => x.id === +d.cm); if (c) convMenu(t, c); return; }
+      if (d.back) { try { await rpc("chat_add_back", { p_conv: C.open.id, p_person: +d.back }); await refreshPeople(); note("Added back to the group."); } catch (er) { note(er.message); } return; }
       if (d.jump) return jump(+d.jump);
       if (d.rep) { try { await rpc("chat_resolve", { p_report: +d.rep, p_remove: !!d.rm }); await loadReports(); badge(); render(); note(d.rm ? "Message removed." : "Report dismissed."); } catch (er) { note(er.message); } return; }
       if (d.rx) { try { upsert(await rpc("chat_react", { p_msg: +d.rx, p_emoji: d.e })); renderThread(false); } catch (er) { note(er.message); } return; }
@@ -656,6 +703,8 @@
         case "info": C.info = !C.info; return render();
         case "find": C.info = true; render(); { const f = $("chx-find"); if (f) f.focus(); } return;
         case "older": return older();
+        case "seenby": pop(t, `<b class="chx-ph">Seen by</b><ul class="chx-ppl">${d.ids.split(",").map(id => `<li><span class="chx-av" style="--h:${hue(id)}">${esc(ini(nameOf(+id)))}</span><span>${esc(nameOf(+id))}</span></li>`).join("")}</ul>`, "wide"); return;
+        case "rejoin": try { await rejoin(C.open.id); } catch (er) { note(er.message); } return;
         case "attach": return $("chx-pick").click();
         case "unattach": dropAtt(+d.i); return renderCompose();
         case "cancel": { const wasEdit = !!C.edit; C.reply = C.edit = null; const ta = $("chx-in"); if (ta && wasEdit) ta.value = C.drafts.get(C.open.id) || ""; return renderCompose(); }

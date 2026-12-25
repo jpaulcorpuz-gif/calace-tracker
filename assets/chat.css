@@ -170,3 +170,10 @@ body:has(#selbar:not([hidden])) .chat-dock{bottom:calc(84px + env(safe-area-inse
 @media (min-width:761px){.chat-dock.big .cd-host .chx{grid-template-columns:260px minmax(0,1fr)}.chat-dock.big .cd-host .chx-side{border-right:1px solid var(--bd)}
   .chat-dock.big .cd-host .chx.has-open .chx-side{display:flex}.chat-dock.big .cd-host .chx:not(.has-open) .chx-main{display:flex}.chat-dock.big .cd-host .chx-back{display:none}.chat-dock.big .cd-host .chx-side{position:relative}}
 @media (max-width:760px){.chat-dock #cd-full{display:none}}
+/* Conversation menu, unread dot, receipts */
+.chx-convs li{display:flex;align-items:center}.chx-convs li .chx-conv{flex:1;min-width:0}
+.chx-cmore{width:28px;height:36px}
+.chx-n.dot{min-width:11px;width:11px;height:11px;padding:0}
+.chx-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.chx-seen .chx-lnk{padding:0;font-size:12.5px;color:var(--mt);text-decoration:underline;text-underline-offset:2px}
+.chx-pop .chx-ppl{max-height:220px;overflow-y:auto;padding:2px 6px}.chx-ppl .chx-lnk{margin-left:auto;font-size:12.5px}
