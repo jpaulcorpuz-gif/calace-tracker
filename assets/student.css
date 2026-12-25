@@ -496,3 +496,7 @@ body:has(.qz-take) .chat-dock{display:none}   /* no chat while taking a quiz */
 .rm-scores li.off{opacity:.72}.rm-scores .pill.off{background:var(--soft);color:var(--muted)}
 .mat-item.txt em{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 @media (prefers-reduced-motion:reduce){.rm-prog .rm-bar i{transition:none}}
+/* A quiz question's picture */
+.qz-pic{display:block;width:fit-content;max-width:100%;margin:0 0 10px;text-decoration:none}
+.qz-pic img{display:block;max-width:100%;max-height:440px;height:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+.qz-pic small{display:block;margin-top:4px;color:var(--muted);font-size:12px}

@@ -5435,7 +5435,7 @@ async function lhReorder(table, list, id, dir) {
 }
 // Slides and materials open on top of the page (assets/viewer.js), so closing comes back to the same module and card.
 function lhOpenRes(x, again) {
-  if (x.kind === "quiz") return LH.preview ? toast("Students take the quiz here once quizzes are open.") : lhQuiz(x.quiz_id, null, again);
+  if (x.kind === "quiz") return LH.preview ? qzPreviewSaved(LH.quizzes.find(q => q.id === x.quiz_id)) : lhQuiz(x.quiz_id, null, again);
   const load = async () => { const { data, error } = await sb.storage.from("materials").createSignedUrl(x.file_path, 3600); if (error || !data) throw new Error(errText(error || new Error("Couldn't open the file."))); return data.signedUrl; };
   CalaceView.open({ title: x.title, kind: (LH_KINDS[x.kind] || LH_KINDS.link)[0], text: x.description || "", url: x.file_path ? "" : x.url, load: x.file_path ? load : null, fileName: x.file_path ? x.file_name || x.file_path : "" });
 }
@@ -5467,7 +5467,7 @@ async function lhRender(t, owner, again) {
   const vis = pv ? topics.filter(tp => shownRes(tp).length) : topics;
   t.innerHTML = `<div class="lh">
     <div class="lh-bar"><h3>Learning Hub</h3><div class="lc-actions">
-      ${ed ? `<button type="button" class="primary" id="lh-addc" aria-haspopup="menu">+ Add Content ▾</button><button type="button" class="ghost" id="lh-addq">+ Add Quiz</button>` : ""}
+      ${ed ? `<button type="button" class="primary" id="lh-addc" aria-haspopup="menu">+ Add Content ▾</button><button type="button" class="ghost" id="lh-addq">+ Add Quiz</button>${owner.program_id ? `<button type="button" class="ghost" id="lh-copy">Copy to classrooms</button>` : ""}` : ""}
       ${can("training", 2) ? `<button type="button" class="ghost" id="lh-pv" aria-pressed="${pv}">${pv ? "Exit student preview" : "Preview as Student"}</button>` : ""}
       ${topics.length ? `<button type="button" class="lnk" id="lh-all">${LH.open.size >= topics.length ? "Collapse all" : "Expand all"}</button>` : ""}</div></div>
     ${pv ? `<p class="lh-pvnote">Previewing as a student: only published resources and quizzes show, without staff menus.</p>` : ""}
@@ -5485,6 +5485,7 @@ async function lhRender(t, owner, again) {
   };
   if (!ed) return;
   $("lh-addc").onclick = e => lcMenu(e.currentTarget, [{ label: "Topic or module", run: () => lhTopicDrawer(owner, null, reload) }, { label: "Material", run: () => lhResDrawer(owner, null, (topics.find(x => x.module) || topics[0] || { id: 0 }).id, reload) }, { label: "Quiz", off: !topics.length, run: () => lhQuiz(null, topics.find(x => x.module) || topics[0], again) }]);
+  if ($("lh-copy")) $("lh-copy").onclick = () => lhCopyDrawer(owner);
   $("lh-addq").onclick = () => topics.length ? lhQuiz(null, topics.find(x => x.module && !LH.quizzes.some(q => !q.archived && !q.is_final && q.module === x.module)) || topics[0], again) : toast("Add a topic first.");
   t.querySelectorAll("[data-lhadd]").forEach(b => b.onclick = () => lhResDrawer(owner, null, +b.dataset.lhadd, reload));
   t.querySelectorAll("[data-lhtm]").forEach(b => b.onclick = () => {
@@ -5499,6 +5500,7 @@ async function lhRender(t, owner, again) {
   t.querySelectorAll("[data-lhrm]").forEach(b => b.onclick = () => {
     const x = LH.res.find(r => r.id === +b.dataset.lhrm), sib = LH.res.filter(r => r.topic_id === x.topic_id), i = sib.indexOf(x);
     lcMenu(b, [{ label: x.kind === "quiz" ? "Edit quiz" : "Edit", run: () => x.kind === "quiz" ? lhQuiz(x.quiz_id, null, again) : lhResDrawer(owner, x, x.topic_id, reload) },
+      ...(owner.program_id && x.kind !== "quiz" ? [{ label: "Copy to classrooms", run: () => lhCopyDrawer(owner, x.id) }] : []),
       { label: "Copy link", off: x.kind === "quiz" || !(x.url || x.file_path), run: () => lhCopyLink(x) },
       { label: "Move up", off: i <= 0, run: async () => { await lhReorder("lms_resources", sib, x.id, -1); reload(); } },
       { label: "Move down", off: i >= sib.length - 1, run: async () => { await lhReorder("lms_resources", sib, x.id, 1); reload(); } }, "-",
@@ -5515,7 +5517,8 @@ async function lhDelete(x, reload) {
       const b = await sb.from("lms_resources").delete().eq("id", x.id); if (b.error) return toast(errText(b.error));
     } else {
       if (!(await askConfirm({ title: `Delete ${q.title || x.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
-      const { error } = await sb.from("quizzes").delete().eq("id", x.quiz_id); if (error) return toast(errText(error));   // its card goes with it
+      const { data: pics } = await sb.from("quiz_questions").select("image_path").eq("quiz_id", x.quiz_id).not("image_path", "is", null);
+      const { error } = await sb.from("quizzes").delete().eq("id", x.quiz_id); if (error) return toast(errText(error)); await qzDropPics((pics || []).map(p => p.image_path));   // its card goes with it
     }
     return reload("Done.");
   }
@@ -5607,6 +5610,63 @@ function lhResDrawer(owner, x, topicId, reload) {
   };
   setTimeout(() => $("lr2-title").focus(), 50);
 }
+// Copy to classrooms: chosen Library materials (never quizzes) into chosen classrooms of the same program. The database
+// function lms_copy_materials does the copying: the matching module is found by number (or name), and nothing is added twice.
+const lhTopicName = t => (t.module ? `Module ${t.module}: ` : "") + t.title, lhIsPR = t => !t.module && /^program resources$/i.test(t.title.trim());
+const lhMatch = (t, list) => list.find(x => t.module ? x.module === t.module : !x.module && x.title.trim().toLowerCase() === t.title.trim().toLowerCase());
+async function lhCopyDrawer(owner, pick) {
+  const rooms = (LC.rooms || []).filter(r => r.program_id === owner.program_id && r.status === "active"), prog = lcProg(owner.program_id) || { name: "" };
+  const groups = LH.topics.map(t => [t, LH.res.filter(x => x.topic_id === t.id && x.kind !== "quiz")]).filter(([, l]) => l.length), all = groups.flatMap(([, l]) => l);
+  if (!all.length) return toast("There are no materials to copy yet. Add slides, a document, a link or text first.");
+  const st = { items: new Set(pick ? [pick] : []), rooms: new Set(rooms.length === 1 ? [rooms[0].id] : []), to: {}, pub: false, busy: false }; let topics = [];
+  if (rooms.length) { const { data, error } = await sb.from("lms_topics").select("id, classroom_id, title, module, sort").in("classroom_id", rooms.map(r => r.id)).order("sort").order("id"); if (error) return toast(errText(error)); topics = data || []; }
+  const inRoom = id => topics.filter(t => t.classroom_id === id);
+  // Chosen modules a chosen classroom doesn't have: staff say where those go. Program Resources is made when missing.
+  const gaps = () => rooms.filter(r => st.rooms.has(r.id)).flatMap(r => groups.filter(([t, l]) => !lhIsPR(t) && l.some(x => st.items.has(x.id)) && !lhMatch(t, inRoom(r.id))).map(([t]) => ({ r, t, k: `${r.id}:${t.id}` })));
+  const shell = (sub, body, foot) => { $("layer").innerHTML = `<div class="scrim" data-close="1"></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">Copy to classrooms</h2><p>${sub}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db">${body}</div><div class="df">${foot}<span class="err" id="save-err" hidden></span></div></div>`; };
+  const form = () => {
+    shell(`From ${esc(prog.name)}. Each classroom gets its own copy, so later edits stay separate.`, `
+      <section><div class="cp-h"><h3>1. Materials</h3><button type="button" class="lnk" id="cp-all"></button></div>
+        ${groups.map(([t, l]) => `<p class="cp-mod">${esc(lhTopicName(t))}</p>${l.map(x => `<label class="chk cp-i"><input type="checkbox" data-cpi="${x.id}"${st.items.has(x.id) ? " checked" : ""}><span><b>${esc(x.title)}</b><small>${esc(LH_KINDS[x.kind][0])}</small></span></label>`).join("")}`).join("")}
+        <p class="small-note">Quizzes aren't copied here.</p></section>
+      <section><h3>2. Classrooms</h3>${rooms.length ? rooms.map(r => `<label class="chk cp-i"><input type="checkbox" data-cpr="${r.id}"${st.rooms.has(r.id) ? " checked" : ""}><span><b>${esc(r.name)}</b><small>${esc(LC_TRACK[r.track] || "")} · starts ${esc(fmtDate(r.start_date))}</small></span></label>`).join("") : `<p class="small-note">This program has no active classroom yet. Create one in Classrooms first.</p>`}</section>
+      <section id="cp-gaps" hidden></section>
+      <section><h3>3. When students see it</h3><label class="chk cp-i"><input type="checkbox" id="cp-pub"${st.pub ? " checked" : ""}><span><b>Publish now</b><small>Students in those classrooms see it right away. Leave this off to add drafts only staff can see.</small></span></label></section>`,
+      `<button class="primary" type="button" id="cp-go"></button><button class="ghost" type="button" data-close="1">Cancel</button>`);
+    const sync = () => {
+      const g = gaps(), el = $("cp-gaps"), n = st.items.size; el.hidden = !g.length;
+      el.innerHTML = g.length ? `<h3>Where should these go?</h3><p class="small-note">These classrooms don't have the same module.</p><div class="fg">${g.map((x, i) => sel(`cp-g${i}`, `${esc(lhTopicName(x.t))} <small>in ${esc(x.r.name)}</small>`, st.to[x.k] ?? "", [["", "Pick a place"], [0, "Program Resources"], ...inRoom(x.r.id).filter(t => !lhIsPR(t)).map(t => [t.id, lhTopicName(t)])], "w")).join("")}</div>` : "";
+      g.forEach((x, i) => $(`cp-g${i}`).onchange = e => { if (e.target.value === "") delete st.to[x.k]; else st.to[x.k] = +e.target.value; sync2(); });
+      $("cp-all").textContent = n === all.length ? "Clear all" : "Select all"; sync2();
+    };
+    const sync2 = () => { const n = st.items.size, m = st.rooms.size, b = $("cp-go"); b.disabled = st.busy || !n || !m || gaps().some(x => st.to[x.k] == null);
+      b.textContent = st.busy ? "Copying…" : !n || !m ? "Copy" : `${st.pub ? "Copy and publish" : "Copy as drafts"}: ${n} ${n === 1 ? "item" : "items"} to ${m} ${m === 1 ? "classroom" : "classrooms"}`; };
+    const each = (a, f) => document.querySelectorAll(`[${a}]`).forEach(f), flip = (set, id, on) => on ? set.add(id) : set.delete(id);
+    each("data-cpi", c => c.onchange = () => { flip(st.items, +c.dataset.cpi, c.checked); sync(); }); each("data-cpr", c => c.onchange = () => { flip(st.rooms, +c.dataset.cpr, c.checked); sync(); });
+    $("cp-pub").onchange = e => { st.pub = e.target.checked; sync2(); };
+    $("cp-all").onclick = () => { const on = st.items.size !== all.length; all.forEach(x => flip(st.items, x.id, on)); each("data-cpi", c => { c.checked = on; }); sync(); };
+    $("cp-go").onclick = async () => {
+      st.busy = true; sync2(); $("save-err").hidden = true;
+      const { data, error } = await sb.rpc("lms_copy_materials", { p_items: [...st.items], p_rooms: [...st.rooms], p_publish: st.pub, p_places: gaps().map(x => ({ room: x.r.id, topic: x.t.id, to: st.to[x.k] })) }).then(r => r, e => ({ error: e }));
+      st.busy = false; if (!$("cp-go")) return;
+      if (error || !data) { sync2(); const e = $("save-err"); e.hidden = false; e.textContent = `${errText(error || new Error("No answer from the server."))} You can press Copy again: nothing is added twice.`; return; }
+      if (LH.key.startsWith("c")) LH.key = "";   // a classroom's hub is read again next time
+      done(data.rooms || []);
+    };
+    sync();
+  };
+  const done = list => {
+    const part = (l, h, cls, line) => l.length ? `<p class="cp-r ${cls}">${h} · ${l.length}</p><ul class="cp-l">${l.map(x => `<li>${esc(x.title)}${line(x) ? ` <small>${esc(line(x))}</small>` : ""}</li>`).join("")}</ul>` : "";
+    const bad = list.some(r => r.error || r.items.some(x => x.result === "failed")), n = list.reduce((t, r) => t + r.items.filter(x => x.result === "copied").length, 0);
+    shell(`${n} ${n === 1 ? "copy" : "copies"} added${n ? st.pub ? ", published" : ", as drafts" : ""}`, list.map(r => { const of = k => r.items.filter(x => x.result === k);
+      return `<section><h3>${esc(r.name)}</h3>${r.error ? `<p class="cp-r bad">Nothing copied</p><p class="small-note">${esc(r.error)}</p>` : part(of("copied"), "Copied", "ok", x => x.to) + part(of("exists"), "Already there", "", x => x.status === "published" ? "" : "still not published") + part(of("failed"), "Could not be copied", "bad", x => x.why)}</section>`; }).join(""),
+      `<button class="primary" type="button" data-close="1">Done</button>${bad ? `<button class="ghost" type="button" id="cp-again">Back to the list</button>` : ""}`);
+    if ($("cp-again")) $("cp-again").onclick = async () => { const { data } = await sb.from("lms_topics").select("id, classroom_id, title, module, sort").in("classroom_id", rooms.map(r => r.id)).order("sort").order("id"); if (data) topics = data; form(); };
+  };
+  form();
+}
 // Open the quiz builder for a v2 quiz (or a new one in a topic).
 async function lhQuiz(id, topic, again) {
   const owner = LH.owner, key = lhKeyOf(owner);
@@ -5622,7 +5682,7 @@ async function lhQuiz(id, topic, again) {
     const qz = LH.quizzes.find(x => x.id === id); const { data, error } = await sb.from("quiz_questions").select("*").eq("quiz_id", id).order("seq").order("id");
     if (error) return toast(errText(error));
     const r = LH.res.find(x => x.quiz_id === id);
-    QZ.ed = { quiz: { ...qz }, topic_id: r ? r.topic_id : null, qs: (data || []).map(x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer, points: num(x.points) || 1, feedback: x.feedback || "" })), removed: [], ctx };
+    QZ.ed = { quiz: { ...qz }, topic_id: r ? r.topic_id : null, qs: (data || []).map(qzRow), pics: (data || []).map(x => x.image_path).filter(Boolean), removed: [], ctx };
   } else {
     const mod = topic && topic.module, fin = !mod && /final/i.test((topic && topic.title) || "");
     QZ.ed = { quiz: { program: ctx.program, module: mod || null, is_final: fin, title: fin ? "Final Examination" : mod ? `Module ${mod} Quiz: ${topic.title}` : `${(topic && topic.title) || "New"} Quiz`, instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, topic_id: topic ? topic.id : null, qs: [], removed: [], ctx };
@@ -6421,12 +6481,54 @@ function qzDue(qz, items, dls, cohortId, track, studentId) {
 }
 const qzWhen = iso => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "No deadline";
 
+// ---- A question's picture (optional). Kept in the private "materials" bucket under quiz/, opened with short-lived links.
+const qzRow = x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer, points: num(x.points) || 1, feedback: x.feedback || "", image_path: x.image_path || null, image_alt: x.image_alt || "" });
+// Fills in q.pic (a link the browser can show) for saved pictures. Pictures just chosen already have one.
+async function qzSign(qs) {
+  const need = qs.filter(q => q.image_path && !q.pic); if (!need.length) return;
+  const { data } = await sb.storage.from("materials").createSignedUrls(need.map(q => q.image_path), 21600);
+  need.forEach((q, i) => { q.pic = data && data[i] && data[i].signedUrl || ""; q.picBad = !q.pic; });
+}
+// Checks a chosen picture and makes big phone photos lighter (1600 pixels on the long side stays sharp for reading).
+async function qzPrepImage(file) {
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) throw new Error("That file isn't a picture this page can show. Use a JPG, PNG, WebP or GIF.");
+  if (file.size > 15728640) throw new Error("That picture is over 15 MB. Choose a smaller one.");
+  const url = URL.createObjectURL(file), img = new Image();
+  try { await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; }); } catch (e) { URL.revokeObjectURL(url); throw new Error("That picture couldn't be opened. It may be damaged. Try another one."); }
+  const w = img.naturalWidth, h = img.naturalHeight, k = 1600 / Math.max(w, h);
+  if (file.type === "image/gif" || (k >= 1 && file.size < 1572864)) return { blob: file, url };
+  const c = document.createElement("canvas"); c.width = Math.round(w * Math.min(1, k)); c.height = Math.round(h * Math.min(1, k));
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", .9)); if (!blob) return { blob: file, url };
+  URL.revokeObjectURL(url); return { blob, url: URL.createObjectURL(blob) };
+}
+// Removes picture files nothing uses any more: no question (copies share the file) and no student's saved attempt.
+async function qzDropPics(paths) {
+  for (const p of new Set(paths)) { try {
+    const [a, b] = await Promise.all([sb.from("quiz_questions").select("id", { count: "exact", head: true }).eq("image_path", p), sb.from("quiz_attempts").select("id", { count: "exact", head: true }).contains("snapshot", JSON.stringify([{ image_path: p }]))]);
+    if (!a.error && !b.error && a.count === 0 && b.count === 0) await sb.storage.from("materials").remove([p]); } catch (e) { console.warn("quiz picture kept", e); } }
+}
+const qzAlt = (q, i) => String(q.image_alt || "").trim() || `Picture for question ${i + 1}`;
+// The quiz as a student sees it. Nothing is saved or scored.
+async function qzPreview(qz, qs) {
+  await qzSign(qs);
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${esc(qz.title || "Quiz")}</h2><p>Student preview. Nothing is saved or scored.</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db">${qz.instructions ? `<p class="small-note">${esc(qz.instructions)}</p>` : ""}<ol class="qz-pv">${qs.map((q, i) => `<li><p>${esc(q.prompt)}</p>${q.pic ? `<a class="qz-pic" href="${esc(q.pic)}" target="_blank" rel="noopener"><img src="${esc(q.pic)}" alt="${esc(qzAlt(q, i))}"></a>` : q.image_path ? `<p class="err-t">The picture didn't load. Close this and try again.</p>` : ""}
+      ${q.choices.filter(c => String(c).trim()).map(c => `<label class="chk"><input type="radio" name="pv-${i}"><span>${esc(c)}</span></label>`).join("")}</li>`).join("") || "<li>No questions yet.</li>"}</ol>${qz.shuffle ? `<p class="small-note">Students get the questions and answers in a mixed order.</p>` : ""}</div>
+    <div class="df"><button class="primary" type="button" data-close="1">Close</button></div></div>`;
+}
+async function qzPreviewSaved(qz) {
+  if (!qz) return; const { data, error } = await sb.from("quiz_questions").select("*").eq("quiz_id", qz.id).order("seq").order("id");
+  if (error) return toast(errText(error)); qzPreview(qz, (data || []).map(qzRow));
+}
+
 // ---- Quiz editor (inside Program Materials)
 async function qzOpen(id, d) {
   if (id) {
     const qz = S.quizzes.find(x => x.id === id); const { data, error } = await sb.from("quiz_questions").select("*").eq("quiz_id", id).order("seq").order("id");
     if (error) { toast(errText(error)); return; }
-    QZ.ed = { quiz: { ...qz }, qs: (data || []).map(x => ({ id: x.id, prompt: x.prompt, choices: [...x.choices], answer: x.answer, points: num(x.points) || 1, feedback: x.feedback || "" })), removed: [] };
+    QZ.ed = { quiz: { ...qz }, qs: (data || []).map(qzRow), pics: (data || []).map(x => x.image_path).filter(Boolean), removed: [] };
   } else {
     const mod = d.module, name = mod ? MODULES[mod - 1] : "";
     QZ.ed = { quiz: { program: ATTN.program, module: mod || null, is_final: !!d.is_final, title: d.is_final ? "Final Examination" : `Module ${mod} Quiz: ${name}`, instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, qs: [], removed: [] };
@@ -6442,6 +6544,7 @@ function qzEditor(w, edit) {
   const letter = j => String.fromCharCode(65 + j);
   const totalPts = E.qs.reduce((t, q) => t + (num(q.points) > 0 ? num(q.points) : 1), 0);
   const topicOpts = X ? X.topics.map(t => [t.id, (t.module ? `Module ${t.module}: ` : "") + t.title]) : [];
+  const pic = (q, i) => `<div class="qz-img">${q.image_path || q.file ? `<img data-qimg="${i}"${q.pic ? ` src="${esc(q.pic)}"` : ""} alt="${esc(qzAlt(q, i))}"><div class="qz-imgx"><label>Describe the picture <small>(read aloud to students who can't see it)</small><input type="text" maxlength="300" data-qalt="${i}" value="${esc(q.image_alt || "")}" placeholder="For example: a diagram of the heart"${dis}></label>${edit ? `<span><button class="lnk" type="button" data-qpick="${i}">Replace image</button><button class="lnk danger" type="button" data-qimgdel="${i}">Remove image</button></span>` : ""}</div>` : edit ? `<button class="lnk" type="button" data-qpick="${i}">+ Add image</button>` : ""}<p class="err-t" data-qie="${i}"${q.picErr || q.picBad ? "" : " hidden"}>${esc(q.picErr || (q.picBad ? "The saved picture didn't load. Reload the page to try again." : ""))}</p></div>`;
   w.innerHTML = `<div class="mat-page qz-page">
     ${QZ.missing ? `<p class="warn-note">Run the Quizzes SQL in Supabase to turn on quizzes.</p>` : ""}
     <button class="lnk" type="button" id="qz-back">‹ ${X ? esc(X.back) : "Back to Program Materials"}</button>
@@ -6455,13 +6558,16 @@ function qzEditor(w, edit) {
         <div class="f w"><label for="qz-instr">Instructions <small>(optional, shown before the quiz starts)</small></label><textarea id="qz-instr" rows="2"${dis}>${esc(qz.instructions || "")}</textarea></div>
       </div>
       <p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up. ${qz.is_final ? "The final exam is pass/fail on its own." : "Module quizzes make up the overall grade."} Students can retake as often as they need; the official score is the higher of the first two attempts, or the first later passing attempt if both fail. Editing questions never changes past scores or attempts. After passing, students can review their own answers; the correct answer to a missed question is never shown.</p></div>
-    <div class="ws-check-h qz-qhead"><h3>Questions · ${E.qs.length} <small class="qz-tot">· ${+totalPts.toFixed(2)} ${totalPts === 1 ? "point" : "points"} total</small></h3>${edit ? `<div class="ws-acts"><button class="ghost" type="button" id="qz-paste">Import Questions</button><button class="ghost" type="button" id="qz-add">+ Add question</button></div>` : ""}</div>
+    <div class="ws-check-h qz-qhead"><h3>Questions · ${E.qs.length} <small class="qz-tot">· ${+totalPts.toFixed(2)} ${totalPts === 1 ? "point" : "points"} total</small></h3>${edit ? `<div class="ws-acts"><button class="ghost" type="button" id="qz-see">Preview as Student</button><button class="ghost" type="button" id="qz-paste">Import Questions</button><button class="ghost" type="button" id="qz-add">+ Add question</button></div>` : ""}</div>
     ${E.qs.map((q, i) => `<div class="qz-q" data-qi="${i}"><div class="qz-qh"><b>Question ${i + 1}</b>${edit ? `<span><button class="lnk" type="button" data-qmove="${i}:-1"${i ? "" : " disabled"} aria-label="Move up">↑</button><button class="lnk" type="button" data-qmove="${i}:1"${i < E.qs.length - 1 ? "" : " disabled"} aria-label="Move down">↓</button><button class="lnk danger" type="button" data-qdel="${i}">Remove</button></span>` : ""}</div>
       <textarea class="qz-prompt" data-qp="${i}" rows="2" placeholder="Type the question"${dis}>${esc(q.prompt)}</textarea>
+      ${pic(q, i)}
       <ol class="qz-ch">${q.choices.map((c, j) => `<li><label class="qz-ok" title="Correct answer"><input type="radio" name="qa-${i}" value="${j}"${q.answer === j ? " checked" : ""}${dis}><span>${letter(j)}</span></label><input type="text" data-qc="${i}:${j}" value="${esc(c)}" placeholder="Answer ${letter(j)}"${dis}>${edit && q.choices.length > 2 ? `<button class="lnk" type="button" data-qcdel="${i}:${j}" aria-label="Remove answer ${letter(j)}">×</button>` : ""}</li>`).join("")}</ol>
       ${edit && q.choices.length < 8 ? `<button class="lnk" type="button" data-qcadd="${i}">+ Add answer</button>` : ""}<small class="qz-hint">Pick the correct answer with the circle on its left.</small>
       <div class="qz-extra"><label>Points <input type="number" min="0.25" step="0.25" data-qpt="${i}" value="${esc(q.points == null ? 1 : q.points)}"${dis}></label><label class="qz-fb">Feedback <small>(optional, shown with the answers)</small><input type="text" data-qfb="${i}" value="${esc(q.feedback || "")}" placeholder="Why this answer is right"${dis}></label></div></div>`).join("") || `<p class="small-note">No questions yet. Add them one by one, or import them from a CSV file or pasted rows.</p>`}
     ${edit ? `<div class="qz-foot"><button class="primary" type="button" id="qz-save">Save quiz</button><button class="ghost" type="button" id="qz-cancel">Cancel</button>${qz.id ? `<button class="danger" type="button" id="qz-del">Delete quiz</button>` : ""}<span class="err" id="qz-err" hidden></span></div>` : ""}</div>`;
+  // Saved pictures get their links after the page is drawn.
+  if (E.qs.some(q => q.image_path && !q.pic && !q.picBad)) qzSign(E.qs).then(() => { if (QZ.ed === E) E.qs.forEach((q, i) => { const m = w.querySelector(`[data-qimg="${i}"]`); if (m && q.pic) m.src = q.pic; const e = w.querySelector(`[data-qie="${i}"]`); if (e && q.picBad) { e.hidden = false; e.textContent = "The saved picture didn't load. Reload the page to try again."; } }); });
   const close = () => { if (X) X.close(); else { QZ.ed = null; renderMaterials(); } };
   $("qz-back").onclick = close;
   if (!edit) { w.querySelectorAll("input,select,textarea").forEach(x => x.disabled = true); return; }
@@ -6481,6 +6587,12 @@ function qzEditor(w, edit) {
   w.querySelectorAll("[data-qmove]").forEach(b => b.onclick = () => { const [i, dir] = b.dataset.qmove.split(":").map(Number); const [q] = E.qs.splice(i, 1); E.qs.splice(i + dir, 0, q); redraw(); });
   w.querySelectorAll("[data-qcadd]").forEach(b => b.onclick = () => { E.qs[+b.dataset.qcadd].choices.push(""); redraw(); });
   w.querySelectorAll("[data-qcdel]").forEach(b => b.onclick = () => { const [i, j] = b.dataset.qcdel.split(":").map(Number), q = E.qs[i]; q.choices.splice(j, 1); if (q.answer === j) q.answer = -1; else if (q.answer > j) q.answer--; redraw(); });
+  $("qz-see").onclick = () => { grab(); qzPreview(qz, E.qs); };
+  w.querySelectorAll("[data-qalt]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qalt].image_alt = t.value; });
+  w.querySelectorAll("[data-qpick]").forEach(b => b.onclick = () => { const q = E.qs[+b.dataset.qpick], f = document.createElement("input"); f.type = "file"; f.accept = "image/png,image/jpeg,image/webp,image/gif";
+    f.onchange = async () => { if (!f.files[0]) return; q.picErr = ""; try { const p = await qzPrepImage(f.files[0]); q.file = p.blob; q.pic = p.url; q.picBad = false; } catch (e) { q.picErr = e.message + (q.image_path || q.file ? " The picture you had is still here." : ""); } if (QZ.ed === E) redraw(); };
+    E.pick = f; f.click(); });
+  w.querySelectorAll("[data-qimgdel]").forEach(b => b.onclick = () => { Object.assign(E.qs[+b.dataset.qimgdel], { image_path: null, image_alt: "", file: null, pic: "", picErr: "", picBad: false }); redraw(); });
   $("qz-paste").onclick = () => { grab(); qzPasteDrawer(() => qzEditor(w, edit)); };
   const fail = m => { const e = $("qz-err"); e.hidden = false; e.textContent = m; };
   $("qz-save").onclick = async () => {
@@ -6500,6 +6612,12 @@ function qzEditor(w, edit) {
     if (qz.status === "published" && !rows.length) return fail("Add at least one question before publishing.");
     $("qz-save").disabled = true; $("qz-save").textContent = "Saving…";
     try {
+      // New pictures go up first. If one fails, nothing about the quiz has changed yet and everything typed is still here.
+      for (let i = 0; i < E.qs.length; i++) { const q = E.qs[i]; if (!q.file) continue;
+        const path = `quiz/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${q.file.type.split("/")[1].replace("jpeg", "jpg")}`, up = await sb.storage.from("materials").upload(path, q.file, { contentType: q.file.type }).then(r => r, error => ({ error }));
+        if (up.error) throw new Error(`The picture for question ${i + 1} didn't upload (${errText(up.error)}). Nothing was saved yet, and your questions and pictures are still here. Press Save quiz to try again.`);
+        q.image_path = path; q.file = null; }
+      rows.forEach((r, i) => { r.image_path = E.qs[i].image_path || null; r.image_alt = E.qs[i].image_path ? String(E.qs[i].image_alt || "").trim() || null : null; });
       const meta = { program: X ? X.program : qz.program, module: qz.is_final ? null : qz.module, is_final: qz.is_final, title: qz.title.trim(), instructions: (qz.instructions || "").trim() || null, time_limit_min: qz.time_limit_min, shuffle: qz.shuffle, show_answers: qz.show_answers, status: qz.status };
       if (X) Object.assign(meta, X.owner.classroom_id ? { classroom_id: X.owner.classroom_id } : { lms_program_id: X.owner.program_id });
       let id = qz.id; const isNew = !id;
@@ -6509,6 +6627,7 @@ function qzEditor(w, edit) {
       for (const r of rows.filter(r => r.id)) { const { id: qid, ...rest } = r; const { error } = await sb.from("quiz_questions").update(rest).eq("id", qid); if (error) throw error; }
       const fresh = rows.filter(r => !r.id).map(({ id: _, ...rest }) => ({ ...rest, quiz_id: id }));
       for (let i = 0; i < fresh.length; i += 500) { const { error } = await sb.from("quiz_questions").insert(fresh.slice(i, i + 500)); if (error) throw error; }
+      await qzDropPics((E.pics || []).filter(p => !rows.some(r => r.image_path === p)));
       if (X) { await X.saved(id, meta, isNew, E.topic_id); QZ.ed = null; X.redraw(); }
       else { QZ.ed = null; await matLoad(); renderMaterials(); }
       toast(qz.status === "published" ? "Quiz saved and published." : "Quiz saved as a draft.");
@@ -6522,7 +6641,7 @@ function qzEditor(w, edit) {
       if (X) await sb.from("lms_resources").delete().eq("quiz_id", qz.id);
     } else {
       if (!(await askConfirm({ title: `Delete ${qz.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
-      const { error } = await sb.from("quizzes").delete().eq("id", qz.id); if (error) return fail(errText(error));
+      const { error } = await sb.from("quizzes").delete().eq("id", qz.id); if (error) return fail(errText(error)); await qzDropPics(E.pics || []);
     }
     if (X) { await lhLoad(X.owner, true); QZ.ed = null; X.redraw(); } else { QZ.ed = null; await matLoad(); renderMaterials(); }
     toast("Done.");

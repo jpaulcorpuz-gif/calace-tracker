@@ -984,13 +984,18 @@
     try { const r = await api("quiz_start", { method: "POST", body: JSON.stringify({ id }) }); TAKE = { ...r, quiz: id }; LMSV = "take"; lms(); window.scrollTo({ top: 0 }); }
     catch (e) { btn.disabled = false; btn.textContent = "Start"; toast(e.message); }
   }
+  // A question's picture: fits the page, and opens full size in a new tab. "image" is null when the server couldn't open it.
+  const qzPic = (q, i) => !("image" in q) ? "" : q.image ? `<a class="qz-pic" href="${esc(q.image)}" target="_blank" rel="noopener"><img src="${esc(q.image)}" alt="${esc(q.image_alt || `Picture for question ${i + 1}`)}"><small>Tap the picture to see it larger</small></a>` : `<p class="err">${QZ_NOPIC}</p>`;
+  const QZ_NOPIC = "The picture for this question didn't load. Your answers are saved. Reload the page to try again.";
+  const qzPicWatch = () => document.querySelectorAll(".qz-pic img").forEach(m => { const bad = () => { const p = document.createElement("p"); p.className = "err"; p.textContent = QZ_NOPIC; m.parentNode.replaceWith(p); }; if (m.complete && !m.naturalWidth) bad(); else m.onerror = bad; });
   function quizTake() {
     const T = TAKE, n = T.questions.length;
     const answered = () => Object.keys(T.answers).length;
     pane(`<div class="card qz-take"><div class="qz-top"><div><h2>${esc(T.title)}</h2><p class="muted">Try ${T.attempt_no} · ${n} ${n === 1 ? "question" : "questions"} · your answers save as you go</p></div>${T.time_limit_min ? `<div class="qz-timer" id="qz-timer" aria-live="polite"></div>` : ""}</div>
       ${T.instructions ? `<p class="note">${esc(T.instructions)}</p>` : ""}
-      <ol class="qz-qs">${T.questions.map((q, i) => `<li><p class="qz-p">${esc(q.prompt)}</p><div class="qz-opts" role="radiogroup" aria-label="Question ${i + 1}">${q.choices.map((c, j) => `<label class="qz-opt"><input type="radio" name="q${q.id}" value="${j}"${T.answers[q.id] === j ? " checked" : ""}><span>${esc(c)}</span></label>`).join("")}</div></li>`).join("")}</ol>
+      <ol class="qz-qs">${T.questions.map((q, i) => `<li><p class="qz-p">${esc(q.prompt)}</p>${qzPic(q, i)}<div class="qz-opts" role="radiogroup" aria-label="Question ${i + 1}">${q.choices.map((c, j) => `<label class="qz-opt"><input type="radio" name="q${q.id}" value="${j}"${T.answers[q.id] === j ? " checked" : ""}><span>${esc(c)}</span></label>`).join("")}</div></li>`).join("")}</ol>
       <div class="qz-submit"><p class="muted" id="qz-count"></p><p class="err" id="qz-err" hidden></p><button class="btn primary big" type="button" id="qz-send">Submit quiz</button><button class="btn ghost" type="button" id="qz-later">Finish later</button></div></div>`);
+    qzPicWatch();
     const count = () => { $("qz-count").textContent = `${answered()} of ${n} answered.`; };
     let saveT = null; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api("quiz_save", { method: "POST", body: JSON.stringify({ attempt: T.attempt, answers: T.answers }) }).catch(e => { if (/time is up/i.test(e.message)) submit(true); }), 700); };
     document.querySelectorAll(".qz-opt input").forEach(r => r.onchange = () => { T.answers[r.name.slice(1)] = +r.value; count(); save(); });
@@ -1029,8 +1034,8 @@
       pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
         <div class="card qz-review"><h2>${esc(r.title)}</h2>${r.unavailable ? `<p class="muted">A review isn't available for this quiz because there's no saved copy of your answers.</p>`
         : `<p class="muted">Try ${r.n} · ${pct(r.score)} · ${esc(when(r.at))} · ${r.questions.filter(q => q.correct).length} of ${r.questions.length} correct</p>
-          <ol class="qz-qs">${r.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><div class="qz-mine ${q.correct ? "right" : "wrong"}"><span><small>Your answer</small>${q.yours == null ? "<em>Not answered</em>" : esc(q.yours)}</span><span class="pill ${q.correct ? "ok" : "bad"}">${q.correct ? "Correct" : "Incorrect"}</span></div></li>`).join("")}</ol>`}</div>`);
-      window.scrollTo({ top: 0 }); $("lms-back").onclick = () => { if (from === "hub" && ROOM && ROOM.room) { RV = "hub"; LMSV = ""; room(); } else { LMSV = "quizzes"; lms(); } };
+          <ol class="qz-qs">${r.questions.map((q, i) => `<li><p class="qz-p">${esc(q.prompt)}</p>${qzPic(q, i)}<div class="qz-mine ${q.correct ? "right" : "wrong"}"><span><small>Your answer</small>${q.yours == null ? "<em>Not answered</em>" : esc(q.yours)}</span><span class="pill ${q.correct ? "ok" : "bad"}">${q.correct ? "Correct" : "Incorrect"}</span></div></li>`).join("")}</ol>`}</div>`);
+      qzPicWatch(); window.scrollTo({ top: 0 }); $("lms-back").onclick = () => { if (from === "hub" && ROOM && ROOM.room) { RV = "hub"; LMSV = ""; room(); } else { LMSV = "quizzes"; lms(); } };
     } catch (e) { btn.disabled = false; toast(e.message); }
   }
   function lmsGrades() {

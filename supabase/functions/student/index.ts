@@ -649,7 +649,18 @@ async function quizSummary(s: Record<string, unknown>, track: string, _items: Re
   });
 }
 const shuffle = <T>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
-const publicQuestions = (snap: { id: number; prompt: string; choices: string[] }[]) => snap.map(q => ({ id: q.id, prompt: q.prompt, choices: q.choices }));
+// A question's picture: a private file, opened with a link that lasts 6 hours. { image, image_alt } or nothing.
+type Pic = { image_path?: string | null; image_alt?: string | null };
+async function picsFor(snap: Pic[]) {
+  const paths = [...new Set(snap.map(q => q.image_path).filter(Boolean) as string[])], urls = new Map<string, string>();
+  if (paths.length) {
+    const { data, error } = await db.storage.from("materials").createSignedUrls(paths, 21600);
+    if (error) console.error("quiz pictures", error.message);
+    (data ?? []).forEach((x, i) => { if (x.signedUrl) urls.set(paths[i], x.signedUrl); });
+  }
+  return (q: Pic) => q.image_path ? { image: urls.get(q.image_path) ?? null, image_alt: q.image_alt || "" } : {};
+}
+const publicQuestions = async (snap: ({ id: number; prompt: string; choices: string[] } & Pic)[]) => { const pic = await picsFor(snap); return snap.map(q => ({ id: q.id, prompt: q.prompt, choices: q.choices, ...pic(q) })); };
 async function activeQuiz(s: Record<string, unknown>, quizId: number) {
   const { list } = await quizContext(s, trackOf(s));
   const q = list.find(x => x.id === quizId); if (!q) throw new HttpError(404, "That quiz isn't available.");
@@ -662,17 +673,17 @@ async function quizStart(req: Request) {
   const { id } = await req.json().catch(() => ({}));
   const q = await activeQuiz(s, Number(id));
   const { data: open } = await db.from("quiz_attempts").select("*").in("quiz_id", srcIds(q)).eq("student_id", s.id).eq("status", "in_progress").limit(1).maybeSingle();
-  if (open) return json(req, { attempt: open.id, attempt_no: open.attempt_no, title: q.title, instructions: q.instructions, time_limit_min: q.time_limit_min, started_at: open.started_at, questions: publicQuestions(open.snapshot), answers: open.answers ?? {} });
-  const { data: qs } = await db.from("quiz_questions").select("id, prompt, choices, answer, points, feedback").eq("quiz_id", q.id).order("seq").order("id");
+  if (open) return json(req, { attempt: open.id, attempt_no: open.attempt_no, title: q.title, instructions: q.instructions, time_limit_min: q.time_limit_min, started_at: open.started_at, questions: await publicQuestions(open.snapshot), answers: open.answers ?? {} });
+  const { data: qs } = await db.from("quiz_questions").select("id, prompt, choices, answer, points, feedback, image_path, image_alt").eq("quiz_id", q.id).order("seq").order("id");
   if (!qs || !qs.length) throw new HttpError(409, "This quiz has no questions yet. Text us at (408) 256-1347.");
-  // The snapshot keeps each question's points and feedback, so later edits to the quiz never change this attempt.
+  // The snapshot keeps each question's points, feedback and picture, so later edits to the quiz never change this attempt.
   const snap = (q.shuffle ? shuffle(qs) : qs).map(x => { const order = q.shuffle ? shuffle(x.choices.map((_: string, i: number) => i)) : x.choices.map((_: string, i: number) => i);
-    return { id: x.id, prompt: x.prompt, choices: order.map((i: number) => x.choices[i]), answer: order.indexOf(x.answer), points: Number(x.points) > 0 ? Number(x.points) : 1, feedback: x.feedback || "" }; });
+    return { id: x.id, prompt: x.prompt, choices: order.map((i: number) => x.choices[i]), answer: order.indexOf(x.answer), points: Number(x.points) > 0 ? Number(x.points) : 1, feedback: x.feedback || "", ...(x.image_path ? { image_path: x.image_path, image_alt: x.image_alt || "" } : {}) }; });
   const { data: last } = await db.from("quiz_attempts").select("attempt_no").in("quiz_id", srcIds(q)).eq("student_id", s.id).order("attempt_no", { ascending: false }).limit(1);
   const { items, dls, cfg } = await quizContext(s, trackOf(s));
   const { data: row, error } = await db.from("quiz_attempts").insert({ quiz_id: q.id, student_id: s.id, attempt_no: (last?.[0]?.attempt_no ?? 0) + 1, snapshot: snap, due_at: dueFor(q, items, dls, s, trackOf(s), cfg) }).select().single();
   if (error) { console.error("quiz start", error.message); throw new HttpError(500, "We couldn't start the quiz. Please try again."); }
-  return json(req, { attempt: row.id, attempt_no: row.attempt_no, title: q.title, instructions: q.instructions, time_limit_min: q.time_limit_min, started_at: row.started_at, questions: publicQuestions(snap), answers: {} });
+  return json(req, { attempt: row.id, attempt_no: row.attempt_no, title: q.title, instructions: q.instructions, time_limit_min: q.time_limit_min, started_at: row.started_at, questions: await publicQuestions(snap), answers: {} });
 }
 async function myAttempt(s: Record<string, unknown>, id: unknown) {
   const { data: a } = await db.from("quiz_attempts").select("*").eq("id", Number(id) || 0).eq("student_id", s.id).maybeSingle();
@@ -732,10 +743,11 @@ async function quizReview(req: Request) {
   // The submission behind the official (passing) score. Only the student's own answer and whether it was right are sent:
   // no other choices, no answer key and no feedback, so a missed question never gives its answer away.
   const a = officialOf((atts ?? []) as Att[]) as (Att & { snapshot?: unknown; answers?: Record<string, number> | null }) | null;
-  const snap = (Array.isArray(a?.snapshot) ? a!.snapshot : []) as { id: number; prompt: string; choices: string[]; answer: number }[];
+  const snap = (Array.isArray(a?.snapshot) ? a!.snapshot : []) as ({ id: number; prompt: string; choices: string[]; answer: number } & Pic)[];
   if (!a || !snap.length || !a.answers) return json(req, { title: sum.title, unavailable: true });
+  const pic = await picsFor(snap);
   return json(req, { title: sum.title, n: a.attempt_no, score: effScore(a), at: a.submitted_at,
-    questions: snap.map(x => { const y = a.answers![String(x.id)]; return { prompt: x.prompt, yours: y == null ? null : x.choices[y] ?? null, correct: y != null && y === x.answer }; }) });
+    questions: snap.map(x => { const y = a.answers![String(x.id)]; return { prompt: x.prompt, yours: y == null ? null : x.choices[y] ?? null, correct: y != null && y === x.answer, ...pic(x) }; }) });
 }
 
 async function profile(req: Request) {
