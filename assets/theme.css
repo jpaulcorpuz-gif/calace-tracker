@@ -1181,6 +1181,10 @@ tr.stg-in{animation-name:stg-fade}   /* table rows only fade, so the sticky name
 .seatbar li{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
 .seatbar li > span:nth-child(2){flex:1;display:block;line-height:1.45}
 .seatbar small{display:block;color:var(--muted)}
+.seat-hold{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--sheet);font-size:13.5px}
+.seat-hold > div{flex:1 1 220px}.seat-hold b{display:block}.seat-hold small{display:block;color:var(--muted);line-height:1.45}
+.seat-hold label{display:flex;align-items:center;gap:8px;font-weight:600}
+.seat-hold input{font:inherit;color:var(--ink);padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--sheet)}
 .sb-n,.sb-k{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
 .sb-n.req,.sb-k.req{background:var(--due-soft);color:var(--due)}
 .sb-n.open,.sb-k.open{background:var(--ok-soft);color:var(--ok)}

@@ -60,7 +60,7 @@ async function loadOptions(program: string): Promise<Cohort[]> {
   const list = (cohorts ?? []).filter(c => !c.closes_on || c.closes_on >= t);
   if (!list.length) return [];
   const ids = list.map(c => c.id);
-  const { data: studs } = await db.from("students").select("id, cohort_id, clinical_cohort_id, clinical_later, site_id, schedule, waitlist").or(`cohort_id.in.(${ids.join(",")}),clinical_cohort_id.in.(${ids.join(",")})`).eq("withdrawn", false).eq("dropped", false);
+  const { data: studs } = await db.from("students").select("id, program, cohort_id, clinical_cohort_id, clinical_later, site_id, schedule, waitlist, seat_hold_until, seat_hold_for").or(`cohort_id.in.(${ids.join(",")}),clinical_cohort_id.in.(${ids.join(",")})`).eq("withdrawn", false).eq("dropped", false);
   const sIds = (studs ?? []).map(s => s.id);
   const paid = new Set<string>();
   for (let i = 0; i < sIds.length; i += 300) {
@@ -70,11 +70,13 @@ async function loadOptions(program: string): Promise<Cohort[]> {
   }
   const defCap = Number(typeof cap?.value === "object" ? (cap?.value as Record<string, number>)?.value : cap?.value) || 13;
   const siteById = new Map((sites ?? []).map(s => [s.id, s]));
+  // A seat staff are holding for a student counts as taken (same rule as private.seat_held in the database).
+  const held = (x: Record<string, any>) => !x.waitlist && !!x.seat_hold_until && x.seat_hold_until >= t && x.seat_hold_for === `${x.clinical_cohort_id ?? x.cohort_id}|${x.site_id}|${x.program === "in_person" ? "weekday" : x.schedule ?? "weekday"}`;
   return list.map(c => {
     const groups: Group[] = [];
     const add = (siteId: number, schedule: string, seats: number | null) => {
       const s = siteById.get(siteId); if (!s || (s.active === false && s.kind !== "in_person")) return;   // the In-Person campus is kept "off" so it stays out of clinical lists
-      const here = (studs ?? []).filter(x => !x.clinical_later && (x.clinical_cohort_id ?? x.cohort_id) === c.id && x.site_id === siteId && (program === "in_person" || x.schedule === schedule) && paid.has(x.id));
+      const here = (studs ?? []).filter(x => !x.clinical_later && (x.clinical_cohort_id ?? x.cohort_id) === c.id && x.site_id === siteId && (program === "in_person" || x.schedule === schedule) && (paid.has(x.id) || held(x)));
       // Paid students already on the waitlist come before new payers (first come, first served), so they count as taken too.
       const waiting = here.filter(x => x.waitlist).length, taken = here.filter(x => !x.waitlist).length + waiting, capN = seats || defCap;
       const wlOpen = c.waitlist_seats == null ? true : waiting < c.waitlist_seats;

@@ -46,7 +46,7 @@ const FIELD_LABELS = {
   gender: "Gender", emergency_name: "Emergency contact", emergency_phone: "Emergency phone", student_code: "Student ID",
   referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
   program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
-  waitlist: "Waitlist", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
+  waitlist: "Waitlist", seat_hold_until: "Seat held until", seat_hold_for: "Seat hold group", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
   oasys_status: "OASYS status", oasys_number: "OASYS application number", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
 };
 [...REQS, ...ATT, ...EXAMS].forEach(([k, l]) => FIELD_LABELS[k] = l);
@@ -749,6 +749,7 @@ function rowFlags(s) {
   let flags = "";
   if (isMinor(s)) flags += `<span class="flag">Minor${s.waiver_minor ? ", waiver in" : ", needs waiver"}</span>`;
   if (s.waitlist) flags += `<span class="flag wl">Waitlist</span>`;
+  if (holdOn(s) && !paidIds().has(s.id)) flags += `<span class="flag wl" title="Seat held until ${esc(fmtDate(s.seat_hold_until))}">Seat held</span>`;
   if (S.status === "noassign") { const need = [!s.cohort_id && "start date", !(s.schedule === "weekday" || s.schedule === "weekend") && "weekday or weekend", !s.site_id && "clinical site"].filter(Boolean); if (need.length) flags += `<span class="flag">Needs ${need.join(", ")}</span>`; }
   const eng = String(s.english_score || "").match(/^(\d+)\s*\/\s*(\d+)$/);
   if (eng && +eng[1] / +eng[2] < 0.7) flags += `<span class="flag">English ${esc(s.english_score)}</span>`;
@@ -849,23 +850,29 @@ function grpOf(s) {
   const c = S.cohorts.find(x => x.id === (s.clinical_cohort_id || s.cohort_id)); if (!c) return null;
   return { c, site: s.site_id, sched: s.program === "in_person" ? "weekday" : (s.schedule || "weekday") };
 }
-// Paid students in one group, first payer first: { cap, seated: [...], waiting: [...] }.
+// A seat staff are holding for one unpaid student (same rule as private.seat_held in the database): only that student can
+// pay for it, and it counts as taken for everyone else until its last day.
+const laToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+const holdOn = s => !!s.seat_hold_until && s.seat_hold_until >= laToday() && !s.waitlist && !s.withdrawn && !s.dropped && !s.clinical_later
+  && s.seat_hold_for === `${s.clinical_cohort_id || s.cohort_id}|${s.site_id}|${s.program === "in_person" ? "weekday" : s.schedule || "weekday"}`;
+// Paid students in one group, first payer first, and unpaid students with a held seat: { cap, seated: [...], waiting: [...], held: [...] }.
 function grpStats(c, siteId, sched, paid = paidIds(), first = firstPaidAt()) {
-  const here = S.students.filter(x => !x.withdrawn && !x.dropped && !x.clinical_later && (x.clinical_cohort_id || x.cohort_id) === c.id && x.site_id === siteId
-    && (c.program === "in_person" || x.schedule === sched) && paid.has(x.id))
+  const group = S.students.filter(x => !x.withdrawn && !x.dropped && !x.clinical_later && (x.clinical_cohort_id || x.cohort_id) === c.id && x.site_id === siteId
+    && (c.program === "in_person" || x.schedule === sched));
+  const here = group.filter(x => paid.has(x.id))
     .sort((a, b) => String(first.get(a.id) || "").localeCompare(String(first.get(b.id) || "")));
-  return { cap: grpCap(c, siteId), seated: here.filter(x => !x.waitlist), waiting: here.filter(x => x.waitlist) };
+  return { cap: grpCap(c, siteId), seated: here.filter(x => !x.waitlist), waiting: here.filter(x => x.waitlist), held: group.filter(x => !paid.has(x.id) && holdOn(x)) };
 }
 function grpOpen(c, sched) {   // groups in a class with open seats
   const list = c.program === "in_person" ? S.sites.filter(x => x.kind === "in_person")
     : S.sites.filter(x => x.kind === "clinical" && x.active !== false && S.cohortSites.some(cs => cs.cohort_id === c.id && cs.site_id === x.id && (cs.availability === "both" || cs.availability === sched)));
-  return list.map(x => { const g = grpStats(c, x.id, sched); return { site: x, left: g.cap - g.seated.length - g.waiting.length }; }).filter(o => o.left > 0);
+  return list.map(x => { const g = grpStats(c, x.id, sched); return { site: x, left: g.cap - g.seated.length - g.waiting.length - g.held.length }; }).filter(o => o.left > 0);
 }
 // The choices for an unpaid student whose group is full, or null when their group still has a seat.
 function seatChoices(s) {
-  if (paidIds().has(s.id) || s.waitlist) return null;
+  if (paidIds().has(s.id) || s.waitlist || holdOn(s)) return null;
   const g = grpOf(s); if (!g) return null;
-  const st = grpStats(g.c, g.site, g.sched); if (st.seated.length + st.waiting.length < st.cap) return null;   // paid students already waiting come first
+  const st = grpStats(g.c, g.site, g.sched); if (st.seated.length + st.waiting.length + st.held.length < st.cap) return null;   // paid students already waiting come first
   const site = S.sites.find(x => x.id === g.site), today = iso(new Date());
   const sites = s.program === "hybrid" && /^san jose/i.test((site && site.city) || "") ? grpOpen(g.c, g.sched).filter(o => o.site.id !== g.site && /^san jose/i.test(o.site.city || "")) : [];
   const classes = S.cohorts.filter(k => k.program === s.program && k.open !== false && !k.archived && k.start_date > g.c.start_date && k.start_date >= today && (!k.closes_on || k.closes_on >= today))
@@ -917,18 +924,19 @@ async function seatCheckBeforePay(rows) {
 }
 // Alerts for staff, per CNA program: seat choices to confirm, students over a group's limit, and open seats with a waitlist.
 function seatAlerts(prog = S.program) {
-  if (!SEAT_PROGS.includes(prog)) return { reqs: [], over: [], open: [], overIds: new Set() };
-  const paid = paidIds(), first = firstPaidAt(), seen = new Set(), over = [], open = [];
+  if (!SEAT_PROGS.includes(prog)) return { reqs: [], over: [], open: [], held: [], overIds: new Set() };
+  const paid = paidIds(), first = firstPaidAt(), seen = new Set(), over = [], open = [], held = [];
   S.students.forEach(s => {
     if (s.program !== prog) return; const g = grpOf(s); if (!g) return;
     const key = `${g.c.id}|${g.site}|${g.sched}`; if (seen.has(key)) return; seen.add(key);
     if (g.c.archived || (endOf(s) && endOf(s) < iso(new Date()))) return;
     const st = grpStats(g.c, g.site, g.sched, paid, first);
     st.seated.slice(st.cap).forEach(x => over.push({ s: x, g, st }));
-    if (st.seated.length < st.cap && st.waiting.length) open.push({ s: st.waiting[0], g, st });
+    st.held.forEach(x => held.push({ s: x, g, st }));
+    if (st.seated.length + st.held.length < st.cap && st.waiting.length) open.push({ s: st.waiting[0], g, st });
   });
   const reqs = (S.seatReqs || []).filter(r => r.status === "pending").map(r => ({ r, s: S.students.find(x => x.id === r.student_id) })).filter(x => x.s && x.s.program === prog);
-  return { reqs, over, open, overIds: new Set(over.map(x => x.s.id)) };
+  return { reqs, over, open, held, overIds: new Set(over.map(x => x.s.id)) };
 }
 function seatReqText(r) {
   const site = id => seatSiteName(S.sites.find(x => x.id === id)), cl = id => { const c = S.cohorts.find(x => x.id === id); return c ? fmtDate(c.start_date) : "?"; };
@@ -936,14 +944,42 @@ function seatReqText(r) {
 }
 function seatBar() {
   if (!S.loaded || !SEAT_PROGS.includes(S.program) || !can("cna")) return "";
-  const a = seatAlerts(), n = a.reqs.length + a.over.length + a.open.length; if (!n) return "";
+  const a = seatAlerts(), n = a.reqs.length + a.over.length + a.open.length + a.held.length; if (!n) return "";
   const nm = s => esc([s.first_name, s.last_name].filter(Boolean).join(" "));
   const grp = x => `${esc(seatSiteName(S.sites.find(y => y.id === x.g.site)))}, ${esc(fmtDate(x.g.c.start_date))}${x.g.c.program === "in_person" ? "" : x.g.sched === "weekend" ? " weekend" : " weekday"}`;
   const rows = [
     ...a.reqs.map(x => `<li><span class="sb-k req">Confirm</span><span><button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button> picked: ${esc(seatReqText(x.r))}<small>${esc(x.r.source === "portal" ? "From the Student Portal" : "By staff")} · ${esc(fmtDate(String(x.r.created_at).slice(0, 10)))}</small></span><button type="button" class="ghost sm" data-seatok="${x.r.id}">Confirm</button></li>`),
-    ...a.open.map(x => `<li><span class="sb-k open">Seat open</span><span>${grp(x)} has ${x.st.cap - x.st.seated.length} open seat${x.st.cap - x.st.seated.length === 1 ? "" : "s"}. First on the waitlist: <button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button></span><button type="button" class="ghost sm" data-seatin="${esc(x.s.id)}">Move in</button></li>`),
+    ...a.open.map(x => `<li><span class="sb-k open">Seat open</span><span>${grp(x)} has ${x.st.cap - x.st.seated.length - x.st.held.length} open seat${x.st.cap - x.st.seated.length - x.st.held.length === 1 ? "" : "s"}. First on the waitlist: <button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button></span><button type="button" class="ghost sm" data-seatin="${esc(x.s.id)}">Move in</button></li>`),
+    ...a.held.map(x => `<li><span class="sb-k req">Held</span><span>A seat in ${grp(x)} is held for <button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button> until ${esc(fmtDate(x.s.seat_hold_until))}. Not paid yet.</span></li>`),
     ...a.over.map(x => `<li><span class="sb-k over">Over limit</span><span><button type="button" class="linkish" data-seatopen="${esc(x.s.id)}">${nm(x.s)}</button> paid after ${grp(x)} was full (${x.st.seated.length} of ${x.st.cap} seats)</span></li>`)];
-  return `<details class="seatbar"${S.seatOpen ? " open" : ""}><summary><b>Seats</b>${a.reqs.length ? `<span class="sb-n req">${a.reqs.length} to confirm</span>` : ""}${a.open.length ? `<span class="sb-n open">${a.open.length} seat${a.open.length === 1 ? "" : "s"} open</span>` : ""}${a.over.length ? `<span class="sb-n over">${a.over.length} over the limit</span>` : ""}</summary><ul>${rows.join("")}</ul></details>`;
+  return `<details class="seatbar"${S.seatOpen ? " open" : ""}><summary><b>Seats</b>${a.reqs.length ? `<span class="sb-n req">${a.reqs.length} to confirm</span>` : ""}${a.open.length ? `<span class="sb-n open">${a.open.length} seat${a.open.length === 1 ? "" : "s"} open</span>` : ""}${a.held.length ? `<span class="sb-n req">${a.held.length} held</span>` : ""}${a.over.length ? `<span class="sb-n over">${a.over.length} over the limit</span>` : ""}</summary><ul>${rows.join("")}</ul></details>`;
+}
+// "Hold a seat" on the student's profile (Enrollment): for an unpaid CNA student, so only they can pay for that seat.
+function seatBox(s) {
+  if (!s || !s.id || !SEAT_PROGS.includes(s.program) || !can("cna", 2) || s.withdrawn || s.dropped || paidIds().has(s.id)) return "";
+  const g = grpOf(s); if (!g) return "";
+  const st = grpStats(g.c, g.site, g.sched), on = holdOn(s), today = laToday(), max = g.c.start_date > today ? g.c.start_date : today;
+  const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + 3); const def = d.toISOString().slice(0, 10) > max ? max : d.toISOString().slice(0, 10);
+  const full = !on && st.seated.length + st.held.length >= st.cap;
+  const count = `${st.seated.length} of ${st.cap} seats paid${st.held.length ? `, ${st.held.length} held` : ""}${st.waiting.length ? `, ${st.waiting.length} paid on the waitlist` : ""}`;
+  return `<div class="seat-hold"><div><b>${on ? `Seat held until ${esc(fmtDate(s.seat_hold_until))}` : "Hold a seat"}</b><small>${on ? `Only ${esc(s.first_name)} can pay for this seat. It opens up again after that day if there's no payment.` : full ? `There's no seat to hold. ${count}.` : `Saves a seat so ${esc(s.first_name)} can pay in the Student Portal. ${count}.`}</small></div>
+    ${on ? `<button type="button" class="ghost sm" data-seathold="off">Release</button>` : full ? "" : `<label>Until <input type="date" id="sh-until" value="${def}" min="${today}" max="${max}"></label><button type="button" class="ghost sm" data-seathold="on">Hold seat</button>`}</div>`;
+}
+function drawSeatBox() { const b = $("seat-box"); if (b) b.innerHTML = seatBox(S.students.find(x => x.id === draftId)); }
+async function seatHold(btn) {
+  const s = S.students.find(x => x.id === draftId); if (!s) return;
+  const on = btn.dataset.seathold === "on", until = on ? $("sh-until").value : null;
+  if (on && !until) { toast("Choose the last day of the hold."); return; }
+  const g = grpOf(s), st = g && grpStats(g.c, g.site, g.sched), first = s.first_name;
+  const ahead = on && st ? st.waiting.filter(x => x.id !== s.id) : [];
+  if (!await askConfirm(on ? { title: `Hold a seat for ${first}?`, ok: "Hold seat", text: `${first} can pay for this seat until ${fmtDate(until)}. Everyone else sees it as taken.${s.waitlist ? `\n${first} comes off the waitlist.` : ""}${ahead.length ? `\nThis puts ${first} ahead of ${ahead.length} paid student${ahead.length === 1 ? "" : "s"} on the waitlist: ${ahead.map(x => [x.first_name, x.last_name].filter(Boolean).join(" ")).join(", ")}.` : ""}` }
+    : { title: `Release ${first}'s seat?`, ok: "Release", text: "The seat opens up for the next student who pays." })) return;
+  btn.disabled = true; S.localTouch[s.id] = Date.now();
+  const { data, error } = await sb.rpc("cna_seat_hold", { p_student: s.id, p_until: until });
+  if (error) { btn.disabled = false; toast(errText(error)); return; }
+  upsertLocal(S.students, Array.isArray(data) ? data[0] : data);
+  if (on && draftId === s.id && $("f-waitlist")) $("f-waitlist").checked = false;   // so saving the form later doesn't put them back
+  drawSeatBox(); render(); toast(on ? `Seat held for ${first} until ${fmtDate(until)}.` : `${first}'s seat was released.`);
 }
 let seatReqTimer = null;
 document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("seatbar")) S.seatOpen = e.target.open; }, true);
@@ -8894,7 +8930,7 @@ async function addPayments(rows) {
   rows.forEach(r => S.localTouch[r.student_id] = Date.now());
   const { data, error } = await sb.from("payments").insert(rows).select();
   if (error) throw error;
-  data.forEach(r => upsertLocal(S.payAll, r)); syncPays(); render(); refreshLedger(); refreshBillTab(); return data;
+  data.forEach(r => upsertLocal(S.payAll, r)); syncPays(); render(); refreshLedger(); refreshBillTab(); drawSeatBox(); return data;
 }
 async function removePayments(ids) {
   const rows = S.payAll.filter(p => ids.includes(p.id));
@@ -9042,7 +9078,7 @@ function openDrawer(id, focus) {
         ${sel("c-clin", "Clinicals", clinVal(s), clinOptions(s.cohort_id, s.schedule || "weekday", clinVal(s)), "w")}
         ${sel("f-site", "Clinical site", s.site_id || "", s.clinical_later ? [["", "Not chosen yet"]] : siteOptions(s.program, (clinOf(s) || {}).id || s.cohort_id, s.schedule, s.site_id), "w")}
       </div>
-      <div class="checks" style="margin-top:10px">${chk("f-orientation", "Attended orientation", s.orientation)}${chk("f-waitlist", "On the waitlist", s.waitlist)}${chk("f-withdrawn", "Withdrawn (locks portal)", s.withdrawn)}${chk("f-dropped", "Dropped (locks portal)", s.dropped)}</div></section>
+      <div class="checks" style="margin-top:10px">${chk("f-orientation", "Attended orientation", s.orientation)}${chk("f-waitlist", "On the waitlist", s.waitlist)}${chk("f-withdrawn", "Withdrawn (locks portal)", s.withdrawn)}${chk("f-dropped", "Dropped (locks portal)", s.dropped)}</div>${isNew ? "" : `<div id="seat-box">${seatBox(s)}</div>`}</section>
 
       ${isNew ? "" : `<section id="sec-pay" class="tone-pay"><h3>Payments <small>Saved as soon as you add or remove one</small></h3><div id="ledger-box"></div></section>`}
 
@@ -9876,6 +9912,7 @@ document.addEventListener("click", async e => {
   }
   const t = e.target.closest("button,[data-close]"); if (!t || !S.me) return;
   if (t.dataset.seatopen) { openDrawer(t.dataset.seatopen); return; }
+  if (t.dataset.seathold) { seatHold(t); return; }
   if (t.dataset.seatok) { const r = (S.seatReqs || []).find(x => x.id === +t.dataset.seatok); if (!r) return; t.disabled = true;
     const { error } = await sb.from("seat_requests").update({ status: "confirmed", decided_by: S.me.email, decided_at: new Date().toISOString() }).eq("id", r.id);
     if (error) { t.disabled = false; toast(errText(error)); return; }
