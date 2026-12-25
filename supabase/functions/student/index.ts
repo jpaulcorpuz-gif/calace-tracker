@@ -15,7 +15,7 @@
 //   POST quiz_start { id }    start (or continue) a quiz attempt: its questions without the answers
 //   POST quiz_save { attempt, answers }     save answers while working (the page saves as the student goes)
 //   POST quiz_submit { attempt, answers }   grade it here; returns the score and the official score
-//   POST quiz_review { id }   the student's attempts with correct answers, once the quiz allows it
+//   POST quiz_review { id }   a passed quiz: the student's own answers, each marked correct or incorrect (never the answer key)
 //   GET  room                 LMS v2: the student's classroom (clinicals, Learning Hub, members), once released to them
 //   POST room_feed            the Class Feed;  room_post { post_id?, reply_to?, body, media? };  room_edit { id, body };  room_remove { id }
 //   POST room_open { id } | { path }   a Learning Hub item or a feed attachment: a one-hour link
@@ -558,7 +558,7 @@ async function material(req: Request) {
 }
 
 // ---------------------------------------------------------------- quizzes
-// Multiple choice, graded here; the answer key never goes to the browser before the student may review.
+// Multiple choice, graded here; the answer key never goes to the browser.
 // Scores stay unrounded; 79 or more passes. Official score: the higher of the first two attempts; if both fail,
 // the first later passing attempt. Deadline: the LMS settings' time, a set number of days after the module's last theory
 // day on the published Program Schedule (final exam: after the last theory day), unless staff set another one.
@@ -640,7 +640,7 @@ async function quizSummary(s: Record<string, unknown>, track: string, _items: Re
   const now = Date.now();
   return list.sort((a, b) => Number(a.is_final) - Number(b.is_final) || (a.module ?? 0) - (b.module ?? 0)).map(q => {
     const mine = ((atts ?? []) as Att[]).filter(a => srcIds(q).includes(Number(a.quiz_id)) && a.status !== "voided"), off = officialOf(mine), due = dueFor(q, items, dls, s, track, cfg);
-    const review = q.show_answers === "now" ? !!off : q.show_answers === "after_due" ? !!off && !!due && Date.parse(due) < now : false;
+    const review = !!off && effScore(off) >= QZ_PASS;   // passed quizzes only
     return { id: q.id, src: srcIds(q), title: q.title, module: q.module, is_final: q.is_final, instructions: q.instructions, time_limit_min: q.time_limit_min,
       questions: (qq ?? []).filter(x => x.quiz_id === q.id).length, due_at: due, overdue: !off && !!due && Date.parse(due) < now,
       official: off ? effScore(off) : null, passed: !!off && effScore(off) >= QZ_PASS, edited: !!off?.pinned, late: !!off && off.late, review,
@@ -721,16 +721,21 @@ async function quizSubmit(req: Request) {
   if (q.is_final && passedQuiz(cur) && !s.final_exam) await db.from("students").update({ final_exam: true }).eq("id", s.id);
   if (!q.is_final && !s.quizzes && mods.every(m => m && passedQuiz(m))) await db.from("students").update({ quizzes: true }).eq("id", s.id);
   return json(req, { score, correct, total, earned, possible, passed: score >= QZ_PASS, official: off ? effScore(off) : score, official_passed: !!off && effScore(off) >= QZ_PASS, late,
-    review: q.show_answers === "now" });
+    review: !!off && effScore(off) >= QZ_PASS });
 }
 async function quizReview(req: Request) {
   const s = await me(req), d = await req.json().catch(() => ({}));
   await quizGate(s);
   const sum = (await quizSummary(s, trackOf(s), [])).find(x => x.id === Number(d.id));
-  if (!sum || !sum.review) throw new HttpError(403, "Answers aren't available for this quiz yet.");
-  const { data: atts } = await db.from("quiz_attempts").select("attempt_no, snapshot, answers, score, adjusted_score, submitted_at").eq("student_id", s.id).in("quiz_id", sum.src).eq("status", "submitted").order("attempt_no");
-  return json(req, { title: sum.title, attempts: (atts ?? []).map(a => ({ n: a.attempt_no, score: Number(a.adjusted_score ?? a.score), at: a.submitted_at,
-    questions: (a.snapshot as { id: number; prompt: string; choices: string[]; answer: number; feedback?: string }[]).map(x => ({ prompt: x.prompt, choices: x.choices, answer: x.answer, feedback: x.feedback || "", yours: (a.answers ?? {})[String(x.id)] ?? null })) })) });
+  if (!sum || !sum.review) throw new HttpError(403, "You can review this quiz after you pass it.");
+  const { data: atts } = await db.from("quiz_attempts").select("*").eq("student_id", s.id).in("quiz_id", sum.src).eq("status", "submitted").order("attempt_no");
+  // The submission behind the official (passing) score. Only the student's own answer and whether it was right are sent:
+  // no other choices, no answer key and no feedback, so a missed question never gives its answer away.
+  const a = officialOf((atts ?? []) as Att[]) as (Att & { snapshot?: unknown; answers?: Record<string, number> | null }) | null;
+  const snap = (Array.isArray(a?.snapshot) ? a!.snapshot : []) as { id: number; prompt: string; choices: string[]; answer: number }[];
+  if (!a || !snap.length || !a.answers) return json(req, { title: sum.title, unavailable: true });
+  return json(req, { title: sum.title, n: a.attempt_no, score: effScore(a), at: a.submitted_at,
+    questions: snap.map(x => { const y = a.answers![String(x.id)]; return { prompt: x.prompt, yours: y == null ? null : x.choices[y] ?? null, correct: y != null && y === x.answer }; }) });
 }
 
 async function profile(req: Request) {

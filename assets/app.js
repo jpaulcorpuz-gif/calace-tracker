@@ -2483,7 +2483,7 @@ function ceuBox() {
     <span class="cc-reg-acts"><button class="ghost" type="button" data-ccreg="${esc(url)}">Copy link</button><a class="ghost btnlink" href="${esc(url)}" target="_blank" rel="noopener">Open</a></span></div>`;
   return link("CEU page (requirements, schedule, topics)", CEU_INFO_URL) + link("CEU Registration page", CEU_URL) + link("Instructor check-in page (phone)", CEU_CHECKIN_URL)
     + `<div class="cc-cal"><div class="cc-cal-h"><span>${icon("shield")}<span><b>Check-in PIN</b><small id="ceu-pinstat">Checking…</small></span></span></div>
-      ${isAdmin() ? `<div class="cc-pin"><input type="password" id="ceu-pin" placeholder="New PIN (4+ characters)" autocomplete="new-password" aria-label="New check-in PIN"><button class="ghost" type="button" id="ceu-pinset">Set PIN</button>
+      ${isAdmin() ? `<div class="cc-pin"><input type="password" id="ceu-pin" data-nopw placeholder="New PIN (4+ characters)" autocomplete="new-password" aria-label="New check-in PIN"><button class="ghost" type="button" id="ceu-pinset">Set PIN</button>
         <button class="ghost" type="button" id="ceu-pull" title="Copies sign-ups the old Apps Script form added to Project1">Bring in old-form sign-ups</button></div>
         <p class="small-note">Instructors enter this PIN and their name on the check-in page. Setting a new PIN signs every instructor out. Each topic is 3 units unless you set Units on the class; sign-ups are the people registered for that topic.</p>` : ""}</div>`;
 }
@@ -6390,7 +6390,6 @@ function matDrawer(m, d) {
    (final: the day after the last theory day), unless staff set another for the start date or the student. */
 const QZ = { ed: null, counts: {}, missing: false };
 const QZ_PASS = 79;
-const QZ_SHOW = [["after_due", "Score now, answers after the deadline"], ["never", "Score only"], ["now", "Score and answers right away"]];
 const qzFind = (prog, mod, fin) => { const ok = q => !q.archived && (fin ? q.is_final : !q.is_final && q.module === mod); return (S.quizzes || []).find(q => ok(q) && q.program === prog) || (S.quizzes || []).find(q => ok(q) && q.program === "all"); };
 const qzEff = a => a.adjusted_score != null ? num(a.adjusted_score) : num(a.score);
 const qzTrunc = x => Math.floor(num(x) * 100 + 1e-6) / 100;   // 2 decimals, never rounded up
@@ -6451,12 +6450,11 @@ function qzEditor(w, edit) {
         ${field("qz-title", "Title", qz.title, "text", "w")}
         ${X ? sel("qz-topic", "Topic", E.topic_id || "", topicOpts) + sel("qz-type", "Counts as", qz.is_final ? "final" : "module", [["module", "Module quiz (the topic's module number)"], ["final", "Final exam"]]) : sel("qz-prog", "Program", qz.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
         ${field("qz-time", "Time limit in minutes (blank = none)", qz.time_limit_min || "", "number")}
-        ${sel("qz-show", "After a student submits", qz.show_answers, QZ_SHOW)}
         ${sel("qz-status", "Status", qz.status, [["draft", "Draft: students can't see it"], ["published", "Published: students can take it"]])}
         <div class="f"><span class="lbl">Order</span><label class="chk"><input type="checkbox" id="qz-shuffle"${qz.shuffle ? " checked" : ""}${dis}> Shuffle questions and answers for each attempt</label></div>
         <div class="f w"><label for="qz-instr">Instructions <small>(optional, shown before the quiz starts)</small></label><textarea id="qz-instr" rows="2"${dis}>${esc(qz.instructions || "")}</textarea></div>
       </div>
-      <p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up. ${qz.is_final ? "The final exam is pass/fail on its own." : "Module quizzes make up the overall grade."} Students can retake as often as they need; the official score is the higher of the first two attempts, or the first later passing attempt if both fail. Editing questions never changes past scores or attempts.</p></div>
+      <p class="small-note">Passing is ${QZ_PASS}%. Scores show to 2 decimals and are never rounded up. ${qz.is_final ? "The final exam is pass/fail on its own." : "Module quizzes make up the overall grade."} Students can retake as often as they need; the official score is the higher of the first two attempts, or the first later passing attempt if both fail. Editing questions never changes past scores or attempts. After passing, students can review their own answers; the correct answer to a missed question is never shown.</p></div>
     <div class="ws-check-h qz-qhead"><h3>Questions · ${E.qs.length} <small class="qz-tot">· ${+totalPts.toFixed(2)} ${totalPts === 1 ? "point" : "points"} total</small></h3>${edit ? `<div class="ws-acts"><button class="ghost" type="button" id="qz-paste">Import Questions</button><button class="ghost" type="button" id="qz-add">+ Add question</button></div>` : ""}</div>
     ${E.qs.map((q, i) => `<div class="qz-q" data-qi="${i}"><div class="qz-qh"><b>Question ${i + 1}</b>${edit ? `<span><button class="lnk" type="button" data-qmove="${i}:-1"${i ? "" : " disabled"} aria-label="Move up">↑</button><button class="lnk" type="button" data-qmove="${i}:1"${i < E.qs.length - 1 ? "" : " disabled"} aria-label="Move down">↓</button><button class="lnk danger" type="button" data-qdel="${i}">Remove</button></span>` : ""}</div>
       <textarea class="qz-prompt" data-qp="${i}" rows="2" placeholder="Type the question"${dis}>${esc(q.prompt)}</textarea>
@@ -6470,7 +6468,7 @@ function qzEditor(w, edit) {
   $("qz-cancel").onclick = close;
   // Typing keeps the draft in memory; adding, removing or moving re-draws.
   const grab = () => { qz.title = $("qz-title").value; if (X) { E.topic_id = +$("qz-topic").value || null; const t = X.topics.find(x => x.id === E.topic_id); qz.is_final = $("qz-type").value === "final"; qz.module = qz.is_final ? null : (t && t.module) || null; } else qz.program = $("qz-prog").value;
-    qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.show_answers = $("qz-show").value; qz.status = $("qz-status").value; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
+    qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.status = $("qz-status").value; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
   w.querySelectorAll("[data-qp]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qp].prompt = t.value; });
   w.querySelectorAll("[data-qc]").forEach(t => t.oninput = () => { const [i, j] = t.dataset.qc.split(":").map(Number); E.qs[i].choices[j] = t.value; });
   w.querySelectorAll("[data-qpt]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qpt].points = t.value; const tot = E.qs.reduce((s, q) => s + (num(q.points) > 0 ? num(q.points) : 1), 0); const el = w.querySelector(".qz-tot"); if (el) el.textContent = `· ${+tot.toFixed(2)} ${tot === 1 ? "point" : "points"} total`; });

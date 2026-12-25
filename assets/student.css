@@ -197,6 +197,8 @@ main{flex:1}
 .btabs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}.payamt,.paym{background:none;padding:0}
 .paylink{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:14px 0}
 .paylink span{display:grid;font-weight:700}.paylink small{font-weight:500;color:var(--muted)}.paylink b{font-size:24px}
+.note.conf{font-weight:400;color:var(--ink);line-height:1.5;margin:12px 0;border:1px solid color-mix(in srgb,var(--warn) 30%,transparent)}
+.note.conf b{font-weight:800}
 .note.ok{background:color-mix(in srgb,var(--accent) 12%,var(--sheet));color:var(--accent-deep)}
 
 /* Refund estimator (Billing part 5) */
@@ -294,12 +296,12 @@ button.lms-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px
 .qz-submit p{flex-basis:100%;margin:0}
 .qz-result .qz-score{font-size:44px;font-weight:800;margin:8px 0;color:var(--ink-green)}
 .qz-result.bad .qz-score{color:var(--bad)}
-.qz-rev{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-top:10px}
-.qz-rev summary{cursor:pointer;font-weight:700}
-.qz-rev ol{padding-left:20px}.qz-rev ul{list-style:none;padding:0;margin:0 0 10px;display:grid;gap:4px}
-.qz-rev ul li{padding:6px 10px;border-radius:8px;border:1px solid var(--line)}
-.qz-rev ul li.right{border-color:var(--accent);background:var(--soft)}
-.qz-rev ul li.wrong{border-color:var(--bad);background:var(--bad-soft)}
+.qz-mine{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.qz-mine > span:first-child{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.qz-mine small{display:block;color:var(--muted);font-size:12px}
+.qz-mine .pill{flex:none}
+.qz-mine.right{border-color:var(--accent);background:var(--soft)}
+.qz-mine.wrong{border-color:var(--bad);background:var(--bad-soft)}
+.mat-rev{padding:0 14px 12px 46px}
 .gr-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:8px 0 12px}
 .gr-sum>div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--soft)}
 .gr-sum b{display:block;font-size:26px;color:var(--ink-green)}.gr-sum small{color:var(--muted)}

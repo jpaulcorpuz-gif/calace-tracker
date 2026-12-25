@@ -784,6 +784,7 @@
           ${cb.complete ? `<p class="small muted">You've finished everything. The office is preparing your signed 283B.</p>` : ""}</div>`;
     pane((cb && cb.released ? certCard : "") + `<div class="card"><h2>Your requirements <small class="muted">${done} of ${reqs.length + 1} ${ru ? "cleared" : "done"}</small></h2>
         <p class="muted">Complete these before your first clinical day. Upload a clear photo or PDF of each document: no blur, glare or cut-off edges. If something can't be read, the office will ask you for a new copy.${ru ? " Each item is cleared after our staff checks it." : ""}</p>
+        <p class="note conf"><b>Your documents are confidential.</b> We use them only for enrollment and school requirements. We’ll contact you if we have questions or anything is missing. After your program, we may move your files to a restricted archive. <b>Please keep a copy for your records.</b></p>
         <div class="reqs">${ru ? reqs.map(r => newReqRow(r, links) + (r.key === "form_283b" ? schoolRow(cb) : "")).join("") + newOasysRow(s, ru.oasys) : reqs.map(r => `<div class="req${r.review === "pending" ? " review" : r.review === "rejected" ? " redo" : r.done ? " done" : ""}"><span class="st-ic">${r.review === "pending" ? svg("clock") : r.review === "rejected" ? "!" : r.done ? svg("check") : ""}</span><span class="req-b"><b>${esc(r.label)}${r.review === "pending" ? ` <span class="pill warn">Under review</span>` : r.review === "rejected" ? ` <span class="pill bad">New copy needed</span>` : ""}</b>
           <small>${esc(r.review === "pending" ? "We received your file. Our staff is reviewing it." : r.review === "rejected" ? "Please upload a new copy. " + (r.review_note || "") : r.done ? (REVIEWED.includes(r.key) ? "Approved" : "Received") + (r.file ? ": " + r.file : "") : r.help)}</small>
           ${!r.done && r.review !== "pending" && links[r.key] && !PDFF.includes(r.key) ? `<a href="${links[r.key][1]}" target="_blank" rel="noopener">${esc(links[r.key][0])} ›</a>` : ""}</span>
@@ -970,10 +971,10 @@
   function lmsQuizzes() {
     const pass = DATA.quiz_pass || 79;
     pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
-      <div class="card"><h2>Quizzes</h2><p class="muted">You need ${pass}% to pass. You can retake a quiz as often as you need: your official score is the higher of your first two tries, or your first passing try after that. Deadlines are 5 PM Pacific time.</p>
+      <div class="card"><h2>Quizzes</h2><p class="muted">A minimum score of ${pass}% is required for each quiz. If you fail, you must pass on your first retake. Deadlines are 5 PM Pacific time.</p>
       <ul class="qz-list">${QZL.map(q => `<li><div><b>${esc(q.is_final ? q.title : `Module ${q.module}: ${q.title.replace(/^Module \d+ Quiz:\s*/i, "")}`)}</b>
         <small>${q.questions} ${q.questions === 1 ? "question" : "questions"}${q.time_limit_min ? ` · ${q.time_limit_min} minutes` : ""} · ${q.due_at ? `${q.overdue ? "Was due" : "Due"} ${esc(when(q.due_at))}` : "No deadline yet"}${q.attempts.length ? ` · ${q.attempts.length} ${q.attempts.length === 1 ? "try" : "tries"}` : ""}${q.late ? " · submitted late" : ""}</small></div>
-        ${qzStatus(q)}<div class="qz-acts">${q.review ? `<button class="btn ghost sm" type="button" data-qrev="${q.id}">See answers</button>` : ""}<button class="btn ${q.passed ? "ghost" : "primary"} sm" type="button" data-qgo="${q.id}">${q.in_progress ? "Continue" : q.attempts.length ? "Retake" : "Start"}</button></div></li>`).join("")}</ul></div>`);
+        ${qzStatus(q)}<div class="qz-acts">${q.review ? `<button class="btn ghost sm" type="button" data-qrev="${q.id}">Review quiz</button>` : ""}<button class="btn ${q.passed ? "ghost" : "primary"} sm" type="button" data-qgo="${q.id}">${q.in_progress ? "Continue" : q.attempts.length ? "Retake" : "Start"}</button></div></li>`).join("")}</ul></div>`);
     $("lms-back").onclick = back;
     document.querySelectorAll("[data-qgo]").forEach(b => b.onclick = () => quizStart(+b.dataset.qgo, b));
     document.querySelectorAll("[data-qrev]").forEach(b => b.onclick = () => quizReview(+b.dataset.qrev, b));
@@ -1013,21 +1014,23 @@
   function quizResult(r, T, auto) {
     const pass = DATA.quiz_pass || 79;
     pane(`<div class="card qz-result ${r.passed ? "ok" : "bad"}"><h2>${esc(T.title)}</h2>${auto ? `<p class="note">Time ran out, so your answers were submitted.</p>` : ""}
-      <p class="qz-score">${pct(r.score)}</p><p><b>${r.correct} of ${r.total} correct${r.possible && r.possible !== r.total ? ` (${r.earned} of ${r.possible} points)` : ""}.</b> ${r.passed ? "You passed." : `You need ${pass}% to pass. You can take it again.`}${r.late ? " It was submitted after the deadline." : ""}</p>
+      <p class="qz-score">${pct(r.score)}</p><p><b>${r.correct} of ${r.total} correct${r.possible && r.possible !== r.total ? ` (${r.earned} of ${r.possible} points)` : ""}.</b> ${r.passed ? "You passed." : `A minimum score of ${pass}% is required for each quiz. If you fail, you must pass on your first retake.`}${r.late ? " It was submitted after the deadline." : ""}</p>
       <p class="muted">Official score for this quiz: <b>${pct(r.official)}</b> ${r.official_passed ? "(passed)" : "(not passed yet)"}.</p>
-      <div class="qz-acts">${r.passed ? "" : `<button class="btn primary" type="button" data-qgo="${T.quiz}">Take it again</button>`}${r.review ? `<button class="btn ghost" type="button" data-qrev="${T.quiz}">See answers</button>` : ""}<button class="btn ghost" type="button" id="qz-list">Back to quizzes</button></div></div>`);
+      <div class="qz-acts">${r.passed ? "" : `<button class="btn primary" type="button" data-qgo="${T.quiz}">Take it again</button>`}${r.review ? `<button class="btn ghost" type="button" data-qrev="${T.quiz}">Review quiz</button>` : ""}<button class="btn ghost" type="button" id="qz-list">Back to quizzes</button></div></div>`);
     $("qz-list").onclick = () => { LMSV = "quizzes"; lms(); };
     document.querySelectorAll("[data-qgo]").forEach(b => b.onclick = () => quizStart(+b.dataset.qgo, b));
     document.querySelectorAll("[data-qrev]").forEach(b => b.onclick = () => quizReview(+b.dataset.qrev, b));
   }
-  async function quizReview(id, btn) {
+  // A passed quiz, read-only: the student's own answers, each marked. The server never sends the answer key.
+  async function quizReview(id, btn, from) {
     btn.disabled = true;
     try {
       const r = await api("quiz_review", { method: "POST", body: JSON.stringify({ id }) });
       pane(`<button type="button" class="btn ghost sm" id="lms-back">‹ Back</button>
-        <div class="card"><h2>${esc(r.title)}: answers</h2>${r.attempts.map(a => `<details class="qz-rev"${a === r.attempts[r.attempts.length - 1] ? " open" : ""}><summary>Try ${a.n} · ${pct(a.score)} · ${esc(when(a.at))}</summary>
-          <ol>${a.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><ul>${q.choices.map((c, j) => `<li class="${j === q.answer ? "right" : j === q.yours ? "wrong" : ""}">${esc(c)}${j === q.answer ? " <b>(correct)</b>" : ""}${j === q.yours && j !== q.answer ? " <b>(your answer)</b>" : ""}</li>`).join("")}</ul>${q.yours == null ? `<small class="muted">Not answered</small>` : ""}${q.feedback ? `<p class="qz-fb">${esc(q.feedback)}</p>` : ""}</li>`).join("")}</ol></details>`).join("")}</div>`);
-      $("lms-back").onclick = () => { LMSV = "quizzes"; lms(); };
+        <div class="card qz-review"><h2>${esc(r.title)}</h2>${r.unavailable ? `<p class="muted">A review isn't available for this quiz because there's no saved copy of your answers.</p>`
+        : `<p class="muted">Try ${r.n} · ${pct(r.score)} · ${esc(when(r.at))} · ${r.questions.filter(q => q.correct).length} of ${r.questions.length} correct</p>
+          <ol class="qz-qs">${r.questions.map(q => `<li><p class="qz-p">${esc(q.prompt)}</p><div class="qz-mine ${q.correct ? "right" : "wrong"}"><span><small>Your answer</small>${q.yours == null ? "<em>Not answered</em>" : esc(q.yours)}</span><span class="pill ${q.correct ? "ok" : "bad"}">${q.correct ? "Correct" : "Incorrect"}</span></div></li>`).join("")}</ol>`}</div>`);
+      window.scrollTo({ top: 0 }); $("lms-back").onclick = () => { if (from === "hub" && ROOM && ROOM.room) { RV = "hub"; LMSV = ""; room(); } else { LMSV = "quizzes"; lms(); } };
     } catch (e) { btn.disabled = false; toast(e.message); }
   }
   function lmsGrades() {
@@ -1185,8 +1188,8 @@
       return `<li${q ? ` data-sq="${q.id}"` : ""} class="${x.status === "unavailable" ? "off" : ""}"><div><b>${x.final ? "Final Exam" : `Module ${x.module}: ${esc(MODULES[x.module - 1])}`}</b>
         <small>${[x.score != null ? `Score ${pct(x.score)}${x.edited ? " (updated by CAL ACE)" : ""}` : "", x.tries ? `${x.tries} ${x.tries === 1 ? "try" : "tries"}` : "", x.due_at && x.status !== "passed" ? `${x.overdue ? "Was due" : "Due"} ${esc(when(x.due_at))}` : "", q && q.time_limit_min ? `${q.time_limit_min} minutes` : ""].filter(Boolean).join(" · ")}</small></div>
         <span class="pill ${x.in_progress ? "warn" : c}">${x.in_progress ? "In progress" : l}</span>
-        ${q ? `<div class="qz-acts">${q.review ? `<button class="btn ghost sm" type="button" data-qrev="${q.id}">See answers</button>` : ""}<button class="btn ${x.status === "passed" ? "ghost" : "primary"} sm" type="button" data-qgo="${q.id}">${x.in_progress ? "Continue" : x.tries ? "Retake" : "Start"}</button></div>` : ""}</li>`; };
-    body(`<div class="card"><h2>Scores</h2><p class="muted">You need ${pass}% to pass each one, and scores aren't rounded up. You can retake as often as you need: your official score is the higher of your first two tries, or your first passing try after that.</p>
+        ${q ? `<div class="qz-acts">${q.review ? `<button class="btn ghost sm" type="button" data-qrev="${q.id}">Review quiz</button>` : ""}<button class="btn ${x.status === "passed" ? "ghost" : "primary"} sm" type="button" data-qgo="${q.id}">${x.in_progress ? "Continue" : x.tries ? "Retake" : "Start"}</button></div>` : ""}</li>`; };
+    body(`<div class="card"><h2>Scores</h2><p class="muted">A minimum score of ${pass}% is required for each quiz. If you fail, you must pass on your first retake.</p>
       ${avg == null ? "" : `<div class="gr-sum"><div><b>${pct(avg)}</b><small>Average of ${g.length} module ${g.length === 1 ? "quiz" : "quizzes"}</small></div></div>`}
       <ul class="qz-list rm-scores">${L.map(row).join("")}</ul></div>`);
     document.querySelectorAll("[data-qgo]").forEach(b => b.onclick = () => quizStart(+b.dataset.qgo, b));
@@ -1229,11 +1232,12 @@
     body(H.length ? H.map(t => `<div class="card"><h2>${t.module ? `<small class="muted">Module ${esc(String(t.module))}</small><br>` : ""}${esc(t.title)}</h2><ul class="mat-list">${t.items.map(i => { const [l, ic] = HUB_KIND[i.kind] || HUB_KIND.link;
         const q = i.quiz && (QZL.length ? QZL : (DATA.quizzes || [])).find(x => x.id === i.quiz), qs = q ? (q.in_progress ? " · In progress" : q.official != null ? ` · ${q.passed ? "Passed" : "Not passed"} ${pct(q.official)}` : q.overdue ? " · Past due" : " · Not taken") : i.kind === "quiz" ? " · Not yet available" : "";
         const shut = (i.quiz || i.kind === "quiz") && !DATA.quizzes_on, open = i.open && !shut;   // Quizzes switched off in strmera
-        return `<li>${open ? `<button type="button" class="mat-item${i.text ? " txt" : ""}" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(shut ? " · Not yet available" : qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${open ? "</button>" : "</div>"}</li>`; }).join("")}</ul></div>`).join("")
+        return `<li>${open ? `<button type="button" class="mat-item${i.text ? " txt" : ""}" ${i.quiz ? `data-hubq="${i.quiz}"` : `data-hub="${i.id}"`}>` : `<div class="mat-item off">`}${svg(ic)}<span><b>${esc(i.title)}</b><small>${esc(l)}${esc(shut ? " · Not yet available" : qs)}</small>${i.description ? `<em>${esc(i.description)}</em>` : ""}</span>${open ? "</button>" : "</div>"}${open && q && q.review ? `<div class="mat-rev"><button type="button" class="btn ghost sm" data-hrev="${q.id}">Review quiz</button></div>` : ""}</li>`; }).join("")}</ul></div>`).join("")
       : `<div class="card"><h2>Learning Hub</h2><p class="muted">Lessons will show here once your instructors post them.</p></div>`);
     document.querySelectorAll("[data-hub]").forEach(b => b.onclick = () => { const i = H.flatMap(t => t.items).find(x => x.id === +b.dataset.hub);
       // Opens on top of this page (assets/viewer.js); closing comes back to this module and card.
       CalaceView.open({ title: i.title, kind: (HUB_KIND[i.kind] || HUB_KIND.link)[0], text: i.description, fileName: i.file, load: i.text ? null : async () => (await api("room_open", { method: "POST", body: JSON.stringify({ id: i.id }) })).url }); });
+    document.querySelectorAll("[data-hrev]").forEach(b => b.onclick = () => quizReview(+b.dataset.hrev, b, "hub"));
     // A quiz opens in Scores, where it's taken, retaken and reviewed.
     document.querySelectorAll("[data-hubq]").forEach(b => b.onclick = () => { RV = "scores"; room();
       const go2 = document.querySelector(`[data-qgo="${b.dataset.hubq}"]`); if (go2) { go2.closest("li").classList.add("qz-hl"); go2.scrollIntoView({ block: "center" }); go2.focus({ preventScroll: true }); } });
