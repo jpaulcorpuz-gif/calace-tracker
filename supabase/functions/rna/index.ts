@@ -81,10 +81,17 @@ async function blsClasses() {
   return ((data ?? []) as Klass[]).filter(c => !c.archived);
 }
 const blsText = (c: Klass, s: Bls) => { const [, m, d] = c.day.split("-").map(Number); return `${MONTHS[m - 1]} ${ORD(d)}, starts at ${tl(c.start_time || "13:00")}, ${c.location || "CAL ACE Nursing Academy - " + s.location}`; };
+// Supabase returns at most 1,000 rows per request and says nothing about the rest, so read the sign-ups in pages.
+// A failed read stops here with an error: with sign-ups missing, a full class would look open.
 async function blsTaken(ids: number[]) {
   const n = new Map<number, number>(); if (!ids.length) return n;
-  const { data } = await db.from("bls_registrations").select("data").gte("imported_at", new Date(Date.now() - 400 * 86400_000).toISOString());
-  (data ?? []).forEach(r => { const id = Number((r.data as Record<string, string>)["Class ID"]); if (ids.includes(id)) n.set(id, (n.get(id) ?? 0) + 1); });
+  const since = new Date(Date.now() - 400 * 86400_000).toISOString(), rows: { data: unknown }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("bls_registrations").select("id, data").gte("imported_at", since).order("id").range(from, from + 999);
+    if (error) throw new Error("Couldn't read bls_registrations: " + error.message);
+    rows.push(...(data ?? [])); if (!data || data.length < 1000) break;
+  }
+  rows.forEach(r => { const id = Number((r.data as Record<string, string>)["Class ID"]); if (ids.includes(id)) n.set(id, (n.get(id) ?? 0) + 1); });
   return n;
 }
 async function blsOptions(req: Request) {
