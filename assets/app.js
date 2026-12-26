@@ -1636,8 +1636,11 @@ function sampleStudent(program) {
   if (!program || !any) return any;
   return S.students.find(s => ok(s) && s.program === program) || { ...any, program };
 }
+// The Onboarding letter's link. CNA In-Person has its own letter (settings.onboarding_link_in_person), as in the
+// student function. An empty In-Person link stays empty: the Hybrid letter must not go out in its place.
+function onboardingUrl(program) { return (S.settings[program === "in_person" ? "onboarding_link_in_person" : "onboarding_link"] || {}).url || ""; }
 function emailValues(s) {
-  const onboarding = (S.settings.onboarding_link && S.settings.onboarding_link.url) || "";
+  const onboarding = onboardingUrl(s && s.program);
   if (!s) return { staff_name: (S.me && S.me.full_name) || "The CAL ACE team", onboarding_link: onboarding };
   const c = cohortOf(s), reg = num(plan(s).registration), site = siteOf(s), m = moneyOf(s);
   const missing = reqsFor(s).filter(([k]) => k !== "skills_checklist" && !s[k] && !reviewDoc(s.id, k)).map(([, l]) => l);
@@ -2259,7 +2262,7 @@ function renderTemplates() {
         return `<div class="tpl-row"><div class="tpl-main"><b>${esc(l)}</b><span class="tpl-subj">${esc(t.subject || "(no subject yet)")}</span>${blank ? `<span class="small-note warn-inline">Not written yet</span>` : ""}</div>
           <div class="tpl-side"><button class="ghost" type="button" data-topen="${t.id}">${edit ? (blank ? "Write it" : "Edit") : "View"}</button></div></div>`; }).join("")}</div>
       ${letterPdfBox()}
-      <div class="onb"><label for="onb-link"><b>Onboarding link</b> <span class="small-note">Used as {onboarding_link} in the Packet</span></label>
+      <div class="onb"><label for="onb-link"><b>Onboarding link</b> <span class="small-note">Used as {onboarding_link} in the Packet. In-Person students get their own letter instead.</span></label>
         <div class="onb-row"><input id="onb-link" type="url" placeholder="https://…" value="${esc((S.settings.onboarding_link && S.settings.onboarding_link.url) || "")}"${isAdmin() ? "" : " disabled"}>
         ${isAdmin() ? `<button class="ghost" type="button" id="onb-save">Save link</button>` : `<span class="small-note">Only admins can change it.</span>`}</div></div>
       ${classroomListHtml()}
@@ -3043,14 +3046,14 @@ function profileEmail(s, key) {
     return;
   }
   if (!s.email) { toast(`${s.first_name} has no email address. Add one in the profile first.`); return; }
-  const noLink = /\{onboarding_link\}/.test(t.body_html) && !(S.settings.onboarding_link && S.settings.onboarding_link.url);
+  const noLink = /\{onboarding_link\}/.test(t.body_html) && !onboardingUrl(s.program);
   const c = cohortOf(s), site = siteOf(s);
   const gaps = [!c && "start date", !s.schedule && "weekday or weekend", !site && "clinical site"].filter(Boolean);
   const letter = key === "welcome_letter";
   openComposer({ title: label, sub: `To ${s.first_name} ${s.last_name}`, to: s.email, subject: fillEmail(t.subject, s), html: fillEmail(t.body_html, s, true),
     atts: t.attachments || [], student: s, templateId: t.id, kind: key, onSent: () => openDrawer(s.id), letter,
     refill: { subject: () => fillEmail(t.subject, s), html: () => fillEmail(t.body_html, s, true) },
-    notice: [noLink ? "The onboarding link isn't set yet, so that part of the email is empty. An admin can add it in Tools › Email Templates." : "",
+    notice: [noLink ? s.program === "in_person" ? "The In-Person onboarding link isn't set, so that part of the email is empty. Add the link by hand before sending." : "The onboarding link isn't set yet, so that part of the email is empty. An admin can add it in Tools › Email Templates." : "",
       gaps.length ? `This student has no ${gaps.join(", ")} yet, so the email says "To be assigned" or "To be confirmed" there.` : ""].filter(Boolean).join(" ") });
 }
 function renderLeads() {
