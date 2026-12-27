@@ -1804,13 +1804,16 @@ async function findBlanks(bytes) {
   const pdfjs = await loadPdfJs(), doc = await pdfjs.getDocument({ data: bytes.slice() }).promise, out = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p), tc = await page.getTextContent(), items = tc.items.filter(i => i.str && i.str.length);
+    // The page's left margin: where most text starts. A line that starts there is left-aligned, even when it fills the page width.
+    const starts = new Map(); items.forEach(i => { const x = Math.round(i.transform[4]); if (i.str.trim()) starts.set(x, (starts.get(x) || 0) + 1); });
+    const margin = [...starts.entries()].reduce((m, e) => e[1] > m[1] ? e : m, [0, 0])[0];
     for (let i = 0; i < items.length; i++) {
       let unit = [items[i]], text = items[i].str;
       const open = t => (t.match(/\{\{/g) || []).length > (t.match(/\}\}/g) || []).length;
       while ((open(text) || /^\s*\{+\s*$/.test(text)) && i + 1 < items.length && unit.length < 4) { i++; unit.push(items[i]); text += (/\s$/.test(text) || /^\s/.test(items[i].str) || /\{$/.test(text) ? "" : " ") + items[i].str; }
       if (!/[{}]/.test(text)) continue;
       const keys = []; text.replace(BLANK_RE, (m, k) => { keys.push(normKey(k)); return m; });
-      if (keys.length) out.push({ page: p, page_obj: page, items: unit, text, keys, fonts: unit.map(it => it.fontName), styles: tc.styles });
+      if (keys.length) out.push({ page: p, page_obj: page, margin, items: unit, text, keys, fonts: unit.map(it => it.fontName), styles: tc.styles });
     }
   }
   return { doc, blanks: out };
@@ -1847,7 +1850,7 @@ async function uploadedLetterPdf(s, room, cfg) {
     b.items.forEach(it => { const t2 = it.transform, sz = Math.hypot(t2[2], t2[3]) || size;
       pg.drawRectangle({ x: t2[4] - 1.5, y: t2[5] - sz * 0.28, width: it.width + 3, height: sz * 1.12, color: bg }); });
     const sameLine = b.items.filter(it => Math.abs(it.transform[5] - y) < 1).reduce((m, it) => Math.max(m, it.transform[4] + it.width), x);
-    const centered = Math.abs((x + (sameLine - x) / 2) - pw / 2) < 8 && x > 60;
+    const centered = Math.abs((x + (sameLine - x) / 2) - pw / 2) < 8 && x > 60 && Math.abs(x - b.margin) > 2;
     const room2 = centered ? pw - 2 * 40 : Math.max(sameLine - x, pw - x - 40);
     let sz = size; while (sz > 6 && font.widthOfTextAtSize(text, sz) > room2) sz -= 0.25;
     const w = font.widthOfTextAtSize(text, sz), dx = centered ? pw / 2 - w / 2 : x;
@@ -1862,37 +1865,52 @@ async function uploadedLetterPdf(s, room, cfg) {
   out.setTitle(`Welcome Letter – ${safe([s.first_name, s.last_name].filter(Boolean).join(" "))}`);
   return out.save();
 }
+// Each CNA program has its own letter. An uploaded PDF (settings[key]) replaces the built-in one.
+// The built-in In-Person letter has the January 4, 2027 class dates typed into it, so it only goes to that class.
+const LETTERS = {
+  hybrid: { id: "lpdf", key: "welcome_letter_pdf", label: "Hybrid", file: "Original letter (Welcome_Letter_Premium.pdf)" },
+  in_person: { id: "lpdfi", key: "welcome_letter_pdf_in_person", label: "In-Person", file: "January 4 2027 In-Person Welcome Letter.pdf", url: "assets/welcome-letter-in-person.pdf", start: "2027-01-04" },
+};
+const letterOf = program => LETTERS[program === "in_person" ? "in_person" : "hybrid"];
+// Why this student can't get their program's letter, or "" when they can.
+function letterProblem(s) {
+  const L = letterOf(s.program), cfg = S.settings[L.key], c = cohortOf(s);
+  if ((cfg && cfg.url) || !L.start || (c && c.start_date === L.start)) return "";
+  return `The In-Person Welcome Letter is written for the ${longDay(L.start)} class, and ${s.first_name || "this student"} ${c ? `starts ${longDay(c.start_date)}` : "has no start date"}. Upload a letter for this class in Tools › Email Templates first.`;
+}
 // Email Templates › Welcome Letter PDF: upload, check which blanks were found, preview, or go back to the original letter.
-function letterPdfBox() {
-  const cfg = S.settings.welcome_letter_pdf, admin = isAdmin();
+function letterPdfBox(program) {
+  const L = LETTERS[program], id = L.id, cfg = S.settings[L.key], admin = isAdmin();
   const known = (cfg && cfg.fields) || [], unknown = (cfg && cfg.unknown) || [];
-  return `<div class="onb lpdf"><b>Welcome Letter PDF</b> <span class="small-note">Attached to the Welcome Letter email, filled in for each student.</span>
-    <div class="lpdf-file">${icon("file")}<span><b>${esc(cfg ? cfg.name : "Original letter (Welcome_Letter_Premium.pdf)")}</b>
-      <small>${cfg ? `Uploaded ${esc(fmtDate(String(cfg.at).slice(0, 10)))} by ${esc(cfg.by)} · ${known.length} ${known.length === 1 ? "blank" : "blanks"} found` : "Built in. Upload your own PDF to replace it."}</small></span></div>
+  return `<div class="onb lpdf"><b>Welcome Letter PDF (${L.label})</b> <span class="small-note">Attached to the Welcome Letter email for ${L.label} students, filled in for each one.</span>
+    <div class="lpdf-file">${icon("file")}<span><b>${esc(cfg ? cfg.name : L.file)}</b>
+      <small>${cfg ? `Uploaded ${esc(fmtDate(String(cfg.at).slice(0, 10)))} by ${esc(cfg.by)} · ${known.length} ${known.length === 1 ? "blank" : "blanks"} found` : L.start ? `Built in, for the ${esc(longDay(L.start))} class only. A PDF you upload goes to every In-Person class, so check the dates typed in it.` : "Built in. Upload your own PDF to replace it."}</small></span></div>
     ${cfg ? `<div class="lpdf-tags">${known.map(k => `<span class="lpdf-tag ok">{{${esc(k)}}} → ${esc((LETTER_FIELDS.get(k) || {}).label || "")}</span>`).join("")}${unknown.map(k => `<span class="lpdf-tag bad" title="Not a field the tracker knows, so it stays as written">{{${esc(k)}}} not recognised</span>`).join("")}</div>` : ""}
-    <div class="lpdf-acts">${admin ? `<button class="ghost" type="button" id="lpdf-up">${cfg ? "Upload a new PDF" : "Upload letter PDF"}</button><input type="file" id="lpdf-file" accept="application/pdf,.pdf" hidden>` : ""}
-      <button class="ghost" type="button" id="lpdf-prev">Preview with a sample student</button>
-      ${admin && cfg ? `<button class="linkish-ink" type="button" id="lpdf-reset">Use the original letter</button>` : ""}
-      <button class="linkish-ink" type="button" id="lpdf-help">Which blanks can I use?</button></div>
-    <div class="lpdf-help" id="lpdf-helpbox" hidden><p class="small-note">Type blanks in your PDF between double curly brackets, in capitals with spaces or underscores, for example <b>{{FIRST_NAME}}</b> or <b>{{START DATE}}</b>. Save the PDF with its text kept as text (not scanned or flattened).</p>
+    <div class="lpdf-acts">${admin ? `<button class="ghost" type="button" id="${id}-up">${cfg ? "Upload a new PDF" : "Upload letter PDF"}</button><input type="file" id="${id}-file" accept="application/pdf,.pdf" hidden>` : ""}
+      <button class="ghost" type="button" id="${id}-prev">Preview with a sample student</button>
+      ${admin && cfg ? `<button class="linkish-ink" type="button" id="${id}-reset">Use the original letter</button>` : ""}
+      <button class="linkish-ink" type="button" id="${id}-help">Which blanks can I use?</button></div>
+    <div class="lpdf-help" id="${id}-helpbox" hidden><p class="small-note">Type blanks in your PDF between double curly brackets, in capitals with spaces or underscores, for example <b>{{FIRST_NAME}}</b> or <b>{{START DATE}}</b>. Save the PDF with its text kept as text (not scanned or flattened).</p>
       <div class="lpdf-tags">${[...new Set([...LETTER_FIELDS.values()].map(f => f.label))].map(l => { const k = [...LETTER_FIELDS.entries()].find(([, f]) => f.label === l)[0]; return `<span class="lpdf-tag">{{${esc(k)}}} · ${esc(l)}</span>`; }).join("")}</div></div>
     ${admin ? "" : `<p class="small-note">Only admins can change the letter PDF.</p>`}</div>`;
 }
-function wireLetterPdfBox() {
-  if (!$("lpdf-prev")) return;
-  $("lpdf-help").onclick = () => { $("lpdf-helpbox").hidden = !$("lpdf-helpbox").hidden; };
-  $("lpdf-prev").onclick = async () => {
-    const b = $("lpdf-prev"), s = S.students.find(x => x.cohort_id && x.site_id && x.schedule && !x.withdrawn && cohortOf(x) && cohortEnd(cohortOf(x), x.schedule) >= ISO_TODAY) || S.students[0];
-    if (!s) { toast("Add a student first to preview the letter."); return; }
+function wireLetterPdfBox(program) {
+  const L = LETTERS[program], id = L.id;
+  if (!$(id + "-prev")) return;
+  $(id + "-help").onclick = () => { $(id + "-helpbox").hidden = !$(id + "-helpbox").hidden; };
+  $(id + "-prev").onclick = async () => {
+    const b = $(id + "-prev"), mine = S.students.filter(x => letterOf(x.program) === L && !letterProblem(x)),
+      s = mine.find(x => x.cohort_id && x.site_id && x.schedule && !x.withdrawn && cohortOf(x) && cohortEnd(cohortOf(x), x.schedule) >= ISO_TODAY) || mine[0];
+    if (!s) { toast(`Add ${L.start ? "an In-Person" : "a"} student first to preview the letter.`); return; }
     b.disabled = true; b.textContent = "Preparing…"; const win = window.open("", "_blank");
     try { const bytes = await welcomeLetterPdf(s, classroomFor(s)); const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); if (win) win.location.href = url; else window.open(url, "_blank"); setTimeout(() => URL.revokeObjectURL(url), 120000); toast(`Filled in as ${s.first_name} ${s.last_name}.`); }
     catch (e) { if (win) win.close(); toast(e.message); }
     b.disabled = false; b.textContent = "Preview with a sample student";
   };
-  if ($("lpdf-up")) { $("lpdf-up").onclick = () => $("lpdf-file").click(); $("lpdf-file").onchange = async e => {
+  if ($(id + "-up")) { $(id + "-up").onclick = () => $(id + "-file").click(); $(id + "-file").onchange = async e => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { toast("Choose a PDF file."); return; }
-    const b = $("lpdf-up"); b.disabled = true; b.textContent = "Reading the PDF…";
+    const b = $(id + "-up"); b.disabled = true; b.textContent = "Reading the PDF…";
     try {
       const { blanks } = await findBlanks(new Uint8Array(await f.arrayBuffer()));
       const keys = [...new Set(blanks.flatMap(x => x.keys))], fields = keys.filter(k => LETTER_FIELDS.has(k)), unknown = keys.filter(k => !LETTER_FIELDS.has(k));
@@ -1900,21 +1918,22 @@ function wireLetterPdfBox() {
       b.textContent = "Uploading…";
       const up = await uploadAsset(f, "letters");
       const value = { url: up.url, path: up.path, name: f.name, fields, unknown, by: S.me.email, at: new Date().toISOString() };
-      const { error } = await sb.from("settings").upsert({ key: "welcome_letter_pdf", value }); if (error) throw error;
-      S.settings.welcome_letter_pdf = value; renderTemplates();
+      const { error } = await sb.from("settings").upsert({ key: L.key, value }); if (error) throw error;
+      S.settings[L.key] = value; renderTemplates();
       toast(`Letter uploaded: ${fields.length} ${fields.length === 1 ? "blank" : "blanks"} will be filled in${unknown.length ? `, ${unknown.length} not recognised` : ""}. Use Preview to check it.`);
     } catch (err) { toast(err.message || errText(err)); b.disabled = false; b.textContent = "Upload a new PDF"; }
   }; }
-  if ($("lpdf-reset")) $("lpdf-reset").onclick = async e => {
+  if ($(id + "-reset")) $(id + "-reset").onclick = async e => {
     const b = e.target; if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure? Use the original letter"; return; }
-    const { error } = await sb.from("settings").delete().eq("key", "welcome_letter_pdf"); if (error) { toast(errText(error)); return; }
-    delete S.settings.welcome_letter_pdf; renderTemplates(); toast("The Welcome Letter uses the original letter again.");
+    const { error } = await sb.from("settings").delete().eq("key", L.key); if (error) { toast(errText(error)); return; }
+    delete S.settings[L.key]; renderTemplates(); toast(`The ${L.label} Welcome Letter uses the original letter again.`);
   };
 }
-// The letter for a student: the uploaded PDF when there is one, otherwise the original letter.
+// The letter for a student: their program's uploaded PDF when there is one, otherwise that program's built-in letter.
 async function welcomeLetterPdf(s, room) {
-  const cfg = S.settings.welcome_letter_pdf;
-  return cfg && cfg.url ? uploadedLetterPdf(s, room, cfg) : builtinLetterPdf(s, room);
+  const L = letterOf(s.program), cfg = S.settings[L.key], problem = letterProblem(s);
+  if (problem) throw new Error(problem);
+  return cfg && cfg.url ? uploadedLetterPdf(s, room, cfg) : L.url ? uploadedLetterPdf(s, room, L) : builtinLetterPdf(s, room);
 }
 function bytesToB64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
 const letterName = s => `Welcome Letter - ${[s.first_name, s.last_name].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]/g, "")}.pdf`;
@@ -2230,6 +2249,10 @@ function composeTo(people) {
 }
 
 /* Email Templates page */
+const ONB_LINKS = [
+  { id: "onb-link", key: "onboarding_link", label: "Hybrid", note: "Used as {onboarding_link} in the Packet, and on the student dashboard." },
+  { id: "onb-link-ip", key: "onboarding_link_in_person", label: "In-Person", note: "Used the same way for In-Person students. The In-Person Welcome Letter PDF has its link typed in, so a new link also needs a new PDF." },
+];
 // Automatic emails staff add themselves: when they go out and who gets them (auto_rule).
 const RULE_EVENTS = [["before_start", "days before the start date"], ["after_start", "days after the start date"], ["after_end", "days after the end date"],
   ["after_signup", "days after the student signs up"], ["first_payment", "days after the student's first payment"]];
@@ -2265,10 +2288,11 @@ function renderTemplates() {
         const blank = !String(t.body_html || "").replace(/<[^>]+>/g, "").trim();
         return `<div class="tpl-row"><div class="tpl-main"><b>${esc(l)}</b><span class="tpl-subj">${esc(t.subject || "(no subject yet)")}</span>${blank ? `<span class="small-note warn-inline">Not written yet</span>` : ""}</div>
           <div class="tpl-side"><button class="ghost" type="button" data-topen="${t.id}">${edit ? (blank ? "Write it" : "Edit") : "View"}</button></div></div>`; }).join("")}</div>
-      ${letterPdfBox()}
-      <div class="onb"><label for="onb-link"><b>Onboarding link</b> <span class="small-note">Used as {onboarding_link} in the Packet. In-Person students get their own letter instead.</span></label>
-        <div class="onb-row"><input id="onb-link" type="url" placeholder="https://…" value="${esc((S.settings.onboarding_link && S.settings.onboarding_link.url) || "")}"${isAdmin() ? "" : " disabled"}>
-        ${isAdmin() ? `<button class="ghost" type="button" id="onb-save">Save link</button>` : `<span class="small-note">Only admins can change it.</span>`}</div></div>
+      ${letterPdfBox("hybrid")}
+      ${letterPdfBox("in_person")}
+      ${ONB_LINKS.map(o => `<div class="onb"><label for="${o.id}"><b>Onboarding link (${o.label})</b> <span class="small-note">${esc(o.note)}</span></label>
+        <div class="onb-row"><input id="${o.id}" type="url" placeholder="https://…" value="${esc((S.settings[o.key] && S.settings[o.key].url) || "")}"${isAdmin() ? "" : " disabled"}>
+        ${isAdmin() ? `<button class="ghost" type="button" id="${o.id}-save">Save link</button>` : `<span class="small-note">Only admins can change it.</span>`}</div></div>`).join("")}
       ${classroomListHtml()}
     </section>
     <section class="ov-sec"><h2>Saved templates</h2>
@@ -2280,15 +2304,15 @@ function renderTemplates() {
   $("tpl-compose").onclick = () => composeTo([]);
   if ($("tpl-new")) $("tpl-new").onclick = () => openTemplate(null);
   ["tpl-new-auto", "tpl-new-auto2"].forEach(b => { if ($(b)) $(b).onclick = () => openTemplate(null, { auto: true }); });
-  if ($("onb-save")) $("onb-save").onclick = async () => {
-    const url = $("onb-link").value.trim();
-    if (url && !/^https?:\/\/\S+$/i.test(url)) { shake($("onb-link")); toast("Enter the full link, starting with https://"); return; }
+  ONB_LINKS.forEach(o => { const input = $(o.id), save = $(o.id + "-save"); if (save) save.onclick = async () => {
+    const url = input.value.trim();
+    if (url && !/^https:\/\/\S+$/i.test(url)) { shake(input); toast("Enter the full link, starting with https://"); return; }
     const value = { url, by: S.me.email, at: new Date().toISOString() };
-    const { error } = await sb.from("settings").upsert({ key: "onboarding_link", value });
+    const { error } = await sb.from("settings").upsert({ key: o.key, value });
     if (error) { toast(errText(error)); return; }
-    S.settings.onboarding_link = value; toast(url ? "Onboarding link saved. The Packet will use it." : "Onboarding link cleared.");
-  };
-  wireLetterPdfBox();
+    S.settings[o.key] = value; toast(`${o.label} onboarding link ${url ? "saved. The Packet will use it." : "cleared."}`);
+  }; });
+  Object.keys(LETTERS).forEach(wireLetterPdfBox);
   w.querySelectorAll("[data-crsave]").forEach(b => b.onclick = async () => {
     const row = b.closest(".cr-row"), [cohort_id, site_id, schedule] = b.dataset.crsave.split("|");
     b.disabled = true;
@@ -3057,8 +3081,8 @@ function profileEmail(s, key) {
   openComposer({ title: label, sub: `To ${s.first_name} ${s.last_name}`, to: s.email, subject: fillEmail(t.subject, s), html: fillEmail(t.body_html, s, true),
     atts: t.attachments || [], student: s, templateId: t.id, kind: key, onSent: () => openDrawer(s.id), letter,
     refill: { subject: () => fillEmail(t.subject, s), html: () => fillEmail(t.body_html, s, true) },
-    notice: [noLink ? s.program === "in_person" ? "The In-Person onboarding link isn't set, so that part of the email is empty. Add the link by hand before sending." : "The onboarding link isn't set yet, so that part of the email is empty. An admin can add it in Tools › Email Templates." : "",
-      gaps.length ? `This student has no ${gaps.join(", ")} yet, so the email says "To be assigned" or "To be confirmed" there.` : ""].filter(Boolean).join(" ") });
+    notice: [noLink ? s.program === "in_person" ? "The In-Person onboarding link isn't set, so that part of the email is empty. An admin can add it in Tools › Email Templates." : "The onboarding link isn't set yet, so that part of the email is empty. An admin can add it in Tools › Email Templates." : "",
+      gaps.length ? `This student has no ${gaps.join(", ")} yet, so the email says "To be assigned" or "To be confirmed" there.` : "", letter ? letterProblem(s) : ""].filter(Boolean).join(" ") });
 }
 function renderLeads() {
   const w = $("wrap");
