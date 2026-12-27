@@ -7419,7 +7419,7 @@ const INST_NAMES = { registration: "Registration", reg_balance: "Registration ba
 const DUE_RULES = [["enrollment", "On enrollment"], ["start", "Class start"], ["start+7", "1 week after class start"], ["start+14", "Day 15 (2 weeks after start)"], ["start+21", "3 weeks after start"], ["end-7", "1 week before the last day"], ["end", "Last clinical day"]];
 const ACCT = { paid: ["ok", "Paid in full"], overdue: ["hold", "Overdue"], current: ["go", "Current"], unpaid: ["due", "Not paid yet"], closed: ["off", "Withdrawn"], none: ["off", "No plan"] };
 const INST_TONE = { paid: ["ok", "Paid"], pending: ["due", "Verifying"], overdue: ["hold", "Overdue"], partial: ["go", "Partly paid"], upcoming: ["off", "Upcoming"] };
-const BILL = { tab: "payments", view: "accounts", q: "", who: "enrolled", per: "month", editSched: false };
+const BILL = { tab: "payments", view: "accounts", q: "", who: "enrolled", sort: "latest", per: "month", editSched: false };
 
 function syncPays() { S.payments = (S.payAll || []).filter(p => (p.status || "confirmed") === "confirmed"); }
 function billCfg() { return S.settings.billing || {}; }
@@ -7501,18 +7501,28 @@ function billPayments() {
     <div class="bill-bar"><div class="bill-views" role="tablist">${views.map(([k, l, n]) => `<button type="button" role="tab" data-bview="${k}" aria-selected="${BILL.view === k}">${l}${n ? ` <i class="cm-badge">${n}</i>` : ""}</button>`).join("")}</div>
       ${edit ? `<span class="bill-btns"><button class="ghost" type="button" id="b-term">Charge on terminal</button><button class="ghost" type="button" id="b-request">Request Payment</button><button class="primary" type="button" id="b-record">${icon("plus")} Record Payment</button></span>` : ""}</div>
     <div class="bill-tools"><div class="cm-search">${icon("search")}<input id="b-q" type="search" placeholder="Search student, Student ID, program or start date" value="${esc(BILL.q)}" aria-label="Search billing"></div>
-      ${BILL.view === "accounts" ? `<select id="b-who" aria-label="Which students">${[["enrolled", "Enrolled students"], ["unpaid", "Sign-ups with no payment"], ["out", "Withdrawn or dropped"], ["all", "Everyone"]].map(([k, l]) => `<option value="${k}"${BILL.who === k ? " selected" : ""}>${l}</option>`).join("")}</select>` : ""}</div>
+      ${BILL.view === "accounts" ? `<select id="b-who" aria-label="Which students">${[["enrolled", "Enrolled students"], ["unpaid", "Sign-ups with no payment"], ["out", "Withdrawn or dropped"], ["all", "Everyone"]].map(([k, l]) => `<option value="${k}"${BILL.who === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+        <select id="b-sort" aria-label="Sort students">${[["latest", "Latest payment first"], ["overdue", "Overdue first"]].map(([k, l]) => `<option value="${k}"${BILL.sort === k ? " selected" : ""}>${l}</option>`).join("")}</select>` : ""}</div>
     <div class="ov-tablewrap bill-wrap">${BILL.view === "accounts" ? billAccounts() : BILL.view === "unmatched" ? unmatchedView() : BILL.view === "refunds" ? refundsView() : billTxns(BILL.view)}</div>`;
 }
+// The latest confirmed payment of each student. A date typed in the future counts as the day the payment was recorded.
+function paySortKey(p) { const made = String(p.created_at || ""), d = payDay(p); return (d > ISO_TODAY ? made.slice(0, 10) : d) + "|" + made; }
+function lastPays() {
+  const m = new Map();
+  S.payments.forEach(p => { if (num(p.amount) <= 0) return; const k = paySortKey(p), c = m.get(p.student_id); if (!c || k > c.k || (k === c.k && p.id > c.p.id)) m.set(p.student_id, { k, p }); });
+  return m;
+}
 function billAccounts() {
-  const q = BILL.q.trim().toLowerCase();
+  const q = BILL.q.trim().toLowerCase(), last = lastPays();
+  const latest = (x, y) => BILL.sort !== "latest" ? 0 : (last.get(y.s.id) || { k: "" }).k.localeCompare((last.get(x.s.id) || { k: "" }).k);
   const rows = billStudents(BILL.who).filter(s => billMatch(s, q)).map(s => ({ s, a: acctOf(s), c: cohortOf(s) }))
-    .sort((x, y) => ({ overdue: 0, unpaid: 1, current: 2, paid: 3, none: 4, closed: 5 }[x.a.status] - { overdue: 0, unpaid: 1, current: 2, paid: 3, none: 4, closed: 5 }[y.a.status]) || String(x.a.next && x.a.next.due || "9").localeCompare(String(y.a.next && y.a.next.due || "9")) || x.s.last_name.localeCompare(y.s.last_name));
+    .sort((x, y) => latest(x, y) || ({ overdue: 0, unpaid: 1, current: 2, paid: 3, none: 4, closed: 5 }[x.a.status] - { overdue: 0, unpaid: 1, current: 2, paid: 3, none: 4, closed: 5 }[y.a.status]) || String(x.a.next && x.a.next.due || "9").localeCompare(String(y.a.next && y.a.next.due || "9")) || x.s.last_name.localeCompare(y.s.last_name));
   if (!rows.length) return `<div class="empty bill-empty"><h3>No students here</h3><p>${q ? "Nothing matches your search." : "No students in this group yet."}</p></div>`;
   const shown = rows.slice(0, 300);
-  return `<table class="ledger-table bill-table"><thead><tr><th>Student</th><th>Program</th><th>Start</th><th class="num">Tuition</th><th class="num">Paid</th><th class="num">Balance</th><th>Next installment</th><th>Due</th><th>Status</th></tr></thead><tbody>
+  return `<table class="ledger-table bill-table"><thead><tr><th>Student</th><th>Program</th><th>Start</th><th class="num">Tuition</th><th class="num">Paid</th><th class="num">Balance</th><th>Last payment</th><th>Next installment</th><th>Due</th><th>Status</th></tr></thead><tbody>
     ${shown.map(({ s, a, c }) => `<tr class="bill-row" data-bstu="${esc(s.id)}" tabindex="0"><td><b>${esc(s.last_name + ", " + s.first_name)}</b><small>${esc(s.student_code || "")}</small></td><td>${esc(lab(PROGRAMS, s.program))}</td><td>${esc(c ? fmtDate(c.start_date, false) : "—")}</td>
       <td class="num">${money2(a.tuition)}</td><td class="num">${money2(a.paid)}${a.pending ? `<small class="pend">+${money2(a.pending)} verifying</small>` : ""}</td><td class="num"><b>${money2(a.balance)}</b></td>
+      <td>${last.has(s.id) ? `${esc(fmtDate(payDay(last.get(s.id).p), false))} <span class="muted">${money2(last.get(s.id).p.amount)}</span>` : "—"}</td>
       <td>${a.next ? `${esc(a.next.label)} <span class="muted">${money2(a.next.open)}</span>` : "—"}</td><td>${a.next && a.next.due ? `<span class="${a.next.status === "overdue" ? "red" : ""}">${esc(fmtDate(a.next.due, false))}</span>` : "—"}</td>
       <td><span class="pill ${ACCT[a.status][0]}">${ACCT[a.status][1]}</span></td></tr>`).join("")}</tbody></table>
     ${rows.length > shown.length ? `<p class="small-note">Showing the first ${shown.length} of ${rows.length}. Search to narrow it down.</p>` : ""}`;
@@ -7523,7 +7533,7 @@ function billTxns(view) {
   if (view === "pending") list = list.filter(p => p.status === "pending");
   if (view === "refunds") list = list.filter(p => num(p.amount) < 0 || ["returned", "reversed"].includes(p.status));
   list = list.filter(p => { const s = payStudent(p); return !q || (s && billMatch(s, q)) || [p.reference, p.note, payDesc(p), methodName(p.method)].filter(Boolean).join(" ").toLowerCase().includes(q); })
-    .sort((x, y) => String(payDay(y)).localeCompare(String(payDay(x))) || y.id - x.id);
+    .sort((x, y) => paySortKey(y).localeCompare(paySortKey(x)) || y.id - x.id);
   if (!list.length) return `<div class="empty bill-empty"><h3>${view === "pending" ? "Nothing waiting for verification" : view === "refunds" ? "No refunds yet" : "No payments found"}</h3><p>${view === "pending" ? "Zelle, cash and check payments recorded by staff who can't verify show up here until someone confirms the money arrived." : view === "refunds" ? "Refunds (negative payments), returned checks and reversed payments show up here. The refund workflow is part 5." : "Nothing matches your search."}</p></div>`;
   const shown = list.slice(0, 400);
   return `<table class="ledger-table bill-table"><thead><tr><th>Paid on</th><th>Student</th><th>Description</th><th class="num">Amount</th><th>Method</th><th>Reference</th><th>Status</th><th>Recorded / verified</th>${view === "pending" && verify ? "<th></th>" : ""}</tr></thead><tbody>
@@ -7554,6 +7564,7 @@ function wireBilling() {
   w.querySelectorAll("[data-bstu]").forEach(r => { const go = () => openDrawer(r.dataset.bstu, "billing"); r.onclick = e => { if (!e.target.closest("select,a")) go(); }; if (r.tagName === "TR") r.onkeydown = e => { if (e.key === "Enter") go(); }; });
   if ($("b-per")) $("b-per").onchange = e => { BILL.per = e.target.value; renderBilling(); };
   if ($("b-who")) $("b-who").onchange = e => { BILL.who = e.target.value; renderBilling(); };
+  if ($("b-sort")) $("b-sort").onchange = e => { BILL.sort = e.target.value; renderBilling(); };
   const q = $("b-q"); if (q) q.oninput = () => { BILL.q = q.value; const pos = q.selectionStart; renderBilling(); const n = $("b-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
   if ($("b-record")) $("b-record").onclick = () => openRecordPay(null);
   if ($("b-inv")) $("b-inv").onclick = () => openInvoiceDrawer(null);
