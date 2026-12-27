@@ -10,6 +10,10 @@ const day = (s, time) => { const d = new Date(s); return !s || isNaN(d) ? "" : d
 const ext = (url, label, cls) => url ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : "";
 // Plain text from Google: escaped first, then web addresses become links.
 const text = t => esc(t).replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<])+/g, u => { const m = u.match(/^(.*?)([.,;:!?)]*)$/); return `<a href="${m[1]}" target="_blank" rel="noopener">${m[1]}</a>${m[2]}`; });
+// Google sends the newest first, so Module 17 would come before Module 1. Numbered titles go 1, 2, 3…; the rest follow in Google's order.
+const NUM = [/\bmod(?:ule)?s?[\s.#:_-]*(\d{1,2})(?!\d|\s*(?:[-–—&]|to|and|through)\s*\d)/i, /\b(?:quiz|chapter|unit|week|lesson|part|slides?|test|day|section)[\s.#:_-]*(\d{1,2})(?!\d|\s*(?:[-–—&/]|to|and|through)\s*\d)/i, /^\W*(\d{1,2})(?=[\s.):_-])(?!\s*[-–—]\s*\d)/];
+const num = t => { for (const re of NUM) { const m = re.exec(t || ""); if (m) return +m[1]; } return Infinity; };
+const inOrder = (list, name) => list.map((x, i) => ({ x, i, n: num(name(x)) })).sort((a, b) => a.n === b.n ? (a.n < Infinity && String(name(a.x)).localeCompare(String(name(b.x)), "en", { numeric: true })) || a.i - b.i : a.n - b.n).map(o => o.x);
 
 async function call(path, body) {
   const { data } = await C.sb.auth.getSession(), token = data.session && data.session.access_token;
@@ -39,12 +43,12 @@ function connectBox(again) {
 function item(x) {
   const meta = [x.kind, x.due ? "Due " + day(x.due, true) : "", x.points != null ? `${x.points} points` : "", x.created ? "Posted " + day(x.created) : ""].filter(Boolean).join(" · ");
   return `<article class="gcr-item">${x.title ? `<h4>${esc(x.title)}</h4>` : ""}<p class="small-note">${esc(meta)}</p>${x.text ? `<p class="gcr-text">${text(x.text)}</p>` : ""}
-    ${x.files.length ? `<ul class="gcr-files">${x.files.map(f => `<li>${ext(f.url, esc(f.title), "lnk") || esc(f.title)} <small>${esc(f.kind)}</small></li>`).join("")}</ul>` : ""}</article>`;
+    ${x.files.length ? `<ul class="gcr-files">${inOrder(x.files, f => f.title).map(f => `<li>${ext(f.url, esc(f.title), "lnk") || esc(f.title)} <small>${esc(f.kind)}</small></li>`).join("")}</ul>` : ""}</article>`;
 }
 function items(list) {
   if (!list.length) return `<div class="lc-empty"><b>Nothing here yet.</b></div>`;
   const by = new Map(); list.forEach(x => { const k = x.topic || ""; by.set(k, [...(by.get(k) || []), x]); });
-  return [...by].map(([k, xs]) => `${k || by.size > 1 ? `<h3 class="gcr-topic">${esc(k || "No topic")}</h3>` : ""}${xs.map(item).join("")}`).join("");
+  return inOrder([...by], g => g[0]).map(([k, xs]) => `${k || by.size > 1 ? `<h3 class="gcr-topic">${esc(k || "No topic")}</h3>` : ""}${inOrder(xs, x => x.title).map(item).join("")}`).join("");
 }
 function courseView() {
   const c = V.list.find(x => x.id === V.course), d = V.data;
