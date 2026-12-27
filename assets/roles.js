@@ -1,14 +1,14 @@
 /* Instructors and CDPH reviewers.
    - Staff & permissions: the CDPH reviewers list (admins only). Instructors are assigned in a classroom's Class Members.
-   - The read-only page a CDPH reviewer sees after signing in.
-   The rules themselves are in the database (migration 20261216000005_roles.sql); this file only shows them.
-   Everything stays closed until an admin turns on "Instructors & CDPH reviewers" under New features. */
+   - What a CDPH reviewer sees after signing in: the Learning Management System only, every class, to read. The pages are the
+     staff ones in app.js; their data comes from the reviewer_* database functions, which leave out contact details, attendance
+     notes, drafts and quiz answers (migration 20261227000007_cdph_reviewers_lms.sql). Reviewers can't read any table.
+   Both stay closed until an admin turns them on under New features: "Instructors" and "CDPH reviewers" are separate. */
 (function () {
 "use strict";
 let C = null, D = { access: [], reviewers: [], missing: true };
 const $ = id => document.getElementById(id);
 const TRACK = { weekday: "Weekday", weekend: "Weekend", in_person: "In-Person" };
-const ends = c => [c.weekday_end, c.weekend_end].filter(Boolean).sort().pop() || c.start_date;
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
 
 /* ---------------- Staff & permissions (admins) ---------------- */
@@ -16,22 +16,9 @@ async function load() {
   const { data, error } = await C.sb.rpc("roles_admin");
   D = error || !data ? { access: [], reviewers: [], missing: true } : { ...data, missing: false };
 }
-// One tick box per start date and schedule: running and upcoming first, then finished ones from the last year (or already ticked).
+// An instructor's classes (assigned in a classroom's Class Members).
 const key = (c, t) => `${c.id}|${t}`;
 const mine = email => new Set(D.access.filter(a => a.email === email).flatMap(a => { const c = C.S.cohorts.find(x => x.id === a.cohort_id); return !c ? [] : c.program === "in_person" ? [key(c, "in_person")] : a.track ? [key(c, a.track)] : [key(c, "weekday"), key(c, "weekend")]; }));
-function picker(email) {
-  const on = mine(email), now = today(), old = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
-  const rows = C.S.cohorts.flatMap(c => (c.program === "in_person" ? ["in_person"] : ["weekday", "weekend"]).map(t => ({ c, t, k: key(c, t), end: (t === "weekday" ? c.weekday_end : t === "weekend" ? c.weekend_end : null) || ends(c) })));
-  const live = rows.filter(r => !r.c.archived && r.end >= now).sort((a, b) => a.c.start_date.localeCompare(b.c.start_date)), done = rows.filter(r => (r.end < now || r.c.archived) && (r.end >= old || on.has(r.k))).sort((a, b) => b.c.start_date.localeCompare(a.c.start_date));
-  const row = r => `<label class="chk"><input type="checkbox" data-cls="${r.k}"${on.has(r.k) ? " checked" : ""}> <span>${C.esc(C.lab(C.PROGRAMS, r.c.program))}${r.t === "in_person" ? "" : " · " + TRACK[r.t]} · starts ${C.esc(C.fmtDate(r.c.start_date))}</span></label>`;
-  return `<div class="rv-pick">${live.map(row).join("") || `<p class="small-note">No running or upcoming start dates.</p>`}</div>
-    ${done.length ? `<details class="rv-old"${done.some(r => on.has(r.k)) ? " open" : ""}><summary>Finished start dates (${done.length})</summary><div class="rv-pick">${done.map(row).join("")}</div></details>` : ""}`;
-}
-const picked = () => [...document.querySelectorAll("[data-cls]:checked")].map(i => { const [id, t] = i.dataset.cls.split("|"); return { cohort_id: +id, track: t === "in_person" ? null : t }; });
-async function savePicked(email) {
-  const { error } = await C.sb.rpc("class_access_save", { p_email: email, p_rows: picked() });
-  return error ? C.errText(error) : "";
-}
 const count = email => mine(email).size;
 const summary = m => { const n = count(m.email); return n ? `Assigned classes only: ${n} ${n === 1 ? "class" : "classes"}` : "No classes assigned yet"; };
 const ended = r => !!(r.expires_on && r.expires_on < today());
@@ -39,11 +26,11 @@ function section() {
   if (D.missing) return "";
   const L = D.reviewers;
   return `<section class="ov-sec" id="rvs"><h2>CDPH reviewers <span class="cnt">${L.length}</span></h2>
-    ${L.length ? `<div class="ov-tablewrap staff-wrap"><table class="ledger-table staff-table"><thead><tr><th>Name</th><th>Email</th><th>Classes</th><th>Status</th><th></th></tr></thead><tbody>
-      ${L.map(r => { const n = count(r.email); return `<tr class="${r.active && !ended(r) ? "" : "off"}"><td><b>${C.esc(r.full_name)}</b></td><td>${C.esc(r.email)}</td><td>${n ? `${n} ${n === 1 ? "class" : "classes"}` : "None yet"}</td>
-        <td>${!r.active ? "Can't sign in" : ended(r) ? `Ended ${C.esc(C.fmtDate(r.expires_on))}` : r.expires_on ? `Until ${C.esc(C.fmtDate(r.expires_on))}` : "Active"}</td><td><button class="doc__name" type="button" data-rv="${C.esc(r.email)}">Change</button></td></tr>`; }).join("")}</tbody></table></div>` : ""}
+    ${L.length ? `<div class="ov-tablewrap staff-wrap"><table class="ledger-table staff-table"><thead><tr><th>Name</th><th>Email</th><th>Access</th><th>Status</th><th></th></tr></thead><tbody>
+      ${L.map(r => `<tr class="${r.active && !ended(r) ? "" : "off"}"><td><b>${C.esc(r.full_name)}</b></td><td>${C.esc(r.email)}</td><td>Learning Management System, view only</td>
+        <td>${!r.active ? "Can't sign in" : ended(r) ? `Ended ${C.esc(C.fmtDate(r.expires_on))}` : r.expires_on ? `Until ${C.esc(C.fmtDate(r.expires_on))}` : "Active"}</td><td><button class="doc__name" type="button" data-rv="${C.esc(r.email)}">Change</button></td></tr>`).join("")}</tbody></table></div>` : ""}
     <p style="margin:12px 0 0"><button class="ghost" type="button" id="rv-add">+ Add a reviewer</button></p>
-    <p class="small-note">Reviewers sign in on this same page but never see the tracker. They only read, for the classes you assign: the published Program Schedule, published materials, and the signed E276C records you release to them.${C.rolesOn() ? "" : " Until you turn it on under New features, they see \"Coming Soon\"."}</p></section>`;
+    <p class="small-note">Reviewers sign in on this same page and see only the Learning Management System, to read: the Library and every classroom with its Class Feed, Learning Hub, Attendance, Scores, Class Members and Program Schedule, plus the signed E276C records you release. They see student names and IDs, but no phone numbers, emails, payments, attendance notes or quiz answers.${on() ? "" : " CDPH reviewers is Off under New features, so they see \"Coming Soon\"."}</p></section>`;
 }
 function wire() {
   $("rv-add").onclick = () => open(null);
@@ -52,11 +39,10 @@ function wire() {
 function open(r) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"></div>
   <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
-    <div class="dh"><div><h2 id="dh-title">${r ? C.esc(r.full_name) : "Add a CDPH reviewer"}</h2><p>${r ? C.esc(r.email) : "Read-only access to the classes you choose"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="dh"><div><h2 id="dh-title">${r ? C.esc(r.full_name) : "Add a CDPH reviewer"}</h2><p>${r ? C.esc(r.email) : "Learning Management System, view only"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     <form class="db" id="rvf" autocomplete="off">
       <section><div class="fg">${C.field("rv-name", "Full name", r ? r.full_name : "")}${r ? "" : C.field("rv-email", "Email they sign in with", "", "email")}
         ${C.field("rv-until", "Last day of access (optional)", r && r.expires_on ? r.expires_on : "", "date")}</div></section>
-      <section><h3>Assigned classes</h3>${picker(r ? r.email : "")}</section>
       ${r ? `<section>${C.chk("rv-active", "Can sign in", r.active)}</section>
       <section><h3>Password</h3><p class="small-note" id="st-pwstat">Checking sign-in status…</p>
         <div class="fg">${C.field("st-pw", "Temporary password", "", "password")}</div>
@@ -68,9 +54,8 @@ function open(r) {
   $("rvf").addEventListener("submit", e => e.preventDefault());
   const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; $("rv-save").disabled = false; };
   $("rv-save").onclick = async () => {
-    const email = r ? r.email : $("rv-email").value.trim().toLowerCase(), rows = picked(); $("rv-save").disabled = true;
+    const email = r ? r.email : $("rv-email").value.trim().toLowerCase(); $("rv-save").disabled = true;
     const { error } = await C.sb.rpc("reviewer_save", { p_email: email, p_name: $("rv-name").value.trim(), p_active: r ? $("rv-active").checked : true, p_expires: $("rv-until").value || null }); if (error) return fail(C.errText(error));
-    const a = await C.sb.rpc("class_access_save", { p_email: email, p_rows: rows }); if (a.error) return fail(C.errText(a.error));
     C.closeDrawer(); C.toast(r ? "Saved." : "Reviewer added. Open Change to set their temporary password."); C.refreshStaff();
   };
   if ($("rv-del")) $("rv-del").onclick = async () => {
@@ -80,58 +65,115 @@ function open(r) {
   };
 }
 
-/* ---------------- the on/off switch (New features) ---------------- */
-const switchRow = () => `<div class="tc-rule"><div><b>Instructors &amp; CDPH reviewers</b><small>Instructors open only the classes assigned to them; CDPH reviewers get a read-only page. Nothing changes for admins and office staff, except that the Members card leaves Student Management.</small></div>
-    <div class="tabs" role="group" aria-label="Instructors and CDPH reviewers">${[["off", "Off"], ["on", "On"]].map(([k, l]) => `<button type="button" data-rolefeat="${k}" aria-pressed="${C.rolesOn() === (k === "on")}">${l}</button>`).join("")}</div></div>`;
+/* ---------------- the on/off switches (New features) ---------------- */
+const on = () => ((C.S.settings || {}).features || {}).reviewers === "on";
+const ROWS = {
+  roles: ["Instructors", "Instructors open only the classes assigned to them. Nothing changes for admins and office staff, except that the Members card leaves Student Management.", () => C.rolesOn(),
+    { title: "Turn on instructor access?", text: "Instructors can open the classes assigned to them. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" },
+    { title: "Turn off instructor access?", text: "Instructors can't open any class until it's back on. Their assigned classes are kept.", ok: "Turn off" }],
+  reviewers: ["CDPH reviewers", "People on the CDPH reviewers list can read the Learning Management System, every class, and nothing else in strmera.", on,
+    { title: "Turn on CDPH reviewer access?", text: "Everyone on the CDPH reviewers list can sign in and read every classroom, including student names, attendance and scores. They can't change anything.", ok: "Turn on" },
+    { title: "Turn off CDPH reviewer access?", text: "Reviewers see \"Coming Soon\" until it's back on. The list is kept.", ok: "Turn off" }] };
+const switchRow = () => Object.entries(ROWS).map(([f, [name, note, now]]) => `<div class="tc-rule"><div><b>${name}</b><small>${note}</small></div>
+    <div class="tabs" role="group" aria-label="${name}">${[["off", "Off"], ["on", "On"]].map(([k, l]) => `<button type="button" data-rolefeat="${f}|${k}" aria-pressed="${now() === (k === "on")}">${l}</button>`).join("")}</div></div>`).join("");
 function wireSwitch() {
   document.querySelectorAll("#feat [data-rolefeat]").forEach(b => b.onclick = async () => {
-    const k = b.dataset.rolefeat; if ((k === "on") === C.rolesOn()) return;
-    if (!(await C.askConfirm(k === "on" ? { title: "Turn on instructor and reviewer access?", text: "Instructors and CDPH reviewers can open the classes assigned to them. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" }
-      : { title: "Turn off instructor and reviewer access?", text: "Instructors and reviewers can't open any class until it's back on. Their assigned classes are kept.", ok: "Turn off" }))) return;
-    const { data, error } = await C.sb.rpc("set_feature", { p_key: "roles", p_state: k });
-    if (error) C.toast(C.errText(error)); else { C.S.settings.features = data; C.toast("Instructors & CDPH reviewers: " + (k === "on" ? "On." : "Off.")); }
+    const [f, k] = b.dataset.rolefeat.split("|"), [name, , now, yes, no] = ROWS[f]; if ((k === "on") === now()) return;
+    if (!(await C.askConfirm(k === "on" ? yes : no))) return;
+    const { data, error } = await C.sb.rpc("set_feature", { p_key: f, p_state: k });
+    if (error) C.toast(C.errText(error)); else { C.S.settings.features = data; C.toast(`${name}: ${k === "on" ? "On" : "Off"}.`); }
     C.render();
   });
 }
 
-/* ---------------- a CDPH reviewer's page ---------------- */
-const V = { me: null, k: "", tab: "schedule", kind: "theory", data: null, err: "" };
-function reviewer(me, signOut) {
-  V.me = me; V.k = me.classes.length ? `${me.classes[0].cohort_id}|${me.classes[0].track}` : "";
+/* ---------------- what a CDPH reviewer sees ---------------- */
+const V = { records: [], rooms: {}, progs: {}, room: null, kind: "theory" };
+const PAGES = ["library", "lprogram", "classrooms", "classroom", "rvrecords"];
+async function reviewer(me, signOut) {
   $("gate").hidden = true; $("app").hidden = true;
   let el = $("reviewer"); if (!el) { el = document.createElement("div"); el.id = "reviewer"; el.className = "rv"; document.body.insertBefore(el, $("layer")); }
-  el.innerHTML = `<header class="rv-top"><div><b class="sm-name">strm<span>era.</span></b><small>CAL ACE Nursing Academy · CDPH review</small></div><span class="rv-who">${C.esc(me.name)} <button type="button" class="linkish" id="rv-out">Sign out</button></span></header><main class="rv-main" id="rv-main"></main>`;
-  $("rv-out").onclick = signOut;
-  if (!me.on || !me.classes.length) { $("rv-main").innerHTML = `<div class="empty tc-soon">${C.icon("book")}<h3>${me.on ? "No classes assigned yet" : "Coming Soon"}</h3><p>${me.on ? "CAL ACE Nursing Academy will assign the classes for your review." : "Your review page isn't open yet. CAL ACE Nursing Academy will let you know when it's ready."}</p></div>`; return; }
-  fetchClass();
+  const wrap = $("wrap");
+  el.innerHTML = `<header class="rv-top"><div><b class="sm-name">strm<span>era.</span></b><small>CAL ACE Nursing Academy · CDPH review</small></div><span class="rv-who">${C.esc(me.name)} <button type="button" class="linkish" id="rv-out">Sign out</button><small>View only${me.expires_on ? ` · access ends ${C.esc(C.fmtDate(me.expires_on))}` : ""}</small></span></header><main class="rv-main rv-lms" id="rv-main"></main>`;
+  $("rv-out").onclick = signOut; $("rv-main").appendChild(wrap);
+  if (!me.on) { wrap.innerHTML = `<div class="empty tc-soon">${C.icon("book")}<h3>Coming Soon</h3><p>Your review page isn't open yet. CAL ACE Nursing Academy will let you know when it's ready.</p></div>`; return; }
+  wrap.innerHTML = `<p class="small-note">Loading…</p>`;
+  const { data, error } = await C.sb.rpc("reviewer_lms");
+  if (error || !data) { wrap.innerHTML = `<p class="warn-note">${C.esc(error ? C.errText(error) : "Couldn't load the classes. Reload the page.")}</p>`; return; }
+  const S = C.S; S.me = { email: me.email, full_name: me.name, role: "reviewer", permissions: {} };
+  S.sites = data.sites; S.settings = { lms: data.deadline || {} }; S.page = "classrooms";
+  Object.assign(C.LC, { programs: data.programs, rooms: data.rooms, members: [], roomList: "active", tab: "feed", room: null, missing: false }); V.records = data.records;
+  draw();
 }
-async function fetchClass() {
-  V.data = null; V.err = ""; draw(); const k = V.k, [id, t] = k.split("|");
-  const { data, error } = await C.sb.rpc("reviewer_class", { p_cohort: +id, p_track: t }); if (k !== V.k) return;
-  if (error) V.err = C.errText(error); else V.data = data; draw();
+// render() for reviewers: only these pages exist. The classroom and program pages wait for their data.
+async function draw() {
+  const S = C.S, w = $("wrap"); if (!PAGES.includes(S.page)) S.page = "classrooms";
+  if (S.page === "rvrecords") return drawRecords(w);
+  const room = S.page === "classroom", id = room ? C.LC.room : S.page === "lprogram" ? C.LC.prog : null, box = room ? V.rooms : V.progs;
+  if (id && !box[id]) {
+    const page = S.page; w.innerHTML = `<p class="small-note">Loading…</p>`;
+    const { data, error } = await C.sb.rpc(room ? "reviewer_room" : "reviewer_program", { p_id: id });
+    if (S.page !== page || (room ? C.LC.room : C.LC.prog) !== id) return;
+    if (error || !data) { S.page = room ? "classrooms" : "library"; C.toast(error ? C.errText(error) : "Couldn't open it. Try again."); return draw(); }
+    box[id] = data;
+  }
+  if (room && id) { const d = V.rooms[id]; V.room = d; S.students = d.students; C.LC.members = d.members; }
+  C.pages[S.page]();
 }
-function draw() {
-  const esc = C.esc, d = V.data, cls = V.me.classes, cur = cls.find(c => `${c.cohort_id}|${c.track}` === V.k), name = c => `${C.lab(C.PROGRAMS, c.program)}${c.track === "in_person" ? "" : " · " + TRACK[c.track]} · ${C.fmtDate(c.start_date)}`;
-  const tabs = [["schedule", "Program Schedule"], ["materials", d ? `Materials · ${d.materials.length}` : "Materials"], ["records", d ? `E276C records · ${d.records.length}` : "E276C records"]];
-  const none = (h, p) => `<div class="ws-card"><h3>${h}</h3><p class="small-note">${p}</p></div>`;
-  const mat = m => `<li class="mat-row"><span class="mat-ic">${C.icon(C.MAT_ICON[m.kind] || "link")}</span><span class="mat-tx"><b>${esc(m.title)}</b><small>${esc(C.lab(C.MAT_KINDS, m.kind))} · ${esc(m.file_path ? m.file_name || "File" : C.matHost(m.url))}</small>${m.description ? `<small class="mat-desc">${esc(m.description)}</small>` : ""}</span><button class="ghost mat-open" type="button" data-rvmat="${m.id}">Open</button></li>`;
-  const materials = () => { const g = new Map(); d.materials.forEach(m => { const k = m.module ? `Module ${m.module} · ${C.MODULES[m.module - 1] || ""}` : m.section === "reviewers" ? "Reviewers" : m.section === "final" ? "Final Examination" : "Program resources"; if (!g.has(k)) g.set(k, []); g.get(k).push(m); });
-    return [...g].map(([k, l]) => `<section class="ws-card"><h3>${esc(k)}</h3><ul class="mat-list">${l.map(mat).join("")}</ul></section>`).join("") || none("No materials yet", "Published materials for this class show here."); };
-  const records = () => d.records.length ? `<div class="ws-card"><div class="ws-check-h"><div><h3>Released E276C records</h3><p class="small-note">Signed Individual Student Records released for your review.</p></div><button class="ghost" type="button" id="rv-all">Print all</button></div>
-      <ul class="mem-list">${d.records.map(r => `<li><span class="mem-av">${esc(r.data.name.slice(0, 1))}</span><span><b>${esc(r.data.name)}</b><small>Signed by ${esc(r.signer_name)} · ${esc(new Date(r.signed_at).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" }))} · final grade ${C.qzPct(r.data.final_grade)}</small></span><button class="ghost" type="button" data-rvrec="${r.id}">Open</button></li>`).join("")}</ul></div>`
-    : none("No records released yet", "Signed E276C records show here once CAL ACE Nursing Academy releases them.");
-  $("rv-main").innerHTML = `<h1>Class review</h1><p class="rv-sub">Read only. ${V.me.expires_on ? `Your access ends ${esc(C.fmtDate(V.me.expires_on))}.` : ""}</p>
-    <div class="att-bar lms-bar"><div class="f"><label for="rv-cls">Class</label><select id="rv-cls">${cls.map(c => `<option value="${c.cohort_id}|${c.track}"${c === cur ? " selected" : ""}>${esc(name(c))}</option>`).join("")}</select></div></div>
-    <div class="tabs ws-tabs" role="group" aria-label="Show">${tabs.map(([k, l]) => `<button type="button" data-rvtab="${k}" aria-pressed="${V.tab === k}">${esc(l)}</button>`).join("")}</div>
-    ${V.err ? `<p class="warn-note">${esc(V.err)}</p>` : !d ? `<p class="small-note">Loading…</p>` : V.tab === "schedule" ? C.wsPublishedView(d.schedule && d.schedule.items, V.kind) : V.tab === "materials" ? materials() : records()}`;
-  const q = (s, f) => $("rv-main").querySelectorAll(s).forEach(f);
-  $("rv-cls").onchange = e => { V.k = e.target.value; fetchClass(); };
-  q("[data-rvtab]", b => b.onclick = () => { V.tab = b.dataset.rvtab; draw(); });
-  q("[data-wskind]", b => b.onclick = () => { V.kind = b.dataset.wskind; draw(); });
-  q("[data-rvmat]", b => b.onclick = () => C.matOpen(d.materials.find(m => m.id === +b.dataset.rvmat)));
-  q("[data-rvrec]", b => b.onclick = () => C.rcPrint([d.records.find(r => r.id === +b.dataset.rvrec)]));
-  if ($("rv-all")) $("rv-all").onclick = () => C.rcPrint(d.records);
+const data = r => V.rooms[r.id] || { students: [], roster: [], feed: [], schedule: null };
+const roster = r => { const d = data(r), ids = new Set(d.roster); return d.students.filter(s => ids.has(s.id)); };
+const schedule = r => data(r).schedule || [];
+// Hands each classroom tab the data it would have loaded itself.
+function fill(what, x) {
+  if (what === "hub") {
+    const h = (x.classroom_id ? V.rooms[x.classroom_id] : V.progs[x.program_id] || { hub: {} }).hub, key = C.lhKeyOf(x);
+    Object.assign(C.LH, { key, owner: x, topics: h.topics || [], res: h.res || [], quizzes: h.quizzes || [], qn: Object.fromEntries((h.quizzes || []).map(q => [q.id, { n: q.n, pts: +q.pts }])), open: new Set(), preview: false, missing: false });
+    return;
+  }
+  const d = data(x);
+  if (what === "feed") Object.assign(C.FD, { room: x.id, rows: d.feed, missing: false, drafts: {}, open: new Set() });
+  if (what === "clin") { const g = d.clin.groups; Object.assign(C.CG, { room: x.id, missing: false, ...d.clin }); if (!g.some(y => y.id === C.CG.gid)) C.CG.gid = g.length ? g[0].id : null; }
+  if (what === "scores") {
+    if (C.LG.room !== x.id) { C.LG.sel.clear(); C.LG.show = "all"; }
+    C.LG.quizzes = d.hub.quizzes; C.LG.room = x.id; C.GR.key = "room:" + x.id;
+    C.GR.data = { roster: roster(x), atts: d.attempts, dls: d.deadlines, items: schedule(x), missing: false };
+  }
+}
+function scheduleTab(t, r) {
+  t.innerHTML = C.wsPublishedView(schedule(r), V.kind);
+  t.querySelectorAll("[data-wskind]").forEach(b => b.onclick = () => { V.kind = b.dataset.wskind; scheduleTab(t, r); });
+}
+// Theory attendance, one column per class day.
+function theory(r) {
+  const esc = C.esc, d = data(r).theory || { days: [], marks: [] }, L = roster(r), at = new Map();
+  d.marks.forEach(m => { const k = m.student_id + "|" + m.day; if (!at.has(k)) at.set(k, []); at.get(k).push(m); });
+  if (!L.length || !d.days.length) return `<div class="lc-empty"><b>No theory attendance yet</b><p>It shows here once class days are recorded.</p></div>`;
+  const md = x => { const y = new Date(x + "T00:00:00"); return `${y.toLocaleDateString("en-US", { weekday: "short" })}<br>${y.getMonth() + 1}/${y.getDate()}`; };
+  const cell = (s, day) => { const m = at.get(s.id + "|" + day); if (!m) return `<td class="cg-c" title="${esc(C.fmtDate(day))} · Not recorded"></td>`;
+    const here = m.filter(x => x.status === "present").length, st = here === m.length ? ["present", "✓", "Present"] : here ? ["partial", "½", "Part of the day"] : ["absent", "A", "Absent"];
+    const h = m.reduce((n, x) => n + (+x.hours || 0), 0);
+    return `<td class="cg-c ${st[0]}" title="${esc([C.fmtDate(day), st[2], h ? h + " h" : ""].filter(Boolean).join(" · "))}">${st[1]}</td>`; };
+  return `<div class="cg-wrap"><table class="cg-tbl"><thead><tr><th class="cg-n" scope="col">Student</th>${d.days.map(x => `<th scope="col" title="${esc(C.fmtDate(x))}">${md(x)}</th>`).join("")}<th scope="col" class="cg-h">Days</th></tr></thead>
+    <tbody>${L.map(s => `<tr><th scope="row" class="cg-n"><span>${esc(s.last_name + ", " + s.first_name)}</span>${s.student_code ? `<small>${esc(s.student_code)}</small>` : ""}</th>${d.days.map(x => cell(s, x)).join("")}<td class="cg-h"><b>${d.days.filter(x => (at.get(s.id + "|" + x) || []).some(m => m.status === "present")).length}</b>/${d.days.length}</td></tr>`).join("")}</tbody></table></div>
+    <p class="cg-key"><span><b>✓</b> Present</span><span><b>½</b> Part of the day</span><span><b>A</b> Absent</span><span>Blank: not recorded</span></p>`;
+}
+function quizInfo(q) {
+  if (!q) return;
+  $("layer").innerHTML = `<div class="scrim" data-close="1"></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+    <div class="dh"><div><h2 id="dh-title">${C.esc(q.title)}</h2><p>${q.is_final ? "Final exam" : q.module ? `Module ${q.module} quiz` : "Quiz"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
+    <div class="db"><section><p>${q.n} ${q.n === 1 ? "question" : "questions"} · ${+q.pts} points · ${q.time_limit_min ? `${q.time_limit_min} minutes` : "no time limit"} · 79% to pass</p><p class="small-note">The questions and answers aren't shown here, to keep the quiz secure. Ask CAL ACE Nursing Academy if you need a copy.</p></section></div>
+    <div class="df"><button class="ghost" type="button" data-close="1">Close</button></div></div>`;
+}
+function drawRecords(w) {
+  const esc = C.esc, L = V.records, name = r => `${C.lab(C.PROGRAMS, r.program)}${r.track === "in_person" ? "" : " · " + TRACK[r.track]} · ${C.fmtDate(r.start_date)}`, by = new Map();
+  L.forEach(r => { const k = name(r); if (!by.has(k)) by.set(k, []); by.get(k).push(r); });
+  w.innerHTML = `<div class="lc-page">${C.subnav("rvrecords")}<header class="lc-head"><div><span class="lc-eyebrow">Student records</span><h2>E276C records</h2><p>Signed Individual Student Records released for your review.</p></div></header>
+    ${[...by].map(([k, l], i) => `<div class="ws-card"><div class="ws-check-h"><h3>${esc(k)}</h3><button class="ghost" type="button" data-rvall="${i}">Print all</button></div>
+      <ul class="mem-list">${l.map(r => `<li><span class="mem-av">${esc(r.data.name.slice(0, 1))}</span><span><b>${esc(r.data.name)}</b><small>Signed by ${esc(r.signer_name)} · ${esc(new Date(r.signed_at).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" }))} · final grade ${C.qzPct(r.data.final_grade)}</small></span><button class="ghost" type="button" data-rvrec="${r.id}">Open</button></li>`).join("")}</ul></div>`).join("")
+      || `<div class="lc-empty"><b>No records released yet</b><p>Signed E276C records show here once CAL ACE Nursing Academy releases them.</p></div>`}</div>`;
+  C.wireSubnav(w);
+  w.querySelectorAll("[data-rvrec]").forEach(b => b.onclick = () => C.rcPrint([L.find(r => r.id === +b.dataset.rvrec)]));
+  w.querySelectorAll("[data-rvall]").forEach(b => b.onclick = () => C.rcPrint([...by.values()][+b.dataset.rvall]));
 }
 
-window.CalaceRoles = { init(c) { C = c; }, load, picker, savePicked, summary, section, wire, switchRow, wireSwitch, reviewer };
+window.CalaceRoles = { init(c) { C = c; }, load, summary, section, wire, switchRow, wireSwitch, reviewer, draw, roster, schedule, fill, scheduleTab, theory, quizInfo };
 })();
