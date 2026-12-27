@@ -1835,7 +1835,7 @@ async function uploadedLetterPdf(s, room, cfg) {
   const pageCanvas = async (b) => {   // the page drawn once, to read the colours behind and of each blank
     if (canvases.has(b.page)) return canvases.get(b.page);
     const vp = b.page_obj.getViewport({ scale: S2 }), c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
-    await b.page_obj.render({ canvasContext: c.getContext("2d", { willReadFrequently: true }), viewport: vp }).promise;
+    await b.page_obj.render({ canvasContext: c.getContext("2d", { willReadFrequently: true }), viewport: vp, intent: "print" }).promise;   // "print" draws without animation frames, which stop while the preview tab is in front
     const v = { ctx: c.getContext("2d", { willReadFrequently: true }), h: vp.height / S2 }; canvases.set(b.page, v); return v;
   };
   for (const b of blanks) {
@@ -1907,7 +1907,7 @@ function wireLetterPdfBox(program) {
     const b = $(id + "-prev"), mine = S.students.filter(x => letterOf(x.program) === L && !letterProblem(x)),
       s = mine.find(x => x.cohort_id && x.site_id && x.schedule && !x.withdrawn && cohortOf(x) && cohortEnd(cohortOf(x), x.schedule) >= ISO_TODAY) || mine[0];
     if (!s) { toast(`Add ${L.start ? "an In-Person" : "a"} student first to preview the letter.`); return; }
-    b.disabled = true; b.textContent = "Preparing…"; const win = window.open("", "_blank");
+    b.disabled = true; b.textContent = "Preparing…"; const win = letterTab();
     try { const bytes = await welcomeLetterPdf(s, classroomFor(s)); const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); if (win) win.location.href = url; else window.open(url, "_blank"); setTimeout(() => URL.revokeObjectURL(url), 120000); toast(`Filled in as ${s.first_name} ${s.last_name}.`); }
     catch (e) { if (win) win.close(); toast(e.message); }
     b.disabled = false; b.textContent = "Preview with a sample student";
@@ -1933,6 +1933,12 @@ function wireLetterPdfBox(program) {
     const { error } = await sb.from("settings").delete().eq("key", L.key); if (error) { toast(errText(error)); return; }
     delete S.settings[L.key]; renderTemplates(); toast(`The ${L.label} Welcome Letter uses the original letter again.`);
   };
+}
+// The new tab for a letter preview, opened on the click so it isn't blocked, with a message until the letter is ready.
+function letterTab() {
+  const w = window.open("", "_blank");
+  if (w) try { w.document.title = "Welcome Letter"; w.document.body.style.cssText = "font:16px sans-serif;padding:24px"; w.document.body.textContent = "Preparing the Welcome Letter…"; } catch (e) {}
+  return w;
 }
 // The letter for a student: their program's uploaded PDF when there is one, otherwise that program's built-in letter.
 async function welcomeLetterPdf(s, room) {
@@ -2010,7 +2016,7 @@ async function saveClassroom(s, link, code) {
 function wireLetterPanel(s, onSaved) {
   $("lb-preview").onclick = async () => {
     const b = $("lb-preview"); b.disabled = true; b.textContent = "Preparing…";
-    const win = window.open("", "_blank");
+    const win = letterTab();
     try {
       const bytes = await welcomeLetterPdf(s, classroomFor(s));
       const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
