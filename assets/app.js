@@ -77,9 +77,11 @@ const ROLE_PRESETS = {
 };
 const TRAINING_KEYS = ["theory_attendance", "clinical_attendance", "quizzes", "final_exam", "skills_checklist", "evaluation"];
 function isAdmin() { return !!(S.me && S.me.role === "admin"); }
-/* Instructors only reach the start dates assigned to them, and only while "Instructors & CDPH reviewers" is on
+/* Instructors only reach the start dates assigned to them, and only while "Instructors" is on
    (Staff & permissions > New features). The database keeps the same rules (migration 20261216000005). */
 function isInstructor() { return !!(S.me && S.me.role === "instructor"); }
+// A CDPH reviewer (assets/roles.js): not staff. Sees the Learning Management System only, to read, from the reviewer_* database functions.
+function isReviewer() { return !!(S.me && S.me.role === "reviewer"); }
 function rolesOn() { return ((S.settings || {}).features || {}).roles === "on"; }
 // Look and messages (Dec 14 handoff, part 9): Inbox and Chat on one page, chat and email alerts. Off, Admins only or On.
 function messagesOn() { const v = ((S.settings || {}).features || {}).messages; return v === "on" || (v === "admins" && isAdmin()); }
@@ -427,7 +429,7 @@ function setRoster(r) {
 }
 async function rosterRefresh(again) { if (!isInstructor() || !rolesOn() || Date.now() - S.rosterAt < 60000) return; S.rosterAt = Date.now(); const { data } = await sb.rpc("class_roster"); if (data) { setRoster(data); GR.key = ""; RC.key = ""; again(); } }
 // A student's name: opens the profile for staff who have it, plain text for instructors.
-const stuLink = (id, text) => isInstructor() ? `<span class="doc__plain">${esc(text)}</span>` : `<button class="doc__name" type="button" data-bstu="${esc(id)}">${esc(text)}</button>`;
+const stuLink = (id, text) => isInstructor() || isReviewer() ? `<span class="doc__plain">${esc(text)}</span>` : `<button class="doc__name" type="button" data-bstu="${esc(id)}">${esc(text)}</button>`;
 async function loadAll() {
   if (isInstructor()) return loadInstructor();
   const res = await Promise.all([
@@ -3946,7 +3948,7 @@ const LC_TABS = [["feed", "Class Feed"], ["hub", "Learning Hub"], ["attendance",
 const LC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 async function lcLoad(force) {
-  if (LC.programs && LC.rooms && !force) return;
+  if ((LC.programs && LC.rooms && !force) || isReviewer()) return;
   const [p, r, m] = await Promise.all([
     sb.from("lms_programs").select("*").order("sort").order("id"),
     sb.from("lms_classrooms").select("*").order("sort").order("id"),
@@ -3965,6 +3967,7 @@ const lcCohortEnd = (c, track) => (track === "weekend" ? c.weekend_end : c.weekd
 
 // The classroom's students: paid and active on its start date, schedule and site, plus anyone added to it by hand.
 function lcRoster(r) {
+  if (isReviewer()) return CalaceRoles.roster(r);
   const paid = paidIds(), p = lcProg(r.program_id);
   const extra = new Set((LC.members || []).filter(m => m.classroom_id === r.id && m.kind === "student" && !m.removed_at).map(m => m.student_id));
   return S.students.filter(s => !s.withdrawn && !s.dropped && ((s.cohort_id === r.cohort_id && paid.has(s.id)
@@ -4027,13 +4030,13 @@ function lcSubnav(active) {
     <button type="button" data-lcgo="library" aria-current="${active === "library"}">Library</button>
     <button type="button" data-lcgo="active" aria-current="${active === "active"}">Active Classrooms <small>${nRooms}</small></button>
     <button type="button" data-lcgo="archived" aria-current="${active === "archived"}">Archived Classrooms <small>${nArch}</small></button>
-    ${isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}
-    ${lmsReleased() ? "" : `<span class="lc-preview" title="Only admins see this until classrooms are on for students">Preview · admins only</span>`}</nav>`;
+    ${isReviewer() ? `<button type="button" data-lcgo="rvrecords" aria-current="${active === "rvrecords"}">E276C records</button>` : isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}
+    ${lmsReleased() || isReviewer() ? "" : `<span class="lc-preview" title="Only admins see this until classrooms are on for students">Preview · admins only</span>`}</nav>`;
 }
 function lcWireSubnav(w) {
   w.querySelectorAll("[data-lcgo]").forEach(b => b.onclick = () => {
     const g = b.dataset.lcgo; closeDrawer(); QZ.ed = null;
-    if (g === "library" || g === "gclassroom") S.page = g; else { S.page = "classrooms"; LC.roomList = g; }
+    if (g === "library" || g === "gclassroom" || g === "rvrecords") S.page = g; else { S.page = "classrooms"; LC.roomList = g; }
     try { localStorage.setItem("calace.program", S.page); } catch (e) {} render(); routeAnim();
   });
 }
@@ -4057,7 +4060,7 @@ async function renderLibrary() {
     ${LC.missing ? lcMissingNote() : `
     <header class="lc-head"><div><span class="lc-eyebrow">Curriculum library</span><h2>Program</h2><p>Each program is the standard classroom template for its future cohorts.</p></div>
       ${admin ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-newprog">+ Create Program</button><button type="button" class="primary" id="lc-newroom">+ Create Classroom</button></div>` : ""}</header>
-    <div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["active", "Programs"], ["archived", "Archived programs"], ["trash", "Trash"]].map(([k, l]) => `<button type="button" data-lclib="${k}" aria-pressed="${LC.lib === k}">${l}</button>`).join("")}</div>
+    <div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["active", "Programs"], ["archived", "Archived programs"], ["trash", "Trash"]].filter(([k]) => k !== "trash" || !isReviewer()).map(([k, l]) => `<button type="button" data-lclib="${k}" aria-pressed="${LC.lib === k}">${l}</button>`).join("")}</div>
       <input type="search" id="lc-q" placeholder="Search programs" value="${esc(LC.q)}" aria-label="Search programs"></div>
     <p class="lc-count"><b>${shown.length}</b> ${shown.length === 1 ? "program" : "programs"}</p>
     ${shown.length ? `<div class="lc-grid">${shown.map(card).join("")}</div>` : `<div class="lc-empty"><b>${LC.lib === "trash" ? "Trash is empty." : LC.lib === "archived" ? "No archived programs." : q ? "No programs match." : "No programs yet."}</b></div>`}`}
@@ -4157,7 +4160,7 @@ async function renderClassrooms() {
     ${LC.missing ? lcMissingNote() : `
     <header class="lc-head"><div><span class="lc-eyebrow">Cohort classrooms</span><h2>${arch ? "Archived Classrooms" : "Active Classrooms"}</h2><p>${arch ? "Archived classrooms keep their records and links. Restore one to make it active again." : "Find a cohort by program or start date."}</p></div>
       ${admin && !arch ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-portal" title="Who sees classrooms in the Student Portal">Student Portal: ${esc(lcPortalLabel())}</button><button type="button" class="primary" id="lc-newroom">+ Create Classroom</button></div>` : ""}</header>
-    ${arch ? `<div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["archived", "Archived"], ["trash", "Trash"]].map(([k, l]) => `<button type="button" data-lcrl="${k}" aria-pressed="${LC.roomList === k}">${l}</button>`).join("")}</div></div>` : ""}
+    ${arch ? `<div class="lc-filters"><div class="tabs" role="group" aria-label="Show">${[["archived", "Archived"], ["trash", "Trash"]].filter(([k]) => k !== "trash" || !isReviewer()).map(([k, l]) => `<button type="button" data-lcrl="${k}" aria-pressed="${LC.roomList === k}">${l}</button>`).join("")}</div></div>` : ""}
     <div class="lc-filters lc-row">
       <input type="search" id="lc-q" placeholder='Try "December 2026 weekend"' value="${esc(LC.q)}" aria-label="Search classrooms">
       ${sel("lc-fp", "Program", LC.fProg, [["", "All programs"], ...progs.map(p => [String(p.id), p.name])])}
@@ -4348,6 +4351,7 @@ function fdFormat(text, names) {
   return html;
 }
 async function fdLoad(r, force) {
+  if (isReviewer()) return CalaceRoles.fill("feed", r);
   if (!force && FD.room === r.id && FD.rows) return;
   const { data, error } = await sb.from("lms_feed").select("*").eq("classroom_id", r.id).order("created_at").order("id");
   FD.missing = !!error; FD.rows = data || [];
@@ -4435,7 +4439,7 @@ async function fdRender(t, r) {
         ${ed && !x.removed_at ? fdComposer(x.id, null) : ""}</div></article>`; };
   t.innerHTML = `<div class="fd">
     <div class="lh-bar"><h3>Class Feed</h3><div class="lc-actions">${ed ? `<button type="button" class="ghost" id="fd-new">+ Create Post</button><button type="button" class="primary" id="fd-ann">+ Announcement</button>` : ""}</div></div>
-    <p class="small-note">Only this classroom's students and staff with Attendance &amp; exams access see this feed. Students join in once classrooms are on in the Student Portal; the Student Portal's Announcements page stays separate.</p>
+    ${isReviewer() ? "" : `<p class="small-note">Only this classroom's students and staff with Attendance &amp; exams access see this feed${((S.settings || {}).features || {}).reviewers === "on" ? ", and CDPH reviewers can read it" : ""}. Students join in once classrooms are on in the Student Portal; the Student Portal's Announcements page stays separate.</p>`}
     ${posts.length ? posts.map(card).join("") : `<div class="lc-empty"><b>No posts yet.</b><p>${ed ? "Share a welcome announcement or the first post with this classroom." : "Posts and announcements for this classroom show here."}</p></div>`}</div>`;
   fdSign(t);
   t.querySelectorAll("[data-fdfile]").forEach(b => b.onclick = () => fdOpenFile(b.dataset.fdfile));
@@ -4590,6 +4594,7 @@ const CG_NEED = 100;   // clinical hours a student needs
 const CG_ST = { present: ["✓", "Present"], partial: ["½", "Partial"], absent: ["A", "Absent"], excused: ["E", "Excused"], pending: ["P", "Pending"] };
 
 async function cgLoad(r, force) {
+  if (isReviewer()) return CalaceRoles.fill("clin", r);
   if (CG.room === r.id && !force) return;
   const [f, g, a] = await Promise.all([
     sb.from("lms_facilities").select("*").order("name"),
@@ -4642,6 +4647,7 @@ async function cgRender(t, r) {
     .map(([k, l]) => `<button type="button" data-cgsub="${k}" aria-pressed="${CG.sub === k}">${l}</button>`).join("")}</div>`;
   const wire = () => t.querySelectorAll("[data-cgsub]").forEach(b => b.onclick = () => { CG.sub = b.dataset.cgsub; cgRender(t, r); });
   if (CG.missing) { t.innerHTML = `${sub}<p class="warn-note">Run the clinical groups SQL (migration 55) in Supabase to turn this on.</p>`; return wire(); }
+  if (CG.sub === "theory" && isReviewer()) { t.innerHTML = sub + CalaceRoles.theory(r); return wire(); }
   if (CG.sub === "theory") {
     t.innerHTML = `${sub}<div class="lms-grid"><button type="button" class="lms-card" id="cg-theory"${pageAllowed("attendance") ? "" : " disabled"}><span class="lms-ic">${icon("laptop")}</span><span class="lms-tx"><b>Zoom attendance</b><small>Theory check-ins, Zoom sync and verification</small><em>${esc(fmtDate(r.start_date))} · ${esc(LC_TRACK[r.track])} · ${esc(lcSiteName(r.site_id))}</em></span>${icon("arrow", "ic lms-go")}</button></div>`;
     wire(); $("cg-theory").onclick = () => { ATTN.kind = "theory"; ATTN.site = r.site_id || null; lcUseRoom(r, "attendance"); }; return;
@@ -4986,7 +4992,7 @@ function cgSheetsDrawer(r, t, g, sid) {
         ${h.checked_at ? `<small class="ok">Checked by ${esc(h.checked_by)} · ${esc(when(h.checked_at))}</small>` : `<small>Not checked yet</small>`}</span>
         <span class="cg-acts"><button type="button" class="lnk" data-csho="${esc(h.path)}">Open</button>${edit ? `<button type="button" class="lnk" data-cshc="${h.id}">${h.checked_at ? "Uncheck" : "Mark checked"}</button><button type="button" class="lnk" data-cshx="${h.id}">Remove</button>` : ""}</span></li>`).join("") || `<li class="small-note">No signed copy yet.</li>`}</ul>
       ${edit ? `<div class="cg-up"><button type="button" class="ghost" id="csh-upb">${icon("upload")} Upload signed copy</button><input type="file" id="csh-up" accept="${CG_SHEET_TYPES}" multiple hidden><small>PDF or photo, up to 25 MB each. Add one file per page if needed.</small></div>` : ""}</section>
-    <section><h3>Attendance for this date</h3><p class="small-note">${done} of ${ppl.length} recorded. Click a student's cell in the grid to set Absent, Partial or Excused, or to change hours.</p>
+    <section><h3>Attendance for this date</h3><p class="small-note">${done} of ${ppl.length} recorded.${edit ? " Click a student's cell in the grid to set Absent, Partial or Excused, or to change hours." : ""}</p>
       ${edit && c.day <= ISO_TODAY && done < ppl.length ? `<button type="button" class="ghost" id="csh-all">Mark the other ${ppl.length - done} as Present (${cgHrs(c.hours)} h)</button>` : ""}
       ${c.day > ISO_TODAY ? `<p class="small-note">This date hasn't happened yet.</p>` : ""}</section>`, "");
   const again = async m => { await cgLoad(r, true); cgRender(t, r); const g2 = CG.groups.find(x => x.id === g.id); if (g2) cgSheetsDrawer(r, t, g2, c.id); if (m) toast(m); };
@@ -5225,7 +5231,8 @@ async function renderClassroom() {
   const r = lcRoom(LC.room);
   if (!r || LC.missing) { S.page = "classrooms"; return render(); }
   const p = lcProg(r.program_id), admin = isAdmin(), roster = lcRoster(r), [wk, wl] = lcWhen(r);
-  if (!LC_TABS.some(([k]) => k === LC.tab)) LC.tab = "feed";
+  const tabs = isReviewer() ? LC_TABS.concat([["schedule", "Program Schedule"]]) : LC_TABS;
+  if (!tabs.some(([k]) => k === LC.tab)) LC.tab = "feed";
   w.innerHTML = `<div class="lc-page">${lcSubnav(r.status === "active" ? "active" : "archived")}
     <button type="button" class="lnk lc-back" id="lc-back">← ${r.status === "active" ? "Active Classrooms" : "Archived Classrooms"}</button>
     <header class="lc-hero" style="--c:${esc(r.color)}"><div>
@@ -5233,13 +5240,14 @@ async function renderClassroom() {
       <h2>${esc(r.name)}</h2><span class="lc-site">${esc(lcSiteName(r.site_id))}</span>
       <p>${esc(p ? p.name : "")} · ${esc(LC_TRACK[r.track])} · ${esc(fmtDate(r.start_date))} – ${esc(fmtDate(r.end_date))} · ${roster.length} ${roster.length === 1 ? "student" : "students"}</p></div>
       ${admin ? `<div class="lc-actions"><button type="button" class="ghost" id="lc-set">Classroom settings</button><button type="button" class="ghost" id="lc-col">Customize color</button>${lcDots('id="lc-more"', "More actions")}</div>` : ""}</header>
-    <div class="tabs lc-tabs" role="tablist" aria-label="Classroom">${LC_TABS.map(([k, l]) => `<button type="button" role="tab" data-lctab="${k}" aria-selected="${LC.tab === k}" aria-pressed="${LC.tab === k}">${l}</button>`).join("")}</div>
+    <div class="tabs lc-tabs" role="tablist" aria-label="Classroom">${tabs.map(([k, l]) => `<button type="button" role="tab" data-lctab="${k}" aria-selected="${LC.tab === k}" aria-pressed="${LC.tab === k}">${l}</button>`).join("")}</div>
     <div id="lc-tab" class="lc-tabbody" style="--c:${esc(((S.page === "lprogram" ? lcProg(LC.prog) : lcRoom(LC.room)) || {}).color || "#117361")}"></div></div>`;
   lcWireSubnav(w);
   $("lc-back").onclick = () => { QZ.ed = null; S.page = "classrooms"; LC.roomList = r.status === "active" ? "active" : r.status; render(); routeAnim(); };
   w.querySelectorAll("[data-lctab]").forEach(b => b.onclick = () => { LC.tab = b.dataset.lctab; QZ.ed = null; renderClassroom(); });
   if (admin) { $("lc-set").onclick = () => lcEditRoom(r); $("lc-col").onclick = () => lcColorDrawer("lms_classrooms", r); $("lc-more").onclick = e => lcMenu(e.currentTarget, lcRoomMenu(r, null)); }
   const t = $("lc-tab");
+  if (LC.tab === "schedule") return CalaceRoles.scheduleTab(t, r);
   if (LC.tab === "members") return lcMembersTab(t, r, roster);
   if (LC.tab === "hub") return lhRender(t, { classroom_id: r.id }, () => { if (S.page === "classroom") renderClassroom(); });
   if (LC.tab === "feed") return fdRender(t, r);
@@ -5254,6 +5262,7 @@ async function renderClassroom() {
    It reuses the Grades cells, attempt drawer (score corrections, voids, a student's own deadline) and deadlines drawer. */
 const LG = { show: "all", sel: new Set(), quizzes: [], room: null };
 async function lgLoad(r, roster) {
+  if (isReviewer()) return CalaceRoles.fill("scores", r);
   const ids = roster.map(s => s.id);
   const [q, a, d, p] = await Promise.all([
     sb.from("quizzes").select("*").eq("classroom_id", r.id).eq("archived", false).order("id"),
@@ -5299,7 +5308,7 @@ async function lcScores(t, r, roster, fresh) {
     ${G.missing ? `<p class="warn-note">Run the Part 8 SQL in Supabase to load scores.</p>` : ""}
     <div class="gr-stats">${[["Students", rows.length], ["Passed", rows.filter(x => x.passedAll).length], ["Needs retake", rows.filter(x => x.failed).length], ["Past due", rows.filter(x => x.missing).length]].map(([l, n]) => `<div class="gr-stat"><small>${l}</small><b>${n}</b></div>`).join("")}</div>
     <div class="mat-tools"><div class="tabs" role="group" aria-label="Show">${LG_SHOW.map(([k, l]) => `<button type="button" data-lgshow="${k}" aria-pressed="${LG.show === k}">${l}</button>`).join("")}</div>
-      ${edit ? `<button class="primary" type="button" id="lg-remind"${pick.length ? "" : " disabled"}>Send reminders${LG.sel.size ? ` (${LG.sel.size})` : ""}</button>` : ""}<button class="ghost" type="button" id="lg-dl"${nLive ? "" : ` disabled title="Publish a quiz in this classroom first"`}>Deadlines</button><button class="ghost" type="button" id="lg-csv"${rows.length ? "" : " disabled"}>Export grades</button></div>
+      ${edit ? `<button class="primary" type="button" id="lg-remind"${pick.length ? "" : " disabled"}>Send reminders${LG.sel.size ? ` (${LG.sel.size})` : ""}</button>` : ""}<button class="ghost" type="button" id="lg-dl"${nLive ? "" : ` disabled title="Publish a quiz in this classroom first"`}>Deadlines</button>${isReviewer() ? "" : `<button class="ghost" type="button" id="lg-csv"${rows.length ? "" : " disabled"}>Export grades</button>`}</div>
     ${!LG.quizzes.length ? `<div class="lc-empty"><b>No quizzes in this classroom yet</b><p>Add module quizzes in the Learning Hub. Once a quiz is published, its scores show here.</p></div>`
       : !nLive ? `<p class="small-note">This classroom's quizzes are still drafts. Publish them in the Learning Hub and their scores show here.</p>` : ""}
     ${nLive && !G.items.length ? `<p class="small-note">No published Program Schedule for this start date, so quizzes have no automatic deadlines. Set them with Deadlines.</p>` : ""}
@@ -5307,12 +5316,12 @@ async function lcScores(t, r, roster, fresh) {
       <tbody>${pick.map(x => `<tr><td class="gr-name">${edit ? `<input type="checkbox" data-lgsel="${esc(x.s.id)}" aria-label="Tick ${esc(x.s.first_name)}"${LG.sel.has(x.s.id) ? " checked" : ""}> ` : ""}<button class="doc__name" type="button" data-lgstu="${esc(x.s.id)}" title="See ${esc(x.s.first_name)}'s scores">${esc(x.s.last_name + ", " + x.s.first_name)}</button></td>${x.cells.map((c, i) => cell(c, x.s, mods[i])).join("")}${cell(x.f, x.s, fin)}<td class="gr-avg">${x.avg == null ? "–" : qzPct(x.avg)}<small>${x.n}/17</small></td><td class="lg-done" title="${x.done} of ${REQ_N} assessments passed">${lgDone(x.done)}<i class="lg-bar"><i style="width:${Math.round(x.done / REQ_N * 100)}%"></i></i></td><td>${status(x)}</td></tr>`).join("")
         || `<tr><td colspan="22" class="small-note">${rows.length ? "No students match." : "No students in this classroom yet."}</td></tr>`}</tbody>
       ${rows.length ? `<tfoot><tr><td class="gr-name">Class average</td>${mods.map((_, i) => `<td>${colAvg(x => x.cells[i] && x.cells[i].off ? x.cells[i].score : null)}</td>`).join("")}<td>${colAvg(x => x.f && x.f.off ? x.f.score : null)}</td><td>${colAvg(x => x.avg)}</td><td></td><td></td></tr></tfoot>` : ""}</table></div>
-    <p class="small-note">Passing is ${QZ_PASS}% (2 decimals, never rounded up). Overall is the average of the module quizzes taken so far. <sup>L</sup> = submitted after the deadline. Progress counts the assessments passed, out of ${REQ_N}. Click a score for every attempt${canEditScores() ? ", to edit it" : ""} or to set a student's own deadline; click a name for that student's scores.</p></div>`;
+    <p class="small-note">Passing is ${QZ_PASS}% (2 decimals, never rounded up). Overall is the average of the module quizzes taken so far. <sup>L</sup> = submitted after the deadline. Progress counts the assessments passed, out of ${REQ_N}. Click a score for every attempt${canEditScores() ? ", to edit it" : ""}${isReviewer() ? "" : " or to set a student's own deadline"}; click a name for that student's scores.</p></div>`;
   t.querySelectorAll("[data-lgshow]").forEach(b => b.onclick = () => { LG.show = b.dataset.lgshow; lcScores(t, r, roster, true); });
   t.querySelectorAll("[data-grc]").forEach(td => { const go = () => { const [sid, qid] = td.dataset.grc.split("|"); grAttempts(G.roster.find(s => String(s.id) === sid), LG.quizzes.find(q => q.id === +qid)); }; td.onclick = go; td.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
   t.querySelectorAll("[data-lgstu]").forEach(b => b.onclick = () => lgStudent(r, rows.find(x => x.s.id === b.dataset.lgstu), mods, fin));
   $("lg-dl").onclick = () => grDeadlines(mods.concat([fin]).filter(q => q && q.status === "published"), edit);
-  $("lg-csv").onclick = () => {
+  if ($("lg-csv")) $("lg-csv").onclick = () => {
     const head = ["Student ID", "Last name", "First name"].concat(mods.map((_, i) => "M" + (i + 1)), ["Final", "Overall", "Quizzes graded", "Assessments passed (of 18)", "Status"]);
     const lines = rows.map(x => [x.s.student_code || "", x.s.last_name, x.s.first_name].concat(x.cells.map(c => c && c.off ? qzTrunc(c.score) : c && c.missing ? "Past due" : ""), [x.f && x.f.off ? qzTrunc(x.f.score) : "", x.avg == null ? "" : qzTrunc(x.avg), x.n, x.done, x.passedAll ? "Passed" : x.failed ? "Needs retake" : x.missing ? "Past due" : "In progress"]));
     const csv = [head].concat(lines).map(l => l.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\r\n");
@@ -5334,10 +5343,10 @@ function lgStudent(r, x, mods, fin) {
     <div class="db"><section><table class="ws-tpls lg-stu"><thead><tr><th>Quiz</th><th>Official</th><th>Attempts</th><th>Due</th><th>Status</th></tr></thead><tbody>
       ${list.map(([q, c, l]) => `<tr${c ? ` data-lgq="${q.id}" tabindex="0" role="button" class="lg-row"` : ""}><td><b>${esc(l)}</b><br><small>${esc(q.title)}</small></td><td>${c && c.off ? `<b>${qzPct(c.score)}</b>${c.late ? ` <span class="pill due">Late</span>` : ""}` : "–"}</td>
         <td>${c ? c.atts.filter(a => a.status === "submitted").length : "–"}</td><td>${c && c.due ? esc(qzWhen(c.due)) : "–"}</td><td>${st(c)}</td></tr>`).join("") || `<tr><td colspan="5" class="small-note">No quizzes in this classroom yet.</td></tr>`}</tbody></table>
-      <p class="small-note">Click a quiz for every attempt${canEditScores() ? ", to edit a score" : ""} or to give ${esc(s.first_name)} their own deadline.</p></section></div>
-    <div class="df">${edit ? `<button class="primary" type="button" id="lg-one">Remind ${esc(s.first_name)}</button>` : ""}<button class="ghost" type="button" id="lg-rec">Open student record</button><button class="ghost" type="button" data-close="1">Close</button></div></div>`;
+      <p class="small-note">Click a quiz for every attempt${canEditScores() ? ", to edit a score" : ""}${isReviewer() ? "" : ` or to give ${esc(s.first_name)} their own deadline`}.</p></section></div>
+    <div class="df">${edit ? `<button class="primary" type="button" id="lg-one">Remind ${esc(s.first_name)}</button>` : ""}${isReviewer() ? "" : `<button class="ghost" type="button" id="lg-rec">Open student record</button>`}<button class="ghost" type="button" data-close="1">Close</button></div></div>`;
   document.querySelectorAll("[data-lgq]").forEach(tr => { const go = () => grAttempts(s, LG.quizzes.find(q => q.id === +tr.dataset.lgq)); tr.onclick = go; tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
-  $("lg-rec").onclick = () => openDrawer(s.id, "profile");
+  if ($("lg-rec")) $("lg-rec").onclick = () => openDrawer(s.id, "profile");
   if ($("lg-one")) $("lg-one").onclick = () => lgRemind(r, [s], [s]);
 }
 // Reminders by email and/or text. Step 1 writes the message; step 2 shows who gets what (each student only sees their own
@@ -5397,7 +5406,7 @@ async function lcMembersTab(t, r, roster) {
   const admin = isAdmin(), key = `${r.cohort_id}|${r.track}`;
   if (LC.sched[key] === undefined) {
     t.innerHTML = `<p class="small-note">Loading…</p>`;
-    const { data } = await sb.from("program_schedules").select("published").eq("cohort_id", r.cohort_id).eq("track", r.track).maybeSingle();
+    const { data } = isReviewer() ? { data: { published: CalaceRoles.schedule(r) } } : await sb.from("program_schedules").select("published").eq("cohort_id", r.cohort_id).eq("track", r.track).maybeSingle();
     LC.sched[key] = [...new Set(((data && data.published) || []).map(i => i.instructor).filter(Boolean))];
     if (S.page !== "classroom" || LC.tab !== "members") return;
   }
@@ -5406,11 +5415,11 @@ async function lcMembersTab(t, r, roster) {
   const sorted = roster.slice().sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
   t.innerHTML = `<div class="ws-card"><div class="ws-check-h"><div><h3>Instructors · ${LC.sched[key].length + insts.length}</h3><p class="small-note">Assigned instructors can open this classroom in their portal. Names from the Program Schedule are shown for reference only.</p></div>${admin ? `<button class="ghost" type="button" id="lm-addi">+ Add Instructor</button>` : ""}</div>
       <ul class="mem-list">${LC.sched[key].map(n => `<li><span class="mem-av">${esc(n.slice(0, 1))}</span><span><b>${esc(n)}</b><small>On the Program Schedule</small></span><span class="pill off">From schedule</span></li>`).join("")}
-        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}${m.reason ? ": " + esc(m.reason) : ""}</small></span><span class="pill ok">Assigned</span>${admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
+        ${insts.map(m => `<li><span class="mem-av">${esc(m.name.slice(0, 1))}</span><span><b>${esc(m.name)}</b><small>${isReviewer() ? "Instructor" : `${m.email ? esc(m.email) + " · " : ""}added by ${esc(m.added_by)}${m.reason ? ": " + esc(m.reason) : ""}`}</small></span><span class="pill ok">Assigned</span>${admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</li>`).join("")}</ul>
       ${LC.sched[key].length + insts.length ? "" : `<p class="small-note">No instructors yet.</p>`}</div>
     <div class="ws-card"><div class="ws-check-h"><div><h3>Students · ${sorted.length}</h3><p class="small-note">Paid, active students on this start date, schedule and site, kept in step with enrollment. A student added by hand also shows in the gradebook.</p></div>${admin ? `<button class="ghost" type="button" id="lm-adds">+ Add Student</button>` : ""}</div>
-      ${sorted.length ? `<table class="ws-tpls mem-tbl"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Clinical site</th><th></th></tr></thead><tbody>${sorted.map(s => { const m = added.find(x => x.student_id === s.id);
-        return `<tr><td>${stuLink(s.id, s.last_name + ", " + s.first_name)}${m ? ` <span class="pill go" title="${esc("Added by " + m.added_by + ": " + m.reason)}">Added by hand</span>` : ""}</td><td>${esc(s.student_code || "")}</td><td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}</td><td>${esc((siteOf(s) || {}).name || "")}</td>
+      ${sorted.length ? `<table class="ws-tpls mem-tbl"><thead><tr><th>Student</th><th>Student ID</th>${isReviewer() ? "" : "<th>Email</th>"}<th>Clinical site</th><th></th></tr></thead><tbody>${sorted.map(s => { const m = added.find(x => x.student_id === s.id);
+        return `<tr><td>${stuLink(s.id, s.last_name + ", " + s.first_name)}${m ? ` <span class="pill go" title="${isReviewer() ? "" : esc("Added by " + m.added_by + ": " + m.reason)}">Added by hand</span>` : ""}</td><td>${esc(s.student_code || "")}</td>${isReviewer() ? "" : `<td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}</td>`}<td>${esc((siteOf(s) || {}).name || "")}</td>
           <td>${m && admin ? `<button class="lnk danger" type="button" data-lmrm="${m.id}">Remove</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="small-note">No students yet. They appear as they enroll and pay, or add one by hand.</p>`}</div>`;
   if (!admin) return;
   t.querySelectorAll("[data-lmrm]").forEach(b => b.onclick = async () => {
@@ -5502,6 +5511,7 @@ const lhLive = x => x.status === "published" || (x.status === "scheduled" && x.p
 const lhOwnerQ = (q, o) => o.classroom_id ? q.eq("classroom_id", o.classroom_id) : q.eq("program_id", o.program_id);
 async function lhLoad(owner, force) {
   const key = lhKeyOf(owner); if (!force && LH.key === key) return;
+  if (isReviewer()) return CalaceRoles.fill("hub", owner);
   const qq = owner.classroom_id ? sb.from("quizzes").select("*").eq("classroom_id", owner.classroom_id) : sb.from("quizzes").select("*").eq("lms_program_id", owner.program_id);
   const [t, r, q] = await Promise.all([lhOwnerQ(sb.from("lms_topics").select("*"), owner).order("sort").order("id"), lhOwnerQ(sb.from("lms_resources").select("*"), owner).order("sort").order("id"), qq]);
   LH.missing = !!(t.error || r.error); LH.topics = t.data || []; LH.res = r.data || []; LH.quizzes = q.data || [];
@@ -5521,6 +5531,7 @@ async function lhReorder(table, list, id, dir) {
 }
 // Slides and materials open on top of the page (assets/viewer.js), so closing comes back to the same module and card.
 function lhOpenRes(x, again) {
+  if (x.kind === "quiz" && isReviewer()) return CalaceRoles.quizInfo(LH.quizzes.find(q => q.id === x.quiz_id));
   if (x.kind === "quiz") return LH.preview ? qzPreviewSaved(LH.quizzes.find(q => q.id === x.quiz_id)) : lhQuiz(x.quiz_id, null, again);
   const load = async () => { const { data, error } = await sb.storage.from("materials").createSignedUrl(x.file_path, 3600); if (error || !data) throw new Error(errText(error || new Error("Couldn't open the file."))); return data.signedUrl; };
   CalaceView.open({ title: x.title, kind: (LH_KINDS[x.kind] || LH_KINDS.link)[0], text: x.description || "", url: x.file_path ? "" : x.url, load: x.file_path ? load : null, fileName: x.file_path ? x.file_name || x.file_path : "" });
@@ -6205,7 +6216,7 @@ function rcCompute(s) {
 const rcOut = r => !!r && r.status === "final" && (RC.data.rel || []).some(x => x.record_id === r.id && Date.parse(x.signed_at) === Date.parse(r.signed_at));
 const rcCanRelease = () => isAdmin() && rolesOn();
 async function rcRelease(recs, on) {
-  if (!recs.length || !(await askConfirm(on ? { title: recs.length === 1 ? `Show ${recs[0].data.name}'s E276C to CDPH reviewers?` : `Show ${recs.length} signed E276C records to CDPH reviewers?`, text: "Reviewers assigned to this start date and schedule can open and print them. You can take them back at any time. If a record is unlocked, it's hidden until you release it again.", ok: "Release" }
+  if (!recs.length || !(await askConfirm(on ? { title: recs.length === 1 ? `Show ${recs[0].data.name}'s E276C to CDPH reviewers?` : `Show ${recs.length} signed E276C records to CDPH reviewers?`, text: "Every CDPH reviewer can open and print them. You can take them back at any time. If a record is unlocked, it's hidden until you release it again.", ok: "Release" }
     : { title: "Take it back from CDPH reviewers?", text: "Reviewers won't be able to open this record any more.", ok: "Take back" }))) return false;
   const { error } = await sb.rpc("e276c_release", { p_ids: recs.map(r => r.id), p_on: on }); if (error) { toast(errText(error)); return false; } return true;
 }
@@ -6231,7 +6242,7 @@ function rcView(edit) {
       <tbody>${pick.map(c => `<tr><td class="gr-name">${edit ? `<input type="checkbox" data-rcsel="${esc(c.s.id)}" aria-label="Tick ${esc(c.s.first_name)}"${RC.sel.has(c.s.id) ? " checked" : ""}> ` : ""}<button class="doc__name" type="button" data-rcopen="${esc(c.s.id)}">${esc(c.s.last_name + ", " + c.s.first_name)}</button></td>
         <td class="${c.got >= c.need - 0.001 && c.need ? "pass" : ""}">${wsHrs(c.got)} / ${wsHrs(c.need || WS_HRS.theory)}</td><td class="${c.passed === 17 ? "pass" : ""}">${c.passed} / 17</td>
         <td class="${c.fs != null ? (c.fs >= QZ_PASS ? "pass" : "fail") : ""}">${qzPct(c.fs)}</td><td>${qzPct(c.overall)}</td>
-        <td><span class="pill ${RC_ST[c.st][1]}">${RC_ST[c.st][0]}</span>${c.changed ? ` <span class="pill hold" title="Attendance or grades changed after this record was ${c.st === "final" ? "signed" : "generated"}">Changed</span>` : ""}${rcOut(c.rec) ? ` <span class="pill go" title="CDPH reviewers assigned to this class can open it">Released</span>` : ""}</td></tr>`).join("")
+        <td><span class="pill ${RC_ST[c.st][1]}">${RC_ST[c.st][0]}</span>${c.changed ? ` <span class="pill hold" title="Attendance or grades changed after this record was ${c.st === "final" ? "signed" : "generated"}">Changed</span>` : ""}${rcOut(c.rec) ? ` <span class="pill go" title="CDPH reviewers can open it">Released</span>` : ""}</td></tr>`).join("")
         || `<tr><td colspan="6" class="small-note">${list.length ? "No students match." : "No paid students on this start date and schedule."}</td></tr>`}</tbody></table></div>
     <p class="small-note">Click a name to review the record. Theory hours come from the published Program Schedule and attendance (a make-up covers the earliest missed day; Zoom days count once verified). Test scores are the official quiz scores; Final Grade is the average of the 17 module quizzes. Records are drafts until an instructor signs them. The Social Security number box is left blank to fill in by hand.</p>`;
 }
@@ -6872,7 +6883,7 @@ function grAttempts(s, qz) {
     <div class="db"><section><h3>Attempts</h3>
       ${all.length ? `<table class="ws-tpls gr-att"><thead><tr><th>#</th><th>Submitted</th><th>Score</th><th></th></tr></thead><tbody>${all.map(a => `<tr class="${a.status === "voided" ? "void" : ""}"><td>${a.attempt_no}${c.off && c.off.id === a.id ? ` <span class="pill ok">Official</span>` : ""}</td>
         <td>${a.status === "in_progress" ? `Started ${esc(qzWhen(a.started_at))}` : esc(qzWhen(a.submitted_at))}${a.late ? ` <span class="pill due">Late</span>` : ""}${a.status === "voided" ? ` <span class="pill off">Voided</span>` : ""}</td>
-        <td>${a.status === "submitted" || a.status === "voided" ? `<b>${qzPct(qzEff(a))}</b> <small>${a.correct}/${a.total}${a.points_total != null && num(a.points_total) !== num(a.total) ? ` · ${num(a.points_earned)}/${num(a.points_total)} pts` : ""}</small>${a.adjusted_score != null ? `<br><small>Edited from ${qzPct(a.score)} by ${esc(a.adjusted_by || "")}: ${esc(a.adjusted_reason || "")}</small>` : a.status === "voided" && a.adjusted_reason ? `<br><small>${esc(a.adjusted_reason)}</small>` : ""}` : "In progress"}</td>
+        <td>${a.status === "submitted" || a.status === "voided" ? `<b>${qzPct(qzEff(a))}</b> <small>${a.correct}/${a.total}${a.points_total != null && num(a.points_total) !== num(a.total) ? ` · ${num(a.points_earned)}/${num(a.points_total)} pts` : ""}</small>${a.adjusted_score != null ? `<br><small>Edited from ${qzPct(a.score)}${isReviewer() ? "" : ` by ${esc(a.adjusted_by || "")}: ${esc(a.adjusted_reason || "")}`}</small>` : a.status === "voided" && a.adjusted_reason ? `<br><small>${esc(a.adjusted_reason)}</small>` : ""}` : "In progress"}</td>
         <td>${canEditScores() && a.status === "submitted" ? `<button class="lnk" type="button" data-grfix="${a.id}">Edit score</button> ${a.adjusted_score != null ? `<button class="lnk" type="button" data-grundo="${a.id}">Remove edit</button> ` : ""}<button class="lnk danger" type="button" data-grvoid="${a.id}">Void</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small-note">No attempts yet.</p>`}
       <div id="gr-fixbox" hidden class="fg"><div class="f"><label for="gr-fix" id="gr-fixl">New score</label><input id="gr-fix" type="number" min="0" step="0.01"><small class="small-note" id="gr-fixp"></small></div><div class="f w"><label for="gr-why">Reason (kept in the log)</label><input id="gr-why"></div><div class="f"><button class="primary" type="button" id="gr-fixsave">Save score</button></div><p class="small-note f w">The edited score is final: it stays even if ${esc(s.first_name)} retakes the quiz, until someone changes or removes it.</p></div>
       <div id="gr-hist"></div></section>
@@ -6888,7 +6899,7 @@ function grAttempts(s, qz) {
   if ($("gr-fix")) $("gr-fix").oninput = showPct;
   const change = (action, id, points, why) => sb.rpc("quiz_score_change", { p_action: action, p_quiz: qz.id, p_attempt: id, p_points: points, p_reason: why });
   // Every edit is kept: the original score, the change, who, when and why.
-  sb.from("quiz_score_edits").select("*").eq("student_id", s.id).in("quiz_id", qzSrc(qz)).order("id", { ascending: false }).then(({ data }) => {
+  if (!isReviewer()) sb.from("quiz_score_edits").select("*").eq("student_id", s.id).in("quiz_id", qzSrc(qz)).order("id", { ascending: false }).then(({ data }) => {
     const h = $("gr-hist"); if (!h || !data || !data.length) return;
     h.innerHTML = `<h4>Score changes</h4><ul class="gr-histl">${data.map(e => `<li><b>Try ${e.attempt_no}: ${e.action === "void" ? `${qzPct(e.from_score)} voided` : `${qzPct(e.from_score)} → ${qzPct(e.to_score)}${e.action === "remove" ? " (edit removed)" : ""}`}</b><small>Original ${qzPct(e.original_score)} · ${esc(e.edited_by)} · ${esc(qzWhen(e.edited_at))}</small><span>${esc(e.reason)}</span></li>`).join("")}</ul>`;
   });
@@ -9076,6 +9087,7 @@ function renderMain() {
   if (!chatShown() && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
   if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock" || S.page === "availability") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "gclassroom") { if (window.CalaceGClassroom) CalaceGClassroom.open(); } else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
+  if (isReviewer()) return CalaceRoles.draw();
   refreshNotif();
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
     const first = ["home", "students", "lms", "schedule", "leads", "other", "overview", "log", "staff", "classes", "portal", "templates", "export", "timeclock"].find(pageAllowed);
@@ -10393,7 +10405,7 @@ async function start(session) {
 // Local testing only: lets a developer render sample rows without signing in. Writes still need a real session.
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
-if (window.CalaceRoles) CalaceRoles.init({ sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
+if (window.CalaceRoles) CalaceRoles.init({ LC, LH, FD, CG, LG, GR, lhKeyOf, subnav: lcSubnav, wireSubnav: lcWireSubnav, pages: { library: renderLibrary, lprogram: renderLProgram, classrooms: renderClassrooms, classroom: renderClassroom }, sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
 if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, can, menu: lcMenu, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
 if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, rail: () => renderRail(), pageAllowed, roleName: r => lab(ROLES, r) });
 
