@@ -10394,7 +10394,7 @@ async function start(session) {
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
 if (window.CalaceRoles) CalaceRoles.init({ sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
-if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
+if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, can, menu: lcMenu, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
 if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, rail: () => renderRail(), pageAllowed, roleName: r => lab(ROLES, r) });
 
 let started = false, appStarted = false;

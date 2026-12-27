@@ -3,7 +3,7 @@
 (() => {
 "use strict";
 let C = null, seq = 0;
-const V = { st: null, list: null, more: false, course: null, data: null, tab: "announcements", arch: false, err: "" };
+const V = { st: null, list: null, more: false, course: null, data: null, tab: "announcements", arch: false, err: "", lay: null };
 const $ = id => document.getElementById(id), esc = v => C.esc(v), here = () => C.S.page === "gclassroom";
 const TABS = [["announcements", "Announcements"], ["work", "Classwork"], ["materials", "Materials"]];
 const day = (s, time) => { const d = new Date(s); return !s || isNaN(d) ? "" : d.toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", ...(time ? { hour: "numeric", minute: "2-digit" } : {}) }); };
@@ -24,12 +24,69 @@ async function call(path, body) {
   if (!res.ok) throw new Error(j.error || `Google Classroom didn't answer (${res.status}).`);
   return j;
 }
+/* ---- Pin, drag and move the cards. One arrangement for all staff (table google_classroom_layout); Google itself isn't changed.
+   lay.pinned: pinned ids in order. lay.sort: the other ids in order. A class in neither is new and shows first, in Google's order. */
+const canArrange = () => !!V.lay && C.can("training", 2);
+async function readLayout() {
+  const { data, error } = await C.sb.from("google_classroom_layout").select("pinned, sort").eq("id", 1).maybeSingle();
+  if (error) throw error;
+  return data ? { pinned: data.pinned || [], sort: data.sort || [] } : null;
+}
+function arrange(list, lay) {
+  const L = lay || { pinned: [], sort: [] }, by = new Map(list.map(c => [c.id, c])), pick = ids => ids.map(i => by.get(i)).filter(Boolean);
+  const pinned = pick(L.pinned), known = new Set([...L.pinned, ...L.sort]);
+  return { pinned, rest: [...list.filter(c => !known.has(c.id)), ...pick(L.sort.filter(i => !L.pinned.includes(i)))] };
+}
+// Where a card goes: { pin, by: -1 | 1 } one place, { pin, end: "top" | "bottom" }, or { pin, at: id, after } next to another card.
+function moved(lay, id, to) {
+  const shown = V.list.filter(c => c.archived === V.arch), a = arrange(shown, lay), ids = { pinned: a.pinned.map(c => c.id), rest: a.rest.map(c => c.id) };
+  const key = to.pin ? "pinned" : "rest", from = ids[key].indexOf(id);
+  ids.pinned = ids.pinned.filter(i => i !== id); ids.rest = ids.rest.filter(i => i !== id);
+  const l = ids[key]; let n = to.end === "bottom" ? l.length : 0;
+  if (to.by) n = Math.max(0, Math.min(l.length, from + to.by));
+  else if (to.at) { const i = l.indexOf(to.at); n = i < 0 ? 0 : i + (to.after ? 1 : 0); }
+  l.splice(n, 0, id);
+  const here = new Set(shown.map(c => c.id)), away = x => x.filter(i => !here.has(i));   // the other tab's classes keep their places
+  return { pinned: [...ids.pinned, ...away(lay.pinned)], sort: [...ids.rest, ...away(lay.sort)] };
+}
+let saving = Promise.resolve();
+function move(id, to, msg) {
+  V.lay = moved(V.lay, id, to); render();
+  const b = document.querySelector(`[data-gcrm="${CSS.escape(id)}"]`); if (b) b.focus({ preventScroll: !to.end });
+  saving = saving.then(async () => {
+    try {
+      const next = moved(await readLayout() || { pinned: [], sort: [] }, id, to);   // start from what other staff saved meanwhile
+      const { data, error } = await C.sb.from("google_classroom_layout").update(next).eq("id", 1).select("id");
+      if (error || !data || !data.length) throw error || new Error("not saved");
+      C.toast(msg);
+    } catch (e) { C.toast("That move wasn't saved. Check your internet and try again."); try { V.lay = await readLayout(); } catch (e2) { /* keep what's on screen */ } render(); }
+  });
+}
+function cardMenu(btn) {
+  const id = btn.dataset.gcrm, a = arrange(V.list.filter(c => c.archived === V.arch), V.lay), pin = a.pinned.some(c => c.id === id), l = pin ? a.pinned : a.rest, i = l.findIndex(c => c.id === id);
+  C.menu(btn, [{ label: pin ? "Unpin" : "Pin to top", run: () => pinCard(id) }, "-",
+    { label: "Move to the front", off: i === 0, run: () => move(id, { pin, end: "top" }, "Class moved.") }, { label: "Move one place earlier", off: i === 0, run: () => move(id, { pin, by: -1 }, "Class moved.") },
+    { label: "Move one place later", off: i === l.length - 1, run: () => move(id, { pin, by: 1 }, "Class moved.") }, { label: "Move to the end", off: i === l.length - 1, run: () => move(id, { pin, end: "bottom" }, "Class moved.") }]);
+}
+function pinCard(id) { const on = V.lay.pinned.includes(id); move(id, on ? { pin: false, end: "top" } : { pin: true, end: "bottom" }, on ? "Class unpinned." : "Class pinned for all staff."); }
+function wireDrag(w) {
+  let id = null;
+  const clear = () => w.querySelectorAll(".gcr-before,.gcr-after").forEach(x => x.classList.remove("gcr-before", "gcr-after"));
+  w.querySelectorAll("[data-gcrc]").forEach(el => {
+    const after = e => { const b = el.getBoundingClientRect(); return e.clientX > b.left + b.width / 2; };
+    el.ondragstart = e => { id = el.dataset.gcrc; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", el.querySelector("h3").textContent); el.classList.add("gcr-drag"); };
+    el.ondragend = () => { id = null; clear(); el.classList.remove("gcr-drag"); };
+    el.ondragover = e => { if (!id) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; clear(); if (id !== el.dataset.gcrc) el.classList.add(after(e) ? "gcr-after" : "gcr-before"); };
+    el.ondrop = e => { if (!id) return; e.preventDefault(); const me = id, at = el.dataset.gcrc, side = after(e), pin = V.lay.pinned.includes(at), was = V.lay.pinned.includes(me); id = null; clear();
+      if (me !== at) move(me, { pin, at, after: side }, pin === was ? "Class moved." : pin ? "Class pinned for all staff." : "Class unpinned."); };
+  });
+}
 async function load(what) {   // what: "all" or "course"
   const n = ++seq; V.err = "";
   if (what === "all") { V.st = V.list = null; V.course = V.data = null; } else V.data = null;
   render();
   try {
-    if (what === "all") { const st = await call("status"); if (n !== seq) return; V.st = st; if (st.connected) { render(); const r = await call("courses"); if (n !== seq) return; V.list = r.courses; V.more = r.more; } }
+    if (what === "all") { const st = await call("status"); if (n !== seq) return; V.st = st; if (st.connected) { render(); const [r, lay] = await Promise.all([call("courses"), readLayout().catch(() => null)]); if (n !== seq) return; V.lay = lay; V.list = r.courses; V.more = r.more; } }
     else { const d = await call("course?id=" + encodeURIComponent(V.course)); if (n !== seq) return; V.data = d; }
   } catch (e) { if (n !== seq) return; V.err = e.message; }
   render();
@@ -59,11 +116,16 @@ function courseView() {
     ${d ? `${d.more ? `<p class="small-note">This is a big class, so only the newest items are shown. Open it in Google Classroom for the rest.</p>` : ""}<div class="gcr-list">${items(d[V.tab])}</div>` : V.err ? "" : `<p class="small-note">Loading…</p>`}`;
 }
 function listView() {
-  const shown = V.list.filter(c => c.archived === V.arch);
+  const shown = V.list.filter(c => c.archived === V.arch), a = arrange(shown, V.lay), edit = canArrange();
+  const card = (c, pin) => `<article class="lc-card lc-room${edit ? " gcr-move" : ""}" style="--c:#117361"${edit ? ` draggable="true" data-gcrc="${esc(c.id)}"` : ""}>
+      ${edit ? `<div class="gcr-tools"><button type="button" class="gcr-pin" data-gcrp="${esc(c.id)}" aria-pressed="${pin}" aria-label="${pin ? "Unpin" : "Pin"} ${esc(c.name)}" title="${pin ? "Unpin" : "Pin to top"}">📌</button><button type="button" class="lc-dots" data-gcrm="${esc(c.id)}" aria-label="Move ${esc(c.name)}" aria-haspopup="menu">⋯</button></div>` : ""}
+      <h3>${esc(c.name)}</h3><p class="lc-desc">${esc([c.section, c.room].filter(Boolean).join(" · "))}</p>
+      <div class="lc-foot"><button type="button" class="lc-open" data-gcro="${esc(c.id)}">View class <span aria-hidden="true">→</span></button></div></article>`;
+  const grid = (l, pin) => `<div class="lc-grid">${l.map(c => card(c, pin)).join("")}</div>`;
   return `<div class="tabs lc-tabs" role="group" aria-label="Show">${[[false, "Active"], [true, "Archived"]].map(([k, l]) => `<button type="button" data-gcra="${k}" aria-pressed="${V.arch === k}">${l} <small>${V.list.filter(c => c.archived === k).length}</small></button>`).join("")}</div>
     ${V.more ? `<p class="small-note">Only the 500 newest classes are shown.</p>` : ""}
-    ${shown.length ? `<div class="lc-grid">${shown.map(c => `<article class="lc-card lc-room" style="--c:#117361"><h3>${esc(c.name)}</h3><p class="lc-desc">${esc([c.section, c.room].filter(Boolean).join(" · "))}</p>
-      <div class="lc-foot"><button type="button" class="lc-open" data-gcro="${esc(c.id)}">View class <span aria-hidden="true">→</span></button></div></article>`).join("")}</div>`
+    ${edit && shown.length > 1 ? `<p class="small-note">Drag a class to move it, or use 📌 and ⋯. All staff see the same order. Google Classroom itself doesn't change.</p>` : ""}
+    ${shown.length ? `${a.pinned.length ? `<h3 class="gcr-topic">Pinned</h3>${grid(a.pinned, true)}${a.rest.length ? `<h3 class="gcr-topic">Other classes</h3>` : ""}` : ""}${a.rest.length ? grid(a.rest, false) : ""}`
       : `<div class="lc-empty"><b>${V.arch ? "No archived classes." : "No active classes in this account."}</b></div>`}`;
 }
 function render() {
@@ -83,6 +145,9 @@ function render() {
     if (!(await C.askConfirm({ title: "Disconnect Google Classroom?", text: "Staff won't see its classes in strmera until an admin connects it again. Nothing in Google Classroom changes.", ok: "Disconnect" }))) return;
     try { const r = await call("disconnect", {}); C.toast(r.removed && !r.revoked ? "Disconnected here. Also remove the access at myaccount.google.com/permissions." : "Google Classroom disconnected."); load("all"); } catch (e) { C.toast(e.message); }
   });
+  w.querySelectorAll("[data-gcrp]").forEach(b => b.onclick = () => pinCard(b.dataset.gcrp));
+  w.querySelectorAll("[data-gcrm]").forEach(b => b.onclick = () => cardMenu(b));
+  wireDrag(w);
   w.querySelectorAll("[data-gcro]").forEach(b => b.onclick = () => { V.course = b.dataset.gcro; V.tab = "announcements"; load("course"); });
   w.querySelectorAll("[data-gcrt]").forEach(b => b.onclick = () => { V.tab = b.dataset.gcrt; render(); });
   w.querySelectorAll("[data-gcra]").forEach(b => b.onclick = () => { V.arch = b.dataset.gcra === "true"; render(); });
