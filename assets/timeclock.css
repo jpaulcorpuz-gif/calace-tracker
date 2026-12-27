@@ -144,7 +144,7 @@
 
 /* Instructors and CDPH reviewers (roles.js) */
 .doc__plain{font-weight:600}
-.rv{min-height:100%;background:var(--paper,var(--sheet));color:var(--ink)}
+.rv{height:100%;overflow-y:auto;background:var(--paper,var(--sheet));color:var(--ink)}
 .rv-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 24px;background:var(--sheet);border-bottom:1px solid var(--line)}
 .rv-top small{display:block;color:var(--muted);font-size:12px}
 .rv-who{text-align:right;font-size:14px}

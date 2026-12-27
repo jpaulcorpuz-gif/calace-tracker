@@ -113,6 +113,7 @@ async function reviewer(me, signOut) {
 // render() for reviewers: only these pages exist. The classroom and program pages wait for their data.
 async function draw() {
   const S = C.S, w = $("wrap"); if (!PAGES.includes(S.page)) S.page = "classrooms";
+  const at = [S.page, C.LC.room, C.LC.prog].join("|"); if (V.at !== at) { V.at = at; $("reviewer").scrollTop = 0; }   // a new page starts at the top
   const room = S.page === "classroom", id = room ? C.LC.room : S.page === "lprogram" ? C.LC.prog : null, box = room ? V.rooms : V.progs;
   if (id && !box[id]) {
     const page = S.page; w.innerHTML = `<p class="small-note">Loading…</p>`;
