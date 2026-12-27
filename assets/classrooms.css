@@ -6,6 +6,10 @@
 .lc-subnav button:hover{color:var(--ink);background:var(--line-soft)}
 .lc-subnav button[aria-current="true"]{background:var(--mint);color:var(--accent-ink)}
 .lc-subnav button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.lc-gc{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-weight:700;font-size:14px;color:var(--accent-ink);text-decoration:none}
+.lc-gc:hover{background:var(--mint)}
+.lc-gc:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.lc-gc svg{width:16px;height:16px}
 .lc-preview{margin-left:auto;font-size:12px;font-weight:700;color:var(--muted);background:var(--line-soft);border-radius:999px;padding:4px 10px}
 .lc-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .lc-head h2{margin:2px 0 4px;font-size:30px;line-height:1.1;color:var(--ink)}

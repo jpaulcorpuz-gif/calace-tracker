@@ -3978,12 +3978,17 @@ function lcMoveItems(table, list, id) {
 }
 
 /* ---------------- shared bits ---------------- */
+// The office's Google Classroom account. Google opens Classroom if this browser is signed in to it, and asks for its password
+// if not: strmera can't sign anyone in. Instructors don't get the button.
+const GC_ACCOUNT = "calacelms@gmail.com";
+const GC_URL = `https://accounts.google.com/AccountChooser?Email=${encodeURIComponent(GC_ACCOUNT)}&continue=${encodeURIComponent("https://classroom.google.com/")}`;
 function lcSubnav(active) {
   const nRooms = (LC.rooms || []).filter(r => r.status === "active").length, nArch = (LC.rooms || []).filter(r => r.status !== "active").length;
   return `<nav class="lc-subnav" aria-label="Learning Management System">
     <button type="button" data-lcgo="library" aria-current="${active === "library"}">Library</button>
     <button type="button" data-lcgo="active" aria-current="${active === "active"}">Active Classrooms <small>${nRooms}</small></button>
     <button type="button" data-lcgo="archived" aria-current="${active === "archived"}">Archived Classrooms <small>${nArch}</small></button>
+    ${isInstructor() ? "" : `<a class="lc-gc" href="${esc(GC_URL)}" target="_blank" rel="noopener" title="Opens ${esc(GC_ACCOUNT)} in a new tab">${icon("link")}Google Classroom</a>`}
     ${lmsReleased() ? "" : `<span class="lc-preview" title="Only admins see this until classrooms are on for students">Preview · admins only</span>`}</nav>`;
 }
 function lcWireSubnav(w) {
