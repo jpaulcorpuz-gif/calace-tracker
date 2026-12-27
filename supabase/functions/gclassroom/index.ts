@@ -10,6 +10,9 @@
 //   GET  course?id=    LMS staff  One class: announcements, classwork and materials
 //   GET  grades?id=    LMS staff  One class: every student's grade or status on every piece of classwork. Read live, never saved here.
 //
+// CDPH reviewers can also open status, courses, course and grades, but only for the classes an admin marked for them, without announcements
+// or links to live quizzes. The database decides which classes (reviewer_gclassroom).
+//
 // Deploy with JWT verification OFF (each route checks the staff sign-in itself).
 // Secrets (already set for the drive function): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
 
@@ -49,8 +52,9 @@ function json(req: Request, body: unknown, status = 200) {
 }
 
 // The same people who can open the Learning Management System in the tracker (pageAllowed in app.js); never instructors.
+const jwtOf = (req: Request) => (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
 async function requireStaff(req: Request, adminOnly = false): Promise<string> {
-  const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const jwt = jwtOf(req);
   if (!jwt) throw new HttpError(401, "Sign in to the tracker first.");
   const { data, error } = await admin.auth.getUser(jwt);
   const email = data?.user?.email?.toLowerCase();
@@ -63,6 +67,28 @@ async function requireStaff(req: Request, adminOnly = false): Promise<string> {
   const { data: v2 } = await admin.from("settings").select("value").eq("key", "lms_v2").maybeSingle();
   if ((v2?.value as { students?: unknown } | null)?.students !== true) throw new HttpError(403, "The Learning Management System is open to admins only right now.");
   return email;
+}
+// Who is looking: staff see every class (null); a CDPH reviewer only the class ids the database gives them. Everyone else is refused.
+async function viewer(req: Request): Promise<Set<string> | null> {
+  const jwt = jwtOf(req);
+  if (jwt) {
+    const asUser = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${jwt}` } } });
+    const { data } = await asUser.rpc("reviewer_gclassroom");
+    if (Array.isArray(data)) { await requireUser(jwt); return new Set(data.map(String)); }
+  }
+  await requireStaff(req);
+  return null;
+}
+async function requireUser(jwt: string) {
+  const { data, error } = await admin.auth.getUser(jwt);
+  if (error || !data?.user?.email) throw new HttpError(401, "Your sign-in has expired. Reload the page and sign in again.");
+}
+// The class in ?id=, if this person may open it.
+async function courseId(req: Request): Promise<{ id: string; reviewer: boolean }> {
+  const only = await viewer(req), id = new URL(req.url).searchParams.get("id") ?? "";
+  if (!/^\d{1,30}$/.test(id)) throw new HttpError(400, "Choose a class first.");
+  if (only && !only.has(id)) throw new HttpError(403, "This class isn't open to you.");
+  return { id, reviewer: !!only };
 }
 async function log(user_email: string, action: string, details: string) {
   const { error } = await admin.from("activity_log").insert({ user_email, action, details });
@@ -119,11 +145,23 @@ function files(ms: unknown) {
   });
 }
 
+// Reviewers don't get quiz questions or answers, so links to Google Forms and to answer files are left out for them (same rule as strmera's own quizzes).
+const FORMS = /https?:\/\/(?:docs\.google\.com\/(?:[^\s"<>]*\/)?forms\/|forms\.gle\/)[^\s"<>]*/gi;
+const isForm = (u: string | null) => !!u && u.search(FORMS) === 0;
+const ANSWERS = /\banswers?\b/i;
+function forReviewer(x: Any, title = "") {
+  const key = ANSWERS.test(title), text = String(x.text).replace(FORMS, "(quiz link not shown)");
+  return { ...x, url: null, text: key ? text.replace(/https?:\/\/\S+/gi, "(answers not shown)") : text,
+    files: x.files.map((f: Any) => f.kind === "Form" || isForm(f.url) ? { kind: "Quiz, not shown", title: String(f.title).replace(FORMS, "Quiz"), url: null }
+      : key || ANSWERS.test(f.title) ? { kind: "Answers, not shown", title: /^https?:/i.test(f.title) ? "Link" : f.title, url: null } : f) };
+}
+
 // ---------------------------------------------------------------- routes
 async function status(req: Request) {
-  await requireStaff(req);
+  const only = await viewer(req);
   const { data, error } = await admin.from("google_classroom_connection").select("account_email, connected_at").eq("id", 1).maybeSingle();
   if (error) throw new HttpError(500, "Couldn't check the Google Classroom connection.");
+  if (only) return json(req, { connected: !!data });
   return json(req, { configured: !!(CLIENT_ID && CLIENT_SECRET), connected: !!data, account_email: data?.account_email ?? ACCOUNT, connected_at: data?.connected_at ?? null });
 }
 async function connectUrl(req: Request) {
@@ -183,22 +221,21 @@ async function disconnect(req: Request) {
   return json(req, { removed: true, revoked });
 }
 async function courses(req: Request) {
-  await requireStaff(req);
+  const only = await viewer(req);
+  if (only && !only.size) return json(req, { more: false, courses: [] });
   const { items, more } = await list(await googleToken(), "courses", "courses", { teacherId: "me" });
-  return json(req, { more, courses: items.filter(c => c.courseState === "ACTIVE" || c.courseState === "ARCHIVED").map(c => ({
-    id: String(c.id), name: String(c.name ?? "Untitled class"), section: c.section ?? "", room: c.room ?? "", archived: c.courseState === "ARCHIVED", url: https(c.alternateLink), updated: c.updateTime ?? null })) });
+  return json(req, { more: more && !only, courses: items.filter(c => (c.courseState === "ACTIVE" || c.courseState === "ARCHIVED") && (!only || only.has(String(c.id)))).map(c => ({
+    id: String(c.id), name: String(c.name ?? "Untitled class"), section: c.section ?? "", room: c.room ?? "", archived: c.courseState === "ARCHIVED", url: only ? null : https(c.alternateLink), updated: c.updateTime ?? null })) });
 }
 // Google gives due times in UTC.
 const dueOf = (x: Any) => x.dueDate?.year ? new Date(Date.UTC(x.dueDate.year, x.dueDate.month - 1, x.dueDate.day, x.dueTime?.hours ?? 0, x.dueTime?.minutes ?? 0)).toISOString() : null;
 async function course(req: Request) {
-  await requireStaff(req);
-  const id = new URL(req.url).searchParams.get("id") ?? "";
-  if (!/^\d{1,30}$/.test(id)) throw new HttpError(400, "Choose a class first.");
+  const { id, reviewer } = await courseId(req);
   const t = await googleToken(), p = `courses/${id}/`;
-  const [ann, work, mats, topics] = await Promise.all([list(t, p + "announcements", "announcements"), list(t, p + "courseWork", "courseWork"),
+  const [ann, work, mats, topics] = await Promise.all([reviewer ? { items: [], more: false } : list(t, p + "announcements", "announcements"), list(t, p + "courseWork", "courseWork"),
     list(t, p + "courseWorkMaterials", "courseWorkMaterial"), list(t, p + "topics", "topic")]);
   const topic = new Map(topics.items.map(x => [x.topicId, x.name]));
-  const base = (x: Any) => ({ id: String(x.id), text: String(x.text ?? x.description ?? ""), url: https(x.alternateLink), created: x.creationTime ?? null, files: files(x.materials) });
+  const base = (x: Any) => { const b = { id: String(x.id), text: String(x.text ?? x.description ?? ""), url: https(x.alternateLink), created: x.creationTime ?? null, files: files(x.materials) }; return reviewer ? forReviewer(b, String(x.title ?? "")) : b; };
   return json(req, { more: ann.more || work.more || mats.more || topics.more,
     announcements: ann.items.map(base),
     work: work.items.map(x => ({ ...base(x), title: x.title ?? "Untitled", topic: topic.get(x.topicId) ?? "", points: x.maxPoints ?? null, kind: x.workType === "ASSIGNMENT" ? "Assignment" : "Question",
@@ -206,9 +243,7 @@ async function course(req: Request) {
     materials: mats.items.map(x => ({ ...base(x), title: x.title ?? "Untitled", topic: topic.get(x.topicId) ?? "" })) });
 }
 async function grades(req: Request) {
-  await requireStaff(req);
-  const id = new URL(req.url).searchParams.get("id") ?? "";
-  if (!/^\d{1,30}$/.test(id)) throw new HttpError(400, "Choose a class first.");
+  const { id } = await courseId(req);
   const t = await googleToken(), p = `courses/${id}/`;
   const [people, work, subs, topics] = await Promise.all([
     list(t, p + "students", "students", { fields: "nextPageToken,students(userId,profile/name)" }),
