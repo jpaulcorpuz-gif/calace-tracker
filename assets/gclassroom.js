@@ -1,11 +1,13 @@
 /* Google Classroom, view only (Student Management > Learning Management System > Google Classroom). An admin connects the office
-   account once; staff then see its classes here without a Google sign-in. All data comes from the "gclassroom" Edge Function. */
+   account once; staff then see its classes here without a Google sign-in. All data comes from the "gclassroom" Edge Function.
+   CDPH reviewers get the same page for the classes an admin marked for them (Hybrid or In-Person), without announcements. */
 (() => {
 "use strict";
 let C = null, seq = 0;
-const V = { st: null, list: null, more: false, course: null, data: null, tab: "announcements", arch: false, err: "", lay: null, gr: null };   // gr: { data, err, code } of the open class, read when the Grades tab opens
+const V = { st: null, list: null, more: false, course: null, data: null, tab: "announcements", arch: false, err: "", lay: null, marks: null, gr: null };   // gr: { data, err, code } of the open class, read when the Grades tab opens
 const $ = id => document.getElementById(id), esc = v => C.esc(v), here = () => C.S.page === "gclassroom";
 const TABS = [["announcements", "Announcements"], ["work", "Classwork"], ["materials", "Materials"], ["grades", "Grades"]];
+const tabs = () => C.isReviewer() ? TABS.slice(1) : TABS;
 const day = (s, time) => { const d = new Date(s); return !s || isNaN(d) ? "" : d.toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", ...(time ? { hour: "numeric", minute: "2-digit" } : {}) }); };
 const ext = (url, label, cls) => url ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : "";
 // Plain text from Google: escaped first, then web addresses become links.
@@ -26,6 +28,20 @@ async function call(path, body) {
 }
 /* ---- Pin, drag and move the cards. One arrangement for all staff (table google_classroom_layout); Google itself isn't changed.
    lay.pinned: pinned ids in order. lay.sort: the other ids in order. A class in neither is new and shows first, in Google's order. */
+// Which classes CDPH reviewers may see: { course id: "hybrid" | "in_person" }. Admins only; the function checks it again for reviewers.
+async function readMarks() {
+  if (!C.isAdmin()) return null;
+  const { data, error } = await C.sb.from("google_classroom_reviewer_classes").select("course_id, kind");
+  return error || !data ? null : Object.fromEntries(data.map(x => [x.course_id, x.kind]));
+}
+async function mark(sel) {
+  const id = sel.dataset.gcrv, kind = sel.value || null, c = V.list.find(x => x.id === id); sel.disabled = true;
+  const { error } = await C.sb.rpc("gclassroom_reviewer_mark", { p_course: id, p_name: c.name, p_kind: kind });
+  sel.disabled = false;
+  if (error) { sel.value = V.marks[id] || ""; return C.toast(C.errText(error)); }
+  if (kind) V.marks[id] = kind; else delete V.marks[id];
+  C.toast(kind ? `CDPH reviewers with ${kind === "hybrid" ? "Hybrid" : "In-Person"} access can see this class.` : "CDPH reviewers can't see this class.");
+}
 const canArrange = () => !!V.lay && C.can("training", 2);
 async function readLayout() {
   const { data, error } = await C.sb.from("google_classroom_layout").select("pinned, sort").eq("id", 1).maybeSingle();
@@ -86,7 +102,7 @@ async function load(what) {   // what: "all" or "course"
   if (what === "all") { V.st = V.list = null; V.course = V.data = null; } else V.data = null;
   render();
   try {
-    if (what === "all") { const st = await call("status"); if (n !== seq) return; V.st = st; if (st.connected) { render(); const [r, lay] = await Promise.all([call("courses"), readLayout().catch(() => null)]); if (n !== seq) return; V.lay = lay; V.list = r.courses; V.more = r.more; } }
+    if (what === "all") { const st = await call("status"); if (n !== seq) return; V.st = st; if (st.connected) { render(); const [r, lay, marks] = await Promise.all([call("courses"), C.isReviewer() ? null : readLayout().catch(() => null), readMarks().catch(() => null)]); if (n !== seq) return; V.lay = lay; V.marks = marks; V.list = r.courses; V.more = r.more; } }
     else { const d = await call("course?id=" + encodeURIComponent(V.course)); if (n !== seq) return; V.data = d; }
   } catch (e) { if (n !== seq) return; V.err = e.message; }
   render();
@@ -119,12 +135,13 @@ function gradesView() {
   };
   const avg = s => { const l = work.map(x => ({ c: (d.cells[s.id] || {})[x.id], x })).filter(o => o.c && o.c.grade != null && o.x.points > 0); return `<td class="gr-c"><b>${l.length ? Math.round(l.reduce((t, o) => t + o.c.grade / o.x.points, 0) / l.length * 100) + "%" : "–"}</b><small class="gcr-of">${l.length} of ${work.length}</small></td>`; };
   return `<p class="small-note">${students.length} ${students.length === 1 ? "student" : "students"}. Average counts graded work only; the small number is how many are graded. <b>Turned in</b> means Google Classroom has no grade yet. * means the grade isn't returned to the student yet.</p>
-    ${d.more ? `<p class="small-note">This is a very big class, so some grades may be left out. Open it in Google Classroom for all of them.</p>` : ""}
+    ${d.more ? `<p class="small-note">This is a very big class, so some grades may be left out.${C.isReviewer() ? "" : " Open it in Google Classroom for all of them."}</p>` : ""}
     <div class="ov-tablewrap gr-scroll gcr-grades"><table class="gr-grid"><thead><tr><th class="gr-name" scope="col">Student</th><th scope="col">Average</th>${work.map(x => `<th scope="col" title="${esc(x.title)}">${esc(x.title)}</th>`).join("")}</tr></thead>
     <tbody>${students.map(s => `<tr><th class="gr-name" scope="row">${esc(name(s))}</th>${avg(s)}${work.map(x => cell(s, x)).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
 function connectBox(again) {
+  if (C.isReviewer()) return `<div class="lc-empty"><b>Google Classroom isn't available right now.</b><p>Please let CAL ACE Nursing Academy know.</p></div>`;
   if (!C.isAdmin()) return `<div class="lc-empty"><b>${again ? "Google Classroom needs to be connected again." : "Google Classroom isn't connected yet."}</b><p>An admin can connect it on this page.</p></div>`;
   return `<div class="lc-empty"><b>${again ? "Connect Google Classroom again" : "Connect Google Classroom"}</b><p>Sign in once as <b>${esc(C.account)}</b> and tick every Google Classroom box. Staff can then see its classes here without signing in to Google. They can't post, grade or change anything.</p>
     <button type="button" class="primary" id="gcr-connect">Connect ${esc(C.account)}</button></div>`;
@@ -144,29 +161,31 @@ function courseView() {
   return `<button type="button" class="ghost lc-back" id="gcr-back">‹ All classes</button>
     <header class="lc-hero" style="--c:#117361"><div><span class="lc-kicker">${c.archived ? "Archived class" : "Google Classroom"}</span><h2>${esc(c.name)}</h2>${c.section || c.room ? `<p>${esc([c.section, c.room].filter(Boolean).join(" · "))}</p>` : ""}</div>
       ${ext(c.url, "Open in Google Classroom", "lc-gc")}</header>
-    <div class="tabs lc-tabs" role="group" aria-label="Show">${TABS.map(([k, l]) => `<button type="button" data-gcrt="${k}" aria-pressed="${V.tab === k}">${l}${d && d[k] ? ` <small>${d[k].length}</small>` : ""}</button>`).join("")}</div>
-    ${V.tab === "grades" && d ? gradesView() : d ? `${d.more ? `<p class="small-note">This is a big class, so only the newest items are shown. Open it in Google Classroom for the rest.</p>` : ""}<div class="gcr-list">${items(d[V.tab])}</div>` : V.err ? "" : `<p class="small-note">Loading…</p>`}`;
+    <div class="tabs lc-tabs" role="group" aria-label="Show">${tabs().map(([k, l]) => `<button type="button" data-gcrt="${k}" aria-pressed="${V.tab === k}">${l}${d && d[k] ? ` <small>${d[k].length}</small>` : ""}</button>`).join("")}</div>
+    ${V.tab === "grades" && d ? gradesView() : d ? `${d.more ? `<p class="small-note">This is a big class, so only the newest items are shown.${C.isReviewer() ? "" : " Open it in Google Classroom for the rest."}</p>` : ""}<div class="gcr-list">${items(d[V.tab])}</div>` : V.err ? "" : `<p class="small-note">Loading…</p>`}`;
 }
 function listView() {
   const shown = V.list.filter(c => c.archived === V.arch), a = arrange(shown, V.lay), edit = canArrange();
   const card = (c, pin) => `<article class="lc-card lc-room${edit ? " gcr-move" : ""}" style="--c:#117361"${edit ? ` draggable="true" data-gcrc="${esc(c.id)}"` : ""}>
       ${edit ? `<div class="gcr-tools"><button type="button" class="gcr-pin" data-gcrp="${esc(c.id)}" aria-pressed="${pin}" aria-label="${pin ? "Unpin" : "Pin"} ${esc(c.name)}" title="${pin ? "Unpin" : "Pin to top"}">📌</button><button type="button" class="lc-dots" data-gcrm="${esc(c.id)}" aria-label="Move ${esc(c.name)}" aria-haspopup="menu">⋯</button></div>` : ""}
       <h3>${esc(c.name)}</h3><p class="lc-desc">${esc([c.section, c.room].filter(Boolean).join(" · "))}</p>
+      ${V.marks ? `<label class="gcr-rv">CDPH reviewers <select data-gcrv="${esc(c.id)}">${[["", "Not shown"], ["hybrid", "Hybrid"], ["in_person", "In-Person"]].map(([k, l]) => `<option value="${k}"${(V.marks[c.id] || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
       <div class="lc-foot"><button type="button" class="lc-open" data-gcro="${esc(c.id)}">View class <span aria-hidden="true">→</span></button></div></article>`;
   const grid = (l, pin) => `<div class="lc-grid">${l.map(c => card(c, pin)).join("")}</div>`;
   return `<div class="tabs lc-tabs" role="group" aria-label="Show">${[[false, "Active"], [true, "Archived"]].map(([k, l]) => `<button type="button" data-gcra="${k}" aria-pressed="${V.arch === k}">${l} <small>${V.list.filter(c => c.archived === k).length}</small></button>`).join("")}</div>
     ${V.more ? `<p class="small-note">Only the 500 newest classes are shown.</p>` : ""}
     ${edit && shown.length > 1 ? `<p class="small-note">Drag a class to move it, or use 📌 and ⋯. All staff see the same order. Google Classroom itself doesn't change.</p>` : ""}
+    ${V.marks ? `<p class="small-note">To show a class to CDPH reviewers, set <b>CDPH reviewers</b> on its card to Hybrid or In-Person. They then see its classwork, materials and grades with student names, but no announcements, quiz links or answer files.</p>` : ""}
     ${shown.length ? `${a.pinned.length ? `<h3 class="gcr-topic">Pinned</h3>${grid(a.pinned, true)}${a.rest.length ? `<h3 class="gcr-topic">Other classes</h3>` : ""}` : ""}${a.rest.length ? grid(a.rest, false) : ""}`
-      : `<div class="lc-empty"><b>${V.arch ? "No archived classes." : "No active classes in this account."}</b></div>`}`;
+      : `<div class="lc-empty"><b>${C.isReviewer() ? `No ${V.arch ? "archived" : "active"} classes to show here yet.` : V.arch ? "No archived classes." : "No active classes in this account."}</b></div>`}`;
 }
 function render() {
   const w = $("wrap"); if (!w || !here()) return;
   const ended = /connect(ed)? (it )?again|has ended/i.test(V.err);
   const body = V.st && !V.st.connected ? connectBox(false) : ended ? connectBox(true) : V.course && V.list ? courseView() : V.list ? listView() : V.err ? "" : `<p class="small-note">Loading…</p>`;
   w.innerHTML = `<div class="lc-page">${C.subnav("gclassroom")}
-    <header class="lc-head"><div><span class="lc-eyebrow">View only</span><h2>Google Classroom</h2><p>Classes from ${esc(C.account)}. To post, grade or edit, open Google Classroom.</p></div>
-      <div class="lc-actions">${ext(C.link, "Open Google Classroom", "lc-gc")}${V.st ? `<button type="button" class="ghost" id="gcr-refresh">Refresh</button>` : ""}${V.st && V.st.connected && C.isAdmin() ? `<button type="button" class="linkish-ink" id="gcr-off">Disconnect</button>` : ""}</div></header>
+    <header class="lc-head"><div><span class="lc-eyebrow">View only</span><h2>Google Classroom</h2><p>${C.isReviewer() ? "Classwork, materials and grades from the school's Google Classroom. Some files open in Google and may ask you to sign in or request access." : `Classes from ${esc(C.account)}. To post, grade or edit, open Google Classroom.`}</p></div>
+      <div class="lc-actions">${ext(C.isReviewer() ? "" : C.link, "Open Google Classroom", "lc-gc")}${V.st ? `<button type="button" class="ghost" id="gcr-refresh">Refresh</button>` : ""}${V.st && V.st.connected && C.isAdmin() ? `<button type="button" class="linkish-ink" id="gcr-off">Disconnect</button>` : ""}</div></header>
     ${V.err ? `<div class="gcr-err" role="alert">${esc(V.err)} ${ended ? "" : `<button type="button" class="linkish-ink" id="gcr-again">Try again</button>`}</div>` : ""}${body}</div>`;
   C.wireSubnav(w);
   const on = (id, f) => { if ($(id)) $(id).onclick = f; }, again = () => load(V.course && V.list ? "course" : "all");
@@ -180,8 +199,9 @@ function render() {
   });
   w.querySelectorAll("[data-gcrp]").forEach(b => b.onclick = () => pinCard(b.dataset.gcrp));
   w.querySelectorAll("[data-gcrm]").forEach(b => b.onclick = () => cardMenu(b));
+  w.querySelectorAll("[data-gcrv]").forEach(s => s.onchange = () => mark(s));
   wireDrag(w);
-  w.querySelectorAll("[data-gcro]").forEach(b => b.onclick = () => { V.course = b.dataset.gcro; V.tab = "announcements"; load("course"); });
+  w.querySelectorAll("[data-gcro]").forEach(b => b.onclick = () => { V.course = b.dataset.gcro; V.tab = tabs()[0][0]; load("course"); });
   w.querySelectorAll("[data-gcrt]").forEach(b => b.onclick = () => { V.tab = b.dataset.gcrt; render(); if (V.tab === "grades" && V.data) loadGrades(); });
   w.querySelectorAll("[data-gcra]").forEach(b => b.onclick = () => { V.arch = b.dataset.gcra === "true"; render(); });
 }

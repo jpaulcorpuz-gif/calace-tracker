@@ -32,7 +32,7 @@ function section() {
       ${L.map(r => `<tr class="${r.active && !ended(r) ? "" : "off"}"><td><b>${C.esc(r.full_name)}</b></td><td>${C.esc(r.email)}</td><td>${classes(r)}</td>
         <td>${!r.active ? "Can't sign in" : ended(r) ? `Ended ${C.esc(C.fmtDate(r.expires_on))}` : r.expires_on ? `Until ${C.esc(C.fmtDate(r.expires_on))}` : "Active"}</td><td><button class="doc__name" type="button" data-rv="${C.esc(r.email)}">Change</button></td></tr>`).join("")}</tbody></table></div>` : ""}
     <p style="margin:12px 0 0"><button class="ghost" type="button" id="rv-add">+ Add a reviewer</button></p>
-    <p class="small-note">Reviewers sign in on this same page and see only the Learning Management System, to read: the Library and the classrooms you allow (Hybrid, In-Person or both), with Class Feed, Learning Hub, Attendance, Scores, Class Members and Program Schedule, plus the signed E276C records you release. They see student names and IDs, but no phone numbers, emails, payments, attendance notes or quiz answers.${on() ? "" : " CDPH reviewers is Off under New features, so they see \"Coming Soon\"."}</p></section>`;
+    <p class="small-note">Reviewers sign in on this same page and see only the Learning Management System, to read: the Library and the classrooms you allow (Hybrid, In-Person or both), with Class Feed, Learning Hub, Attendance, Scores, Class Members and Program Schedule, plus the Google Classroom classes you mark for them (Student Management, Learning Management System, Google Classroom). They see student names and IDs, but no phone numbers, emails, payments, attendance notes or quiz answers.${on() ? "" : " CDPH reviewers is Off under New features, so they see \"Coming Soon\"."}</p></section>`;
 }
 function wire() {
   $("rv-add").onclick = () => open(null);
@@ -46,7 +46,7 @@ function open(r) {
       <section><div class="fg">${C.field("rv-name", "Full name", r ? r.full_name : "")}${r ? "" : C.field("rv-email", "Email they sign in with", "", "email")}
         ${C.field("rv-until", "Last day of access (optional)", r && r.expires_on ? r.expires_on : "", "date")}</div></section>
       <section><h3>Classes they can open</h3>${C.chk("rv-hy", "Hybrid classes", !r || r.can_hybrid !== false)}${C.chk("rv-ip", "In-Person classes", !r || r.can_in_person !== false)}
-        <p class="small-note">This covers the classrooms, the Library and E276C records.</p></section>
+        <p class="small-note">This covers the classrooms, the Library and the Google Classroom classes you mark for reviewers.</p></section>
       ${r ? `<section>${C.chk("rv-active", "Can sign in", r.active)}</section>
       <section><h3>Password</h3><p class="small-note" id="st-pwstat">Checking sign-in status…</p>
         <div class="fg">${C.field("st-pw", "Temporary password", "", "password")}</div>
@@ -93,8 +93,8 @@ function wireSwitch() {
 }
 
 /* ---------------- what a CDPH reviewer sees ---------------- */
-const V = { records: [], rooms: {}, progs: {}, room: null, kind: "theory" };
-const PAGES = ["library", "lprogram", "classrooms", "classroom", "rvrecords"];
+const V = { rooms: {}, progs: {}, room: null, kind: "theory" };
+const PAGES = ["library", "lprogram", "classrooms", "classroom", "gclassroom"];
 async function reviewer(me, signOut) {
   $("gate").hidden = true; $("app").hidden = true;
   let el = $("reviewer"); if (!el) { el = document.createElement("div"); el.id = "reviewer"; el.className = "rv"; document.body.insertBefore(el, $("layer")); }
@@ -107,13 +107,12 @@ async function reviewer(me, signOut) {
   if (error || !data) { wrap.innerHTML = `<p class="warn-note">${C.esc(error ? C.errText(error) : "Couldn't load the classes. Reload the page.")}</p>`; return; }
   const S = C.S; S.me = { email: me.email, full_name: me.name, role: "reviewer", permissions: {} };
   S.sites = data.sites; S.settings = { lms: data.deadline || {} }; S.page = "classrooms";
-  Object.assign(C.LC, { programs: data.programs, rooms: data.rooms, members: [], roomList: "active", tab: "feed", room: null, missing: false }); V.records = data.records;
+  Object.assign(C.LC, { programs: data.programs, rooms: data.rooms, members: [], roomList: "active", tab: "feed", room: null, missing: false });
   draw();
 }
 // render() for reviewers: only these pages exist. The classroom and program pages wait for their data.
 async function draw() {
   const S = C.S, w = $("wrap"); if (!PAGES.includes(S.page)) S.page = "classrooms";
-  if (S.page === "rvrecords") return drawRecords(w);
   const room = S.page === "classroom", id = room ? C.LC.room : S.page === "lprogram" ? C.LC.prog : null, box = room ? V.rooms : V.progs;
   if (id && !box[id]) {
     const page = S.page; w.innerHTML = `<p class="small-note">Loading…</p>`;
@@ -168,17 +167,6 @@ function quizInfo(q) {
     <div class="dh"><div><h2 id="dh-title">${C.esc(q.title)}</h2><p>${q.is_final ? "Final exam" : q.module ? `Module ${q.module} quiz` : "Quiz"}</p></div><button class="x" type="button" data-close="1" aria-label="Close">×</button></div>
     <div class="db"><section><p>${q.n} ${q.n === 1 ? "question" : "questions"} · ${+q.pts} points · ${q.time_limit_min ? `${q.time_limit_min} minutes` : "no time limit"} · 79% to pass</p><p class="small-note">The questions and answers aren't shown here, to keep the quiz secure. Ask CAL ACE Nursing Academy if you need a copy.</p></section></div>
     <div class="df"><button class="ghost" type="button" data-close="1">Close</button></div></div>`;
-}
-function drawRecords(w) {
-  const esc = C.esc, L = V.records, name = r => `${C.lab(C.PROGRAMS, r.program)}${r.track === "in_person" ? "" : " · " + TRACK[r.track]} · ${C.fmtDate(r.start_date)}`, by = new Map();
-  L.forEach(r => { const k = name(r); if (!by.has(k)) by.set(k, []); by.get(k).push(r); });
-  w.innerHTML = `<div class="lc-page">${C.subnav("rvrecords")}<header class="lc-head"><div><span class="lc-eyebrow">Student records</span><h2>E276C records</h2><p>Signed Individual Student Records released for your review.</p></div></header>
-    ${[...by].map(([k, l], i) => `<div class="ws-card"><div class="ws-check-h"><h3>${esc(k)}</h3><button class="ghost" type="button" data-rvall="${i}">Print all</button></div>
-      <ul class="mem-list">${l.map(r => `<li><span class="mem-av">${esc(r.data.name.slice(0, 1))}</span><span><b>${esc(r.data.name)}</b><small>Signed by ${esc(r.signer_name)} · ${esc(new Date(r.signed_at).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" }))} · final grade ${C.qzPct(r.data.final_grade)}</small></span><button class="ghost" type="button" data-rvrec="${r.id}">Open</button></li>`).join("")}</ul></div>`).join("")
-      || `<div class="lc-empty"><b>No records released yet</b><p>Signed E276C records show here once CAL ACE Nursing Academy releases them.</p></div>`}</div>`;
-  C.wireSubnav(w);
-  w.querySelectorAll("[data-rvrec]").forEach(b => b.onclick = () => C.rcPrint([L.find(r => r.id === +b.dataset.rvrec)]));
-  w.querySelectorAll("[data-rvall]").forEach(b => b.onclick = () => C.rcPrint([...by.values()][+b.dataset.rvall]));
 }
 
 window.CalaceRoles = { init(c) { C = c; }, load, summary, section, wire, switchRow, wireSwitch, reviewer, draw, roster, schedule, fill, scheduleTab, theory, quizInfo };

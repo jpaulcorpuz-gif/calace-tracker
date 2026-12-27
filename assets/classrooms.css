@@ -18,6 +18,7 @@
 .gcr-files{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:6px}.gcr-files small{color:var(--muted)}
 .gcr-tools{position:absolute;top:8px;right:8px;display:flex;gap:2px}
 .gcr-move{cursor:grab}.gcr-move h3{padding-right:76px}
+.gcr-rv{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:default}.gcr-rv select{flex:1;min-width:0;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink);font:inherit}
 .gcr-pin{border:0;background:transparent;width:36px;height:36px;border-radius:10px;font-size:15px;cursor:pointer;filter:grayscale(1);opacity:.55}
 .gcr-pin:hover,.gcr-pin:focus-visible{background:var(--line-soft);opacity:1}.gcr-pin[aria-pressed="true"]{filter:none;opacity:1}
 .gcr-drag{opacity:.45}.gcr-before::before,.gcr-after::after{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:4px;background:var(--c)}

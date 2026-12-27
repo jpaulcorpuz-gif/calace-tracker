@@ -4030,13 +4030,13 @@ function lcSubnav(active) {
     <button type="button" data-lcgo="library" aria-current="${active === "library"}">Library</button>
     <button type="button" data-lcgo="active" aria-current="${active === "active"}">Active Classrooms <small>${nRooms}</small></button>
     <button type="button" data-lcgo="archived" aria-current="${active === "archived"}">Archived Classrooms <small>${nArch}</small></button>
-    ${isReviewer() ? `<button type="button" data-lcgo="rvrecords" aria-current="${active === "rvrecords"}">E276C records</button>` : isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}
+    ${isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}
     ${lmsReleased() || isReviewer() ? "" : `<span class="lc-preview" title="Only admins see this until classrooms are on for students">Preview · admins only</span>`}</nav>`;
 }
 function lcWireSubnav(w) {
   w.querySelectorAll("[data-lcgo]").forEach(b => b.onclick = () => {
     const g = b.dataset.lcgo; closeDrawer(); QZ.ed = null;
-    if (g === "library" || g === "gclassroom" || g === "rvrecords") S.page = g; else { S.page = "classrooms"; LC.roomList = g; }
+    if (g === "library" || g === "gclassroom") S.page = g; else { S.page = "classrooms"; LC.roomList = g; }
     try { localStorage.setItem("calace.program", S.page); } catch (e) {} render(); routeAnim();
   });
 }
@@ -6164,14 +6164,13 @@ async function rcLoad(force) {
   if (!S.quizzes) await matLoad();
   await loadAttRecs();
   const roster = lmsRoster(ATTN.cohort).sort((a, b) => a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)), ids = roster.map(s => s.id);
-  const [rec, att, sc, rel] = await Promise.all([
+  const [rec, att, sc] = await Promise.all([
     sb.from("e276c_records").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track),
     ids.length ? pagedRows(() => sb.from("quiz_attempts").select("id, quiz_id, student_id, attempt_no, score, adjusted_score, pinned, status").in("student_id", ids).order("id")) : Promise.resolve({ data: [] }),
-    sb.from("program_schedules").select("published, version").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle(),
-    rcCanRelease() ? sb.from("e276c_releases").select("record_id, signed_at") : Promise.resolve({ data: [] })]);
+    sb.from("program_schedules").select("published, version").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle()]);
   if (RC.key !== key) RC.sel.clear();
   RC.key = key; RC.missing = !!rec.error;
-  RC.data = { roster, rel: rel.data || [], recs: rec.data || [], atts: att.data || [], items: ((sc.data && sc.data.published) || []).filter(i => i.kind === "theory") };
+  RC.data = { roster, recs: rec.data || [], atts: att.data || [], items: ((sc.data && sc.data.published) || []).filter(i => i.kind === "theory") };
 }
 // Everything one student's E276C says, and what still stops it from being Ready.
 function rcCompute(s) {
@@ -6212,14 +6211,6 @@ function rcCompute(s) {
   const data = { form: "CDPH 276C (11/18)", name: `${s.first_name} ${s.last_name}`.trim(), start: coh ? coh.start_date : "", completion, final_grade: overall, final_exam: fs, hours: got, program: prog, track: ATTN.track, rows };
   return { s, data, issues, got, need, passed, fs, overall, ready: !issues.length };
 }
-// Released to CDPH reviewers: only while the signature it was released with still stands.
-const rcOut = r => !!r && r.status === "final" && (RC.data.rel || []).some(x => x.record_id === r.id && Date.parse(x.signed_at) === Date.parse(r.signed_at));
-const rcCanRelease = () => isAdmin() && ((S.settings || {}).features || {}).reviewers === "on";
-async function rcRelease(recs, on) {
-  if (!recs.length || !(await askConfirm(on ? { title: recs.length === 1 ? `Show ${recs[0].data.name}'s E276C to CDPH reviewers?` : `Show ${recs.length} signed E276C records to CDPH reviewers?`, text: "CDPH reviewers who can open this kind of class (Hybrid or In-Person) can open and print them. You can take them back at any time. If a record is unlocked, it's hidden until you release it again.", ok: "Release" }
-    : { title: "Take it back from CDPH reviewers?", text: "Reviewers won't be able to open this record any more.", ok: "Take back" }))) return false;
-  const { error } = await sb.rpc("e276c_release", { p_ids: recs.map(r => r.id), p_on: on }); if (error) { toast(errText(error)); return false; } return true;
-}
 function rcList() {
   const D = RC.data;
   return D.roster.map(s => { const c = rcCompute(s), rec = D.recs.find(r => r.student_id === s.id) || null;
@@ -6230,19 +6221,18 @@ function rcView(edit) {
   const list = RC.list = rcList(), n = k => list.filter(c => c.st === k).length;
   const pick = list.filter(c => RC.show === "all" || c.st === RC.show), tick = list.filter(c => RC.sel.has(c.s.id));
   const nReady = n("ready") + list.filter(c => c.st === "pending" && c.changed && c.ready).length, nSign = (tick.length ? tick : list).filter(c => c.st === "pending" && !c.changed).length;
-  const nPrint = (tick.length ? tick : pick).filter(c => c.rec).length, nRemind = (tick.length ? tick : pick).filter(c => c.st === "incomplete").length, nRel = rcCanRelease() ? (tick.length ? tick : list).filter(c => c.st === "final" && !rcOut(c.rec)).length : 0;
+  const nPrint = (tick.length ? tick : pick).filter(c => c.rec).length, nRemind = (tick.length ? tick : pick).filter(c => c.st === "incomplete").length;
   return `<div class="gr-stats rc-stats">${[["Incomplete", n("incomplete")], ["Ready", n("ready")], ["Pending signature", n("pending")], ["Finalized", n("final")]].map(([l, x]) => `<div class="gr-stat"><small>${l}</small><b>${x}</b></div>`).join("")}</div>
     <div class="mat-tools"><div class="tabs" role="group" aria-label="Show">${[["all", `All · ${list.length}`], ...Object.entries(RC_ST).map(([k, [l]]) => [k, l])].map(([k, l]) => `<button type="button" data-rcshow="${k}" aria-pressed="${RC.show === k}">${l}</button>`).join("")}</div>
       ${edit ? `${canManage() ? `<button class="primary" type="button" id="rc-gen"${nReady ? "" : " disabled"}>Generate all ready E276C${nReady ? ` (${nReady})` : ""}</button>` : ""}
         <button class="${canManage() ? "ghost" : "primary"}" type="button" id="rc-sign"${nSign ? "" : " disabled"}>Sign${tick.length ? " ticked" : ""}${nSign ? ` (${nSign})` : ""}</button>
         <button class="ghost" type="button" id="rc-remind"${nRemind ? "" : " disabled"}>Send reminders${nRemind ? ` (${nRemind})` : ""}</button>` : ""}
-      ${rcCanRelease() ? `<button class="ghost" type="button" id="rc-rel"${nRel ? "" : " disabled"}>Release to reviewers${nRel ? ` (${nRel})` : ""}</button>` : ""}
       <button class="ghost" type="button" id="rc-print"${nPrint ? "" : " disabled"}>Print${nPrint ? ` (${nPrint})` : ""}</button></div>
     <div class="ov-tablewrap gr-scroll"><table class="gr-grid rc-grid"><thead><tr><th class="gr-name">${edit ? `<input type="checkbox" id="rc-all" aria-label="Tick everyone shown"${pick.length && pick.every(c => RC.sel.has(c.s.id)) ? " checked" : ""}> ` : ""}Student</th><th>Theory hours</th><th>Module quizzes</th><th>Final exam</th><th>Final grade</th><th>Record status</th></tr></thead>
       <tbody>${pick.map(c => `<tr><td class="gr-name">${edit ? `<input type="checkbox" data-rcsel="${esc(c.s.id)}" aria-label="Tick ${esc(c.s.first_name)}"${RC.sel.has(c.s.id) ? " checked" : ""}> ` : ""}<button class="doc__name" type="button" data-rcopen="${esc(c.s.id)}">${esc(c.s.last_name + ", " + c.s.first_name)}</button></td>
         <td class="${c.got >= c.need - 0.001 && c.need ? "pass" : ""}">${wsHrs(c.got)} / ${wsHrs(c.need || WS_HRS.theory)}</td><td class="${c.passed === 17 ? "pass" : ""}">${c.passed} / 17</td>
         <td class="${c.fs != null ? (c.fs >= QZ_PASS ? "pass" : "fail") : ""}">${qzPct(c.fs)}</td><td>${qzPct(c.overall)}</td>
-        <td><span class="pill ${RC_ST[c.st][1]}">${RC_ST[c.st][0]}</span>${c.changed ? ` <span class="pill hold" title="Attendance or grades changed after this record was ${c.st === "final" ? "signed" : "generated"}">Changed</span>` : ""}${rcOut(c.rec) ? ` <span class="pill go" title="CDPH reviewers can open it">Released</span>` : ""}</td></tr>`).join("")
+        <td><span class="pill ${RC_ST[c.st][1]}">${RC_ST[c.st][0]}</span>${c.changed ? ` <span class="pill hold" title="Attendance or grades changed after this record was ${c.st === "final" ? "signed" : "generated"}">Changed</span>` : ""}</td></tr>`).join("")
         || `<tr><td colspan="6" class="small-note">${list.length ? "No students match." : "No paid students on this start date and schedule."}</td></tr>`}</tbody></table></div>
     <p class="small-note">Click a name to review the record. Theory hours come from the published Program Schedule and attendance (a make-up covers the earliest missed day; Zoom days count once verified). Test scores are the official quiz scores; Final Grade is the average of the 17 module quizzes. Records are drafts until an instructor signs them. The Social Security number box is left blank to fill in by hand.</p>`;
 }
@@ -6260,7 +6250,6 @@ function wireRecords(w, edit) {
   };
   if ($("rc-sign")) $("rc-sign").onclick = async () => { const n = await rcSign(scope().filter(c => c.st === "pending" && !c.changed)); if (n !== null) again(`${n} ${n === 1 ? "record" : "records"} signed and locked.`); };
   if ($("rc-remind")) $("rc-remind").onclick = () => { const inc = (tick().length ? tick() : pick()).filter(c => c.st === "incomplete").map(c => c.s); remindDrawer(inc, inc); };
-  if ($("rc-rel")) $("rc-rel").onclick = async () => { const go = scope().filter(c => c.st === "final" && !rcOut(c.rec)).map(c => c.rec); if (await rcRelease(go, true)) again(`${go.length} released to CDPH reviewers.`); };
   if ($("rc-print")) $("rc-print").onclick = () => rcPrint((tick().length ? tick() : pick()).filter(c => c.rec).map(c => c.rec));
 }
 async function rcSave(cs) {
@@ -6301,7 +6290,6 @@ function rcDrawer(c, edit) {
     </div>
     <div class="df">
       <button class="ghost" type="button" id="rc-prev">${r ? "Print or save as PDF" : "Preview the form"}</button>
-      ${rcCanRelease() && r && r.status === "final" ? `<button class="ghost" type="button" id="rc-one-rel">${rcOut(r) ? "Take back from reviewers" : "Release to reviewers"}</button>` : ""}
       ${edit && canManage() && c.ready && (!r || (r.status === "pending" && c.changed)) ? `<button class="${r ? "ghost" : "primary"}" type="button" id="rc-one-gen">${r ? "Regenerate" : "Generate E276C"}</button>` : ""}
       ${edit && canManage() && r && r.status === "pending" && !c.ready ? `<button class="ghost" type="button" id="rc-one-del">Remove draft</button>` : ""}
       ${edit && r && r.status === "pending" && !c.changed ? `<button class="primary" type="button" id="rc-one-sign">Sign</button>` : ""}
@@ -6312,7 +6300,6 @@ function rcDrawer(c, edit) {
   $("rc-prev").onclick = () => rcPrint([r || { status: "preview", data: c.data }]);
   if ($("rc-one-gen")) $("rc-one-gen").onclick = async () => { const x = await rcSave([c]); x.err ? fail(x.err) : again("Saved. It's waiting for an instructor's signature."); };
   if ($("rc-one-del")) $("rc-one-del").onclick = async () => { if (!(await askConfirm({ title: "Remove this draft?", text: "The record isn't ready any more. You can generate it again once it is.", ok: "Remove" }))) return; const { error } = await sb.from("e276c_records").delete().eq("id", r.id); error ? fail(error) : again("Draft removed."); };
-  if ($("rc-one-rel")) $("rc-one-rel").onclick = async () => { const on = !rcOut(r); if (await rcRelease([r], on)) again(on ? "Released to CDPH reviewers." : "Taken back."); };
   if ($("rc-one-sign")) $("rc-one-sign").onclick = async () => { const n = await rcSign([c]); if (n) again("Signed and locked."); };
   if ($("rc-one-unlock")) $("rc-one-unlock").onclick = async () => {
     const why = await askText({ title: "Unlock this signed E276C?", text: "It goes back to Pending signature and has to be signed again. The old signature and your reason are kept in its history.", label: "Reason", ok: "Unlock" });
@@ -10405,8 +10392,8 @@ async function start(session) {
 // Local testing only: lets a developer render sample rows without signing in. Writes still need a real session.
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
-if (window.CalaceRoles) CalaceRoles.init({ LC, LH, FD, CG, LG, GR, lhKeyOf, subnav: lcSubnav, wireSubnav: lcWireSubnav, pages: { library: renderLibrary, lprogram: renderLProgram, classrooms: renderClassrooms, classroom: renderClassroom }, sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
-if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, can, menu: lcMenu, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
+if (window.CalaceRoles) CalaceRoles.init({ LC, LH, FD, CG, LG, GR, lhKeyOf, subnav: lcSubnav, wireSubnav: lcWireSubnav, pages: { library: renderLibrary, lprogram: renderLProgram, classrooms: renderClassrooms, classroom: renderClassroom, gclassroom: () => window.CalaceGClassroom && CalaceGClassroom.open() }, sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
+if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, isReviewer, errText, can, menu: lcMenu, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
 if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, rail: () => renderRail(), pageAllowed, roleName: r => lab(ROLES, r) });
 
 let started = false, appStarted = false;
