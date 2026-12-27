@@ -866,7 +866,8 @@ const holdOn = s => !!s.seat_hold_until && s.seat_hold_until >= laToday() && !s.
   && s.seat_hold_for === `${s.clinical_cohort_id || s.cohort_id}|${s.site_id}|${s.program === "in_person" ? "weekday" : s.schedule || "weekday"}`;
 // Paid students in one group, first payer first, and unpaid students with a held seat: { cap, seated: [...], waiting: [...], held: [...] }.
 function grpStats(c, siteId, sched, paid = paidIds(), first = firstPaidAt()) {
-  const group = S.students.filter(x => !x.withdrawn && !x.dropped && !x.clinical_later && (x.clinical_cohort_id || x.cohort_id) === c.id && x.site_id === siteId
+  // In-Person theory is on campus, so a student whose clinicals are with another class fills a seat in both (same as private.cna_group).
+  const group = S.students.filter(x => !x.withdrawn && !x.dropped && !x.clinical_later && ((x.clinical_cohort_id || x.cohort_id) === c.id || (x.program === "in_person" && x.cohort_id === c.id)) && x.site_id === siteId
     && (c.program === "in_person" || x.schedule === sched));
   const here = group.filter(x => paid.has(x.id))
     .sort((a, b) => String(first.get(a.id) || "").localeCompare(String(first.get(b.id) || "")));
@@ -3123,8 +3124,8 @@ function cohortEnrollment(active, paid) {
   const siteById = id => S.sites.find(x => x.id === id) || null;
   const schedOf = (c, s) => c.program === "in_person" ? "in_person" : (s.schedule === "weekday" || s.schedule === "weekend") ? s.schedule : "none";
   const build = c => {
-    // Seats belong to the class where the student does clinicals (Hybrid can be a later class); "not chosen yet" stays with theory.
-    const here = payers.filter(s => s.clinical_later ? s.cohort_id === c.id : (s.clinical_cohort_id || s.cohort_id) === c.id), keys = new Map();
+    // Seats belong to the class where the student does clinicals (Hybrid can be a later class); "not chosen yet" stays with theory, and In-Person fills a seat in both.
+    const here = payers.filter(s => s.clinical_later ? s.cohort_id === c.id : (s.clinical_cohort_id || s.cohort_id) === c.id || (c.program === "in_person" && s.cohort_id === c.id)), keys = new Map();
     const add = (siteId, sched) => { const k = siteId + "|" + sched; if (!keys.has(k)) keys.set(k, { siteId, sched }); };
     if (c.program === "in_person") S.sites.filter(x => x.kind === "in_person").forEach(x => add(x.id, "in_person"));
     else S.cohortSites.filter(cs => cs.cohort_id === c.id && cs.availability && cs.availability !== "off").forEach(cs => {
@@ -9182,7 +9183,7 @@ function siteOptions(program, cohortId, schedule, current) {
 // Clinicals can be with a later class than theory (approved by CDPH, confirmed by the user 2026-12-27; staff only, the registration
 // page still offers the same class). students.cohort_id stays the theory class; clinical_cohort_id / clinical_later say where clinicals are.
 const FLEX_FROM = "2027-01-01";
-const CLIN_IN_PERSON = false;   // In-Person: on once the student and seat server updates for it are live
+const CLIN_IN_PERSON = true;   // In-Person students can be moved too; they keep a seat in their theory class (see grpStats)
 // First and last clinical day of every class and schedule, from the official calendar (class_days): { "24|weekday": { start, end } }.
 function clinSpans(rows) {
   const o = {};
@@ -9214,7 +9215,8 @@ function clinOptions(program, theoryId, sched, current) {
   return [[c.id, label(c, "same class as theory")]].concat(list.map(k => [k.id, label(k, fmtDate(k.start_date) + " class" + ((clinSpan(k.id, program, sched) || {}).end > limit ? ", over 1 year after theory starts" : ""))]), current === "later" ? [["later", "Not chosen yet"]] : []);
 }
 const clinNote = (program, theoryId, clin) => !clin || String(clin) === String(theoryId) ? "" : clin === "later" ? "This student still needs a clinical start date."
-  : `Theory stays with the first class. The end date${program === "hybrid" ? ", clinical sites and final payment due date follow" : " follows"} the clinical dates.`;
+  : program === "hybrid" ? "Theory stays with the first class. The end date, clinical sites and final payment due date follow the clinical dates."
+  : "Theory stays with the first class, and the end date follows the clinical dates. This student fills a seat in both classes.";
 function blankStudent() {
   return { program: S.program, pay_plan: S.program === "in_person" ? "in_person" : "promo_50", first_name: "", last_name: "", schedule: "weekday" };
 }

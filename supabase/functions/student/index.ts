@@ -136,13 +136,13 @@ async function start(req: Request) {
 }
 
 // ---------------------------------------------------------------- the dashboard
-// The student's class days. CNA Hybrid students doing clinicals with a later class (or not chosen yet) see theory days
+// The student's class days. CNA students doing clinicals with a later class (or not chosen yet) see theory days
 // from their own class and clinical days from the clinical class.
 type Day = { day: string; kind: string; label: string | null; detail: string | null };
 async function classDays(s: Record<string, any>, track: string): Promise<{ data: Day[] }> {
   if (!s.cohort_id) return { data: [] };
   const q = async (id: number) => ((await db.from("class_days").select("day, kind, label, detail").eq("cohort_id", id).eq("track", track).order("day")).data ?? []) as Day[];
-  const split = s.program === "hybrid" && (s.clinical_later || (s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id));
+  const split = s.clinical_later || (s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id);
   if (!split) return { data: await q(s.cohort_id) };
   const th = await q(s.cohort_id), last = th.filter(d => d.kind === "theory").map(d => d.day).sort().pop() ?? "";
   const theory = th.filter(d => d.kind === "theory" || d.kind === "makeup" || (d.kind === "hol" && d.day <= last));
