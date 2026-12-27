@@ -3,9 +3,9 @@
 (() => {
 "use strict";
 let C = null, seq = 0;
-const V = { st: null, list: null, more: false, course: null, data: null, tab: "announcements", arch: false, err: "", lay: null };
+const V = { st: null, list: null, more: false, course: null, data: null, tab: "announcements", arch: false, err: "", lay: null, gr: null };   // gr: { data, err, code } of the open class, read when the Grades tab opens
 const $ = id => document.getElementById(id), esc = v => C.esc(v), here = () => C.S.page === "gclassroom";
-const TABS = [["announcements", "Announcements"], ["work", "Classwork"], ["materials", "Materials"]];
+const TABS = [["announcements", "Announcements"], ["work", "Classwork"], ["materials", "Materials"], ["grades", "Grades"]];
 const day = (s, time) => { const d = new Date(s); return !s || isNaN(d) ? "" : d.toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", ...(time ? { hour: "numeric", minute: "2-digit" } : {}) }); };
 const ext = (url, label, cls) => url ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : "";
 // Plain text from Google: escaped first, then web addresses become links.
@@ -21,7 +21,7 @@ async function call(path, body) {
   try { res = await fetch(C.url + path, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + token, apikey: C.key, ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }); }
   catch (e) { throw new Error("Couldn't reach the server. Check your internet and try again."); }
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error || `Google Classroom didn't answer (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(j.error || `Google Classroom didn't answer (${res.status}).`), { code: j.code });
   return j;
 }
 /* ---- Pin, drag and move the cards. One arrangement for all staff (table google_classroom_layout); Google itself isn't changed.
@@ -82,7 +82,7 @@ function wireDrag(w) {
   });
 }
 async function load(what) {   // what: "all" or "course"
-  const n = ++seq; V.err = "";
+  const n = ++seq; V.err = ""; V.gr = null;
   if (what === "all") { V.st = V.list = null; V.course = V.data = null; } else V.data = null;
   render();
   try {
@@ -90,6 +90,38 @@ async function load(what) {   // what: "all" or "course"
     else { const d = await call("course?id=" + encodeURIComponent(V.course)); if (n !== seq) return; V.data = d; }
   } catch (e) { if (n !== seq) return; V.err = e.message; }
   render();
+  if (what === "course" && V.data && V.tab === "grades") loadGrades();
+}
+async function loadGrades() {
+  if (V.gr) return;
+  const mine = V.gr = {}; render();
+  try { mine.data = await call("grades?id=" + encodeURIComponent(V.course)); } catch (e) { mine.err = e.message; mine.code = e.code; }
+  if (V.gr === mine) render();
+}
+// Students down the side, classwork across. Average: of the graded work only, each piece counted the same.
+const pts = n => String(Math.round(n * 100) / 100);
+function gradesView() {
+  const g = V.gr || {};
+  if (g.err) return `<div class="lc-empty"><b>${g.code === "reconnect" ? "Grades need one more Google permission." : "The grades didn't load."}</b><p>${esc(g.code !== "reconnect" ? g.err : C.isAdmin() ? `Connect once more as ${C.account} and tick every Google Classroom box, so strmera can also read the students' names. It stays view only.` : "An admin has to connect Google Classroom one more time.")}</p>
+    ${g.code !== "reconnect" ? `<button type="button" class="ghost" id="gcr-gagain">Try again</button>` : C.isAdmin() ? `<button type="button" class="primary" id="gcr-connect">Connect ${esc(C.account)}</button>` : ""}</div>`;
+  if (!g.data) return `<p class="small-note">Loading grades…</p>`;
+  const d = g.data, name = s => s.last ? `${s.last}, ${s.first}` : s.first || s.full || "No name", now = Date.now();
+  if (!d.students.length || !d.work.length) return `<div class="lc-empty"><b>${d.students.length ? "No classwork in this class yet." : "No students have joined this class."}</b></div>`;
+  const students = [...d.students].sort((a, b) => name(a).localeCompare(name(b), "en", { sensitivity: "base" }));
+  const by = new Map(); d.work.forEach(x => by.set(x.topic, [...(by.get(x.topic) || []), x]));
+  const work = inOrder([...by], t => t[0]).flatMap(([, xs]) => inOrder(xs, x => x.title));
+  const cell = (s, x) => {
+    const c = (d.cells[s.id] || {})[x.id], t = (cls, txt, tip) => `<td class="gr-c ${cls}" title="${esc(`${x.title}: ${tip}`)}">${txt}</td>`;
+    if (!c) return t("na", "·", "not assigned to this student");
+    if (c.grade != null) return t("", `${pts(c.grade)}${x.points ? `<small>/${pts(x.points)}</small>` : ""}${c.draft ? "<sup>*</sup>" : ""}`, (c.draft ? "graded, not returned to the student yet" : "graded") + (c.late ? ", handed in late" : ""));
+    if (c.done) return t("open", "Turned in", "turned in, no grade in Google Classroom" + (c.late ? ", late" : ""));
+    return x.due && new Date(x.due) < now ? t("miss", "Missing", "past due, not turned in") : t("open", "–", "not turned in yet");
+  };
+  const avg = s => { const l = work.map(x => ({ c: (d.cells[s.id] || {})[x.id], x })).filter(o => o.c && o.c.grade != null && o.x.points > 0); return `<td class="gr-c"><b>${l.length ? Math.round(l.reduce((t, o) => t + o.c.grade / o.x.points, 0) / l.length * 100) + "%" : "–"}</b><small class="gcr-of">${l.length} of ${work.length}</small></td>`; };
+  return `<p class="small-note">${students.length} ${students.length === 1 ? "student" : "students"}. Average counts graded work only; the small number is how many are graded. <b>Turned in</b> means Google Classroom has no grade yet. * means the grade isn't returned to the student yet.</p>
+    ${d.more ? `<p class="small-note">This is a very big class, so some grades may be left out. Open it in Google Classroom for all of them.</p>` : ""}
+    <div class="ov-tablewrap gr-scroll gcr-grades"><table class="gr-grid"><thead><tr><th class="gr-name" scope="col">Student</th><th scope="col">Average</th>${work.map(x => `<th scope="col" title="${esc(x.title)}">${esc(x.title)}</th>`).join("")}</tr></thead>
+    <tbody>${students.map(s => `<tr><th class="gr-name" scope="row">${esc(name(s))}</th>${avg(s)}${work.map(x => cell(s, x)).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
 function connectBox(again) {
@@ -112,8 +144,8 @@ function courseView() {
   return `<button type="button" class="ghost lc-back" id="gcr-back">‹ All classes</button>
     <header class="lc-hero" style="--c:#117361"><div><span class="lc-kicker">${c.archived ? "Archived class" : "Google Classroom"}</span><h2>${esc(c.name)}</h2>${c.section || c.room ? `<p>${esc([c.section, c.room].filter(Boolean).join(" · "))}</p>` : ""}</div>
       ${ext(c.url, "Open in Google Classroom", "lc-gc")}</header>
-    <div class="tabs lc-tabs" role="group" aria-label="Show">${TABS.map(([k, l]) => `<button type="button" data-gcrt="${k}" aria-pressed="${V.tab === k}">${l}${d ? ` <small>${d[k].length}</small>` : ""}</button>`).join("")}</div>
-    ${d ? `${d.more ? `<p class="small-note">This is a big class, so only the newest items are shown. Open it in Google Classroom for the rest.</p>` : ""}<div class="gcr-list">${items(d[V.tab])}</div>` : V.err ? "" : `<p class="small-note">Loading…</p>`}`;
+    <div class="tabs lc-tabs" role="group" aria-label="Show">${TABS.map(([k, l]) => `<button type="button" data-gcrt="${k}" aria-pressed="${V.tab === k}">${l}${d && d[k] ? ` <small>${d[k].length}</small>` : ""}</button>`).join("")}</div>
+    ${V.tab === "grades" && d ? gradesView() : d ? `${d.more ? `<p class="small-note">This is a big class, so only the newest items are shown. Open it in Google Classroom for the rest.</p>` : ""}<div class="gcr-list">${items(d[V.tab])}</div>` : V.err ? "" : `<p class="small-note">Loading…</p>`}`;
 }
 function listView() {
   const shown = V.list.filter(c => c.archived === V.arch), a = arrange(shown, V.lay), edit = canArrange();
@@ -139,7 +171,8 @@ function render() {
   C.wireSubnav(w);
   const on = (id, f) => { if ($(id)) $(id).onclick = f; }, again = () => load(V.course && V.list ? "course" : "all");
   on("gcr-again", again); on("gcr-refresh", again);
-  on("gcr-back", () => { seq++; V.course = V.data = null; V.err = ""; render(); });
+  on("gcr-back", () => { seq++; V.course = V.data = V.gr = null; V.err = ""; render(); });
+  on("gcr-gagain", () => { V.gr = null; loadGrades(); });
   on("gcr-connect", async () => { const b = $("gcr-connect"); b.disabled = true; try { location.assign((await call("connect-url", { return_to: location.origin + location.pathname })).url); } catch (e) { b.disabled = false; C.toast(e.message); } });
   on("gcr-off", async () => {
     if (!(await C.askConfirm({ title: "Disconnect Google Classroom?", text: "Staff won't see its classes in strmera until an admin connects it again. Nothing in Google Classroom changes.", ok: "Disconnect" }))) return;
@@ -149,7 +182,7 @@ function render() {
   w.querySelectorAll("[data-gcrm]").forEach(b => b.onclick = () => cardMenu(b));
   wireDrag(w);
   w.querySelectorAll("[data-gcro]").forEach(b => b.onclick = () => { V.course = b.dataset.gcro; V.tab = "announcements"; load("course"); });
-  w.querySelectorAll("[data-gcrt]").forEach(b => b.onclick = () => { V.tab = b.dataset.gcrt; render(); });
+  w.querySelectorAll("[data-gcrt]").forEach(b => b.onclick = () => { V.tab = b.dataset.gcrt; render(); if (V.tab === "grades" && V.data) loadGrades(); });
   w.querySelectorAll("[data-gcra]").forEach(b => b.onclick = () => { V.arch = b.dataset.gcra === "true"; render(); });
 }
 window.CalaceGClassroom = {

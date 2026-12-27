@@ -8,6 +8,7 @@
 //   POST disconnect    admin      Forget the connection (and revoke it at Google)
 //   GET  courses       LMS staff  The account's active and archived classes
 //   GET  course?id=    LMS staff  One class: announcements, classwork and materials
+//   GET  grades?id=    LMS staff  One class: every student's grade or status on every piece of classwork. Read live, never saved here.
 //
 // Deploy with JWT verification OFF (each route checks the staff sign-in itself).
 // Secrets (already set for the drive function): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
@@ -21,7 +22,7 @@ const RETURN_URLS = ["https://www.calace.one/", "https://strmera.calacenursingac
 const ALLOWED_ORIGINS = ["https://www.calace.one", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
 const G = "https://www.googleapis.com/auth/";
 const SCOPES = ["classroom.courses.readonly", "classroom.announcements.readonly", "classroom.courseworkmaterials.readonly",
-  "classroom.coursework.students.readonly", "classroom.topics.readonly"].map(s => G + s);
+  "classroom.coursework.students.readonly", "classroom.topics.readonly", "classroom.rosters.readonly"].map(s => G + s);
 // Google has two names for "View course work and grades for students" and can answer with the other one (same consent text).
 const ALSO: Record<string, string> = { [G + "classroom.coursework.students.readonly"]: G + "classroom.student-submissions.students.readonly" };
 const API = "https://classroom.googleapis.com/v1/";
@@ -31,7 +32,8 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  code?: string;
+  constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code; }
 }
 function corsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get("origin") ?? "";
@@ -86,9 +88,9 @@ async function googleToken(): Promise<string> {
   return cached.value;
 }
 type Any = Record<string, any>;
-async function list(token: string, path: string, key: string, params: Record<string, string> = {}): Promise<{ items: Any[]; more: boolean }> {
+async function list(token: string, path: string, key: string, params: Record<string, string> = {}, pages = MAX_PAGES): Promise<{ items: Any[]; more: boolean }> {
   const items: Any[] = []; let next = "";
-  for (let i = 0; i < MAX_PAGES; i++) {
+  for (let i = 0; i < pages; i++) {
     const q = new URLSearchParams({ ...params, pageSize: String(PAGE), ...(next ? { pageToken: next } : {}) });
     const r = await fetch(`${API}${path}?${q}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
     const j = await r.json().catch(() => ({}));
@@ -98,6 +100,7 @@ async function list(token: string, path: string, key: string, params: Record<str
       if (r.status === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(msg + JSON.stringify(j?.error?.details ?? ""))) throw new HttpError(409, "The Google Classroom API isn't turned on in the school's Google Cloud project yet.");
       if (r.status === 404) throw new HttpError(404, "That class isn't in Google Classroom any more.");
       if (r.status === 401) { cached = null; throw new HttpError(409, "The Google Classroom connection has ended. An admin needs to connect it again."); }
+      if (r.status === 403 && /SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(msg + JSON.stringify(j?.error?.details ?? ""))) throw new HttpError(403, "This needs one more Google permission. An admin has to connect Google Classroom one more time.", "reconnect");
       if (r.status === 403) throw new HttpError(403, "Google didn't allow this. An admin may need to connect again and tick every box.");
       if (r.status === 429) throw new HttpError(429, "Google is busy. Try again in a minute.");
       throw new HttpError(502, `Google Classroom didn't answer (${r.status}). Try again.`);
@@ -185,6 +188,8 @@ async function courses(req: Request) {
   return json(req, { more, courses: items.filter(c => c.courseState === "ACTIVE" || c.courseState === "ARCHIVED").map(c => ({
     id: String(c.id), name: String(c.name ?? "Untitled class"), section: c.section ?? "", room: c.room ?? "", archived: c.courseState === "ARCHIVED", url: https(c.alternateLink), updated: c.updateTime ?? null })) });
 }
+// Google gives due times in UTC.
+const dueOf = (x: Any) => x.dueDate?.year ? new Date(Date.UTC(x.dueDate.year, x.dueDate.month - 1, x.dueDate.day, x.dueTime?.hours ?? 0, x.dueTime?.minutes ?? 0)).toISOString() : null;
 async function course(req: Request) {
   await requireStaff(req);
   const id = new URL(req.url).searchParams.get("id") ?? "";
@@ -197,8 +202,29 @@ async function course(req: Request) {
   return json(req, { more: ann.more || work.more || mats.more || topics.more,
     announcements: ann.items.map(base),
     work: work.items.map(x => ({ ...base(x), title: x.title ?? "Untitled", topic: topic.get(x.topicId) ?? "", points: x.maxPoints ?? null, kind: x.workType === "ASSIGNMENT" ? "Assignment" : "Question",
-      due: x.dueDate?.year ? new Date(Date.UTC(x.dueDate.year, x.dueDate.month - 1, x.dueDate.day, x.dueTime?.hours ?? 0, x.dueTime?.minutes ?? 0)).toISOString() : null })),   // Google gives due times in UTC
+      due: dueOf(x) })),
     materials: mats.items.map(x => ({ ...base(x), title: x.title ?? "Untitled", topic: topic.get(x.topicId) ?? "" })) });
+}
+async function grades(req: Request) {
+  await requireStaff(req);
+  const id = new URL(req.url).searchParams.get("id") ?? "";
+  if (!/^\d{1,30}$/.test(id)) throw new HttpError(400, "Choose a class first.");
+  const t = await googleToken(), p = `courses/${id}/`;
+  const [people, work, subs, topics] = await Promise.all([
+    list(t, p + "students", "students", { fields: "nextPageToken,students(userId,profile/name)" }),
+    list(t, p + "courseWork", "courseWork", { fields: "nextPageToken,courseWork(id,title,topicId,maxPoints,dueDate,dueTime)" }),
+    list(t, p + "courseWork/-/studentSubmissions", "studentSubmissions", { fields: "nextPageToken,studentSubmissions(userId,courseWorkId,state,late,assignedGrade,draftGrade)" }, 60),
+    list(t, p + "topics", "topic")]);
+  const topic = new Map(topics.items.map(x => [x.topicId, x.name])), cells: Record<string, Record<string, unknown>> = {};
+  for (const s of people.items) cells[s.userId] = {};   // only students in the class now
+  for (const x of subs.items) {
+    if (!cells[x.userId]) continue;
+    const g = x.assignedGrade ?? x.draftGrade ?? null;
+    cells[x.userId][x.courseWorkId] = { grade: g, draft: g !== null && x.assignedGrade == null, done: x.state === "TURNED_IN" || x.state === "RETURNED", late: x.late === true };
+  }
+  return json(req, { more: people.more || work.more || subs.more,
+    students: people.items.map(s => ({ id: String(s.userId), first: String(s.profile?.name?.givenName ?? ""), last: String(s.profile?.name?.familyName ?? ""), full: String(s.profile?.name?.fullName ?? "") })),
+    work: work.items.map(x => ({ id: String(x.id), title: String(x.title ?? "Untitled"), topic: topic.get(x.topicId) ?? "", points: x.maxPoints ?? null, due: dueOf(x) })), cells });
 }
 
 Deno.serve(async (req) => {
@@ -208,12 +234,13 @@ Deno.serve(async (req) => {
     if (m === "GET status") return await status(req);
     if (m === "GET courses") return await courses(req);
     if (m === "GET course") return await course(req);
+    if (m === "GET grades") return await grades(req);
     if (m === "POST connect-url") return await connectUrl(req);
     if (m === "POST exchange") return await exchange(req);
     if (m === "POST disconnect") return await disconnect(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {
-    if (e instanceof HttpError) return json(req, { error: e.message }, e.status);
+    if (e instanceof HttpError) return json(req, { error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
     console.error(e instanceof Error ? e.name + ": " + e.message : e);
     const slow = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
     return json(req, { error: slow ? "Google took too long to answer. Try again." : "Something went wrong. Try again." }, slow ? 504 : 500);
