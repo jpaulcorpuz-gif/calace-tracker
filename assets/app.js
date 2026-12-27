@@ -444,7 +444,8 @@ async function loadAll() {
     sb.from("classrooms").select("*"),
     sb.from("program_classes").select("*").order("day"),
     sb.from("calendar_changes").select("*").eq("status", "pending").order("id"),
-    sb.from("activity_log").select("*").eq("action", "Field changed").in("field", NT_FIELDS).gte("at", new Date(Date.now() - 30 * 864e5).toISOString()).order("at", { ascending: false }).limit(500)
+    sb.from("activity_log").select("*").eq("action", "Field changed").in("field", NT_FIELDS).gte("at", new Date(Date.now() - 30 * 864e5).toISOString()).order("at", { ascending: false }).limit(500),
+    pagedRows(() => sb.from("class_days").select("cohort_id, track, day").eq("kind", "clin").order("cohort_id").order("track").order("day"))
   ]);
   const bad = res.find(r => r.error); if (bad) throw bad.error;
   [S.students, S.payAll, S.cohorts, S.sites, S.cohortSites] = res.slice(0, 5).map(r => r.data); syncPays();
@@ -457,6 +458,7 @@ async function loadAll() {
   S.progClasses = res[11].data;
   S.calChanges = res[12].data;
   S.ntLog = res[13].data;   // RNA / HHA / CEU payments for the $ notifications
+  S.clinDays = clinSpans(res[14].data);
   S.seatReqs = []; await loadSeatReqs();
   let seen = null; try { seen = localStorage.getItem("calace.seenLog"); } catch (e) {}
   S.seenLogId = seen ? +seen : maxLogId();   // first visit: nothing counts as new
@@ -912,7 +914,7 @@ function seatAsk(s, ch) {
 }
 async function seatApply(s, ch, pick) {   // a staff choice: move the student and keep a confirmed record of it
   const patch = pick.kind === "waitlist" ? { waitlist: true } : pick.kind === "site" ? { site_id: pick.site }
-    : (() => { const k = S.cohorts.find(x => x.id === pick.cohort); return { cohort_id: k.id, clinical_cohort_id: s.clinical_cohort_id ? k.id : null, site_id: pick.site, end_date: ch.g.sched === "weekend" ? (k.weekend_end || k.weekday_end) : (k.weekday_end || k.weekend_end) }; })();
+    : (() => { const k = S.cohorts.find(x => x.id === pick.cohort); return { ...(clinSplit(s) ? {} : { cohort_id: k.id }), clinical_cohort_id: s.clinical_cohort_id ? k.id : null, site_id: pick.site, end_date: ch.g.sched === "weekend" ? (k.weekend_end || k.weekday_end) : (k.weekday_end || k.weekend_end) }; })();
   await updateStudent(s.id, patch);
   const row = { student_id: s.id, kind: pick.kind, from_cohort_id: ch.g.c.id, from_site_id: ch.g.site, schedule: ch.g.sched, to_cohort_id: pick.kind === "class" ? pick.cohort : ch.g.c.id,
     to_site_id: pick.kind === "waitlist" ? ch.g.site : pick.site, status: "confirmed", source: "staff", decided_by: S.me.email, decided_at: new Date().toISOString() };
@@ -7095,7 +7097,9 @@ async function renderAttendance() {
   if (!ATTN.kind) { const td = ATTN.days.find(d => d.day === ISO_TODAY); ATTN.kind = td ? grpOf(td.kind) : "theory"; }
   if (!kindTabs.some(([g]) => g === ATTN.kind)) ATTN.kind = "theory";
   const cols = ATTN.days.filter(d => grpOf(d.kind) === ATTN.kind);
-  const roster = S.students.filter(s => s.cohort_id === ATTN.cohort && attTrackOf(s) === ATTN.track && !s.dropped && !s.withdrawn && paid.has(s.id))
+  // Clinical days list the students whose clinicals are with this class, theory days its theory students, make-up days both.
+  const inClass = s => (ATTN.kind !== "clin" && s.cohort_id === ATTN.cohort) || ((ATTN.kind === "clin" || ATTN.kind === "makeup") && !s.clinical_later && (s.clinical_cohort_id || s.cohort_id) === ATTN.cohort);
+  const roster = S.students.filter(s => inClass(s) && attTrackOf(s) === ATTN.track && !s.dropped && !s.withdrawn && paid.has(s.id))
     .sort((a, b) => (!siteName(a)) - (!siteName(b)) || siteName(a).localeCompare(siteName(b)) || a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name));
   // Opened from a classroom's Zoom card: only that clinical group, until "Show all" or another class is picked.
   const only = ATTN.site && roster.some(s => s.site_id === ATTN.site) ? ATTN.site : null;
@@ -9175,28 +9179,42 @@ function siteOptions(program, cohortId, schedule, current) {
   if (cur && !list.includes(cur)) list = list.concat(cur);
   return [["", list.length ? "Choose a site" : "No site open for this start date and schedule"]].concat(list.map(x => [x.id, x.short_name + (x.city ? ", " + x.city : "")]));
 }
-// CNA Hybrid from the January 2027 classes on: clinicals can be with a later class (finished within 1 year of the theory
-// start) or chosen later. students.cohort_id stays the theory class; clinical_cohort_id / clinical_later say where clinicals are.
+// Clinicals can be with a later class than theory (approved by CDPH, confirmed by the user 2026-12-27; staff only, the registration
+// page still offers the same class). students.cohort_id stays the theory class; clinical_cohort_id / clinical_later say where clinicals are.
 const FLEX_FROM = "2027-01-01";
-// End date shown in the profile: the student's own saved end date while the class and schedule are unchanged, otherwise the class's end.
-function formEnd(s, cohortId, sched) {
-  if (s.end_date && cohortId === s.cohort_id && sched === (s.schedule || "weekday")) return fmtDate(s.end_date);
-  const c = S.cohorts.find(x => x.id === cohortId); if (!c) return "—";
+const CLIN_IN_PERSON = false;   // In-Person: on once the student and seat server updates for it are live
+// First and last clinical day of every class and schedule, from the official calendar (class_days): { "24|weekday": { start, end } }.
+function clinSpans(rows) {
+  const o = {};
+  (rows || []).forEach(d => { const k = d.cohort_id + "|" + d.track, x = o[k] || (o[k] = { start: d.day, end: d.day }); if (d.day < x.start) x.start = d.day; if (d.day > x.end) x.end = d.day; });
+  return o;
+}
+const clinSpan = (id, program, sched) => (S.clinDays || {})[id + "|" + (program === "in_person" ? "in_person" : sched === "weekend" ? "weekend" : "weekday")];
+// End date shown in the profile: the student's own saved end date while the class and schedule are unchanged, otherwise the clinical class's end.
+function formEnd(s, cohortId, sched, clin) {
+  if (clin === "later") return "Clinicals not chosen yet";
+  const id = +clin || cohortId;
+  if (s.end_date && cohortId === s.cohort_id && String(id) === clinVal(s) && sched === (s.schedule || "weekday")) return fmtDate(s.end_date);
+  const c = S.cohorts.find(x => x.id === id); if (!c) return "—";
   const e = (sched === "weekend" && c.weekend_end) || c.weekday_end || "";
   return e ? fmtDate(e) : "To be confirmed";
 }
 function clinOf(s) { return s.clinical_later ? null : S.cohorts.find(c => c.id === (s.clinical_cohort_id || s.cohort_id)) || null; }
-function clinSplit(s) { return s.program === "hybrid" && (s.clinical_later || (!!s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id)); }
+function clinSplit(s) { return !!s.clinical_later || (!!s.clinical_cohort_id && s.clinical_cohort_id !== s.cohort_id); }
 function clinVal(s) { return s.clinical_later ? "later" : String(s.clinical_cohort_id || s.cohort_id || ""); }
-function clinOptions(theoryId, sched, current) {
+const clinShown = (program, split) => program === "hybrid" || (program === "in_person" && (CLIN_IN_PERSON || split));
+// The clinical start dates staff can pick: the student's own class, then every later class whose clinicals haven't started yet.
+function clinOptions(program, theoryId, sched, current) {
   const c = S.cohorts.find(x => String(x.id) === String(theoryId));
-  if (!c) return [["", "Choose a theory start date first"]];
-  const limit = String(+c.start_date.slice(0, 4) + 1) + c.start_date.slice(4);
-  // Split clinicals are not CDPH-approved (off since 2026-12-13): only the same class is offered. A student already set
-  // to another class keeps that choice in the list so saving the form doesn't change it silently.
-  const list = S.cohorts.filter(k => k.program === "hybrid" && k.id !== c.id && String(k.id) === String(current));
-  return [[c.id, `Same class (${fmtDate(c.start_date)})`]].concat(list.map(k => [k.id, `With the ${fmtDate(k.start_date)} class (not approved, change to Same class)`]), current === "later" ? [["later", "Not chosen yet"]] : []);
+  if (!c) return [["", "Choose a start date first"]];
+  const limit = String(+c.start_date.slice(0, 4) + 1) + c.start_date.slice(4), open = program === "hybrid" || CLIN_IN_PERSON;
+  const label = (k, tail) => { const x = clinSpan(k.id, program, sched); return (x ? `${fmtDate(x.start)} to ${fmtDate(x.end)}` : "Dates to be confirmed") + ` (${tail})`; };
+  const list = S.cohorts.filter(k => { const x = clinSpan(k.id, program, sched); return k.program === program && k.id !== c.id && (String(k.id) === String(current) || (open && !k.archived && k.start_date > c.start_date && x && x.start >= laToday())); })
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+  return [[c.id, label(c, "same class as theory")]].concat(list.map(k => [k.id, label(k, fmtDate(k.start_date) + " class" + ((clinSpan(k.id, program, sched) || {}).end > limit ? ", over 1 year after theory starts" : ""))]), current === "later" ? [["later", "Not chosen yet"]] : []);
 }
+const clinNote = (program, theoryId, clin) => !clin || String(clin) === String(theoryId) ? "" : clin === "later" ? "This student still needs a clinical start date."
+  : `Theory stays with the first class. The end date${program === "hybrid" ? ", clinical sites and final payment due date follow" : " follows"} the clinical dates.`;
 function blankStudent() {
   return { program: S.program, pay_plan: S.program === "in_person" ? "in_person" : "promo_50", first_name: "", last_name: "", schedule: "weekday" };
 }
@@ -9236,8 +9254,9 @@ function openDrawer(id, focus) {
         ${sel("f-plan", "Pay plan", s.pay_plan, planOptions())}
         ${sel("c-cohort", s.program === "hybrid" ? "Theory start date" : "Start date", s.cohort_id || "", [["", "Choose a start date"]].concat(cohortOptions(s.program, s.cohort_id)))}
         ${sel("c-sched", "Schedule", s.schedule || "weekday", [["weekday", "Weekday"], ["weekend", "Weekend"]])}
-        <div class="f"><span class="lbl-ro">End date</span><span class="ro" id="c-end">${esc(formEnd(s, s.cohort_id, s.schedule || "weekday"))}</span></div>
-        ${sel("c-clin", "Clinicals", clinVal(s), clinOptions(s.cohort_id, s.schedule || "weekday", clinVal(s)), "w")}
+        <div class="f"><span class="lbl-ro">End date</span><span class="ro" id="c-end">${esc(formEnd(s, s.cohort_id, s.schedule || "weekday", clinVal(s)))}</span></div>
+        ${sel("c-clin", "Clinical start date", clinVal(s), clinOptions(s.program, s.cohort_id, s.schedule || "weekday", clinVal(s)), "w")}
+        <p class="small-note w" id="c-clin-note" style="margin:0" aria-live="polite"></p>
         ${sel("f-site", "Clinical site", s.site_id || "", s.clinical_later ? [["", "Not chosen yet"]] : siteOptions(s.program, (clinOf(s) || {}).id || s.cohort_id, s.schedule, s.site_id), "w")}
       </div>
       <div class="checks" style="margin-top:10px">${chk("f-orientation", "Attended orientation", s.orientation)}${chk("f-waitlist", "On the waitlist", s.waitlist)}${chk("f-withdrawn", "Withdrawn (locks portal)", s.withdrawn)}${chk("f-dropped", "Dropped (locks portal)", s.dropped)}</div>${isNew ? "" : `<div id="seat-box">${seatBox(s)}</div>`}</section>
@@ -9268,24 +9287,32 @@ function openDrawer(id, focus) {
       <span class="err" id="save-err" hidden></span>
     </div>
   </div>`;
-  // Hybrid: clinicals are with the same class (later classes are off: not CDPH-approved). Old choices stay visible until changed.
+  // Clinicals follow the start date until staff pick a later class's clinical dates.
+  let clinTheory = String(s.cohort_id || "");
   const refreshClin = () => {
-    const box = $("c-clin"), hy = $("f-program").value === "hybrid", cur = box.value;
-    box.closest(".f").hidden = !hy;
-    $("c-cohort").previousElementSibling.textContent = "Start date";
-    if (!hy) return;
-    const opts = clinOptions($("c-cohort").value, $("c-sched").value, cur);
+    const box = $("c-clin"), prog = $("f-program").value, theory = $("c-cohort").value, was = box.value, startOf = id => (S.cohorts.find(x => String(x.id) === String(id)) || {}).start_date || "";
+    // a new theory date takes the clinicals along unless they're with a class that still starts later
+    const cur = was === clinTheory || (theory !== clinTheory && was !== "later" && startOf(was) <= startOf(theory)) ? theory : was;
+    clinTheory = theory;
+    $("c-cohort").previousElementSibling.textContent = prog === "hybrid" ? "Theory start date" : "Start date";
+    const opts = clinOptions(prog, theory, $("c-sched").value, cur);
     const keep = opts.some(([v]) => String(v) === cur) ? cur : String(opts[0][0]);
     box.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === keep ? " selected" : ""}>${esc(l)}</option>`).join("");
+    clinShow();
+  };
+  const clinShow = () => {
+    const prog = $("f-program").value, theory = $("c-cohort").value, v = $("c-clin").value, note = clinNote(prog, theory, v);
+    $("c-clin").closest(".f").hidden = !clinShown(prog, !!v && v !== theory);
+    $("c-clin-note").textContent = note; $("c-clin-note").hidden = !note;
   };
   const refreshSites = () => {
     refreshClin();
-    $("c-end").textContent = formEnd(s, +$("c-cohort").value || null, $("c-sched").value);
-    const prog = $("f-program").value, cur = $("f-site").value, cv = prog === "hybrid" ? $("c-clin").value : "";
+    const cv = $("c-clin").value, prog = $("f-program").value, cur = $("f-site").value;
+    $("c-end").textContent = formEnd(s, +$("c-cohort").value || null, $("c-sched").value, cv);
     const opts = cv === "later" ? [["", "Not chosen yet"]] : siteOptions(prog, cv || $("c-cohort").value, $("c-sched").value, cur);
     $("f-site").outerHTML = `<select id="f-site">${opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   };
-  $("c-clin").closest(".f").hidden = s.program !== "hybrid";
+  clinShow();
   $("c-clin").addEventListener("change", refreshSites);
   $("f-program").addEventListener("change", e => {
     const prog = e.target.value;
@@ -9992,8 +10019,8 @@ function readForm() {
   if ($("r-covid_vaccine")) o.covid_vaccine = c("r-covid_vaccine");
   const co = S.cohorts.find(x => x.id === o.cohort_id);
   // Hybrid clinicals: students from before (no clinical class saved) keep "same class" as empty, so nothing changes for them.
-  const prev = draftId ? S.students.find(x => x.id === draftId) : null, cv = o.program === "hybrid" && $("c-clin") ? $("c-clin").value : "";
-  if (o.program !== "hybrid") { o.clinical_cohort_id = null; o.clinical_later = false; }
+  const prev = draftId ? S.students.find(x => x.id === draftId) : null, cv = $("c-clin") ? $("c-clin").value : "";
+  if (o.program !== "hybrid") { o.clinical_cohort_id = o.program === "in_person" && +cv && +cv !== o.cohort_id ? +cv : null; o.clinical_later = false; }
   else if (cv === "later") { o.clinical_cohort_id = null; o.clinical_later = true; }
   else {
     const id = cv ? +cv : o.cohort_id, oldStyle = prev ? !prev.clinical_cohort_id && !prev.clinical_later : !co || co.start_date < FLEX_FROM;
