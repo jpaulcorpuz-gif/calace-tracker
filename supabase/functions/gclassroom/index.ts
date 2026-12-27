@@ -22,6 +22,8 @@ const ALLOWED_ORIGINS = ["https://www.calace.one", "https://strmera.calacenursin
 const G = "https://www.googleapis.com/auth/";
 const SCOPES = ["classroom.courses.readonly", "classroom.announcements.readonly", "classroom.courseworkmaterials.readonly",
   "classroom.coursework.students.readonly", "classroom.topics.readonly"].map(s => G + s);
+// Google has two names for "View course work and grades for students" and can answer with the other one (same consent text).
+const ALSO: Record<string, string> = { [G + "classroom.coursework.students.readonly"]: G + "classroom.student-submissions.students.readonly" };
 const API = "https://classroom.googleapis.com/v1/";
 const PAGE = 100, MAX_PAGES = 5;   // up to 500 of each kind per class
 
@@ -153,7 +155,11 @@ async function exchange(req: Request) {
   try { const p = JSON.parse(atob(tok.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); if (p.email_verified) account = String(p.email ?? "").toLowerCase(); } catch { /* checked below */ }
   if (account !== ACCOUNT) throw new HttpError(400, `That was ${account || "another Google account"}. Click Connect again and choose ${ACCOUNT}.`);
   const granted = String(tok.scope ?? "").split(" ");
-  if (SCOPES.some(s => !granted.includes(s))) throw new HttpError(400, "Some permissions weren't ticked. Click Connect again and tick every Google Classroom box.");
+  const missing = SCOPES.filter(s => !granted.includes(s) && !granted.includes(ALSO[s])).map(s => s.slice(G.length));
+  if (missing.length) {
+    console.error("exchange: missing", missing.join(" "), "| granted", granted.map(s => s.replace(G, "")).join(" "));   // permission names only
+    throw new HttpError(400, `Google didn't include every permission (missing: ${missing.join(", ")}). Click Connect again and tick every Google Classroom box.`);
+  }
   if (!tok.refresh_token) throw new HttpError(502, "Google didn't grant lasting access. Click Connect again.");
   const { error } = await admin.from("google_classroom_connection").upsert({ id: 1, refresh_token: tok.refresh_token, account_email: account, connected_by: email, connected_at: new Date().toISOString() });
   if (error) throw new HttpError(500, "Couldn't save the connection.");
