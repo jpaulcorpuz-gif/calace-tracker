@@ -1607,6 +1607,9 @@ const PAY_FIELDS = [["installment", "Installment (for example Registration)"], [
       return !R.enabled || R.email === false ? "Not sending: payment reminder emails are off in Billing settings" : !d.length ? "Not sending: no days are chosen for this in Billing settings" : d[0] === 0 ? "" : "Sent " + d.map(o => Math.abs(o)).join(" and ") + (d[0] < 0 ? " days before" : " days after"); } };
 });
 const PROFILE_EMAILS = [["packet", "Packet"], ["welcome_letter", "Welcome Letter"]];   // buttons in the student profile
+// The template behind a profile button. CNA In-Person has its own Welcome Letter email; the Hybrid one never goes out in its place.
+const PROFILE_TPLS = [["packet", "Packet"], ["welcome_letter", "Welcome Letter (Hybrid)"], ["welcome_letter_in_person", "Welcome Letter (In-Person)"]];
+const profileTpl = (key, program) => tplByKey(key === "welcome_letter" && program === "in_person" ? "welcome_letter_in_person" : key);
 const AUTO_ORDER = ["followup_1", "followup_2", "followup_3", "welcome", "start_reminder", "missing_reqs", "cert_283b", "new_copy", "pay_reminder_before", "pay_reminder_today", "pay_reminder_past"];
 const EMAIL_FIELDS = [["first_name", "First name"], ["last_name", "Last name"], ["program", "Program"], ["start_date", "Start date"], ["schedule", "Weekday/weekend"],
   ["site", "Clinical site"], ["registration", "Registration fee"], ["balance", "Balance owed"], ["missing_requirements", "Missing requirements"], ["email", "Student email"], ["phone", "Student phone"], ["staff_name", "Your name"],
@@ -1633,6 +1636,8 @@ function docsDue(program, start) {
   const ip = program === "in_person"; if (!start) return ip ? "the 2nd day of class" : "6 days after your start date";
   return new Date(new Date(start + "T12:00:00Z").getTime() + (ip ? 1 : 6) * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" });
 }
+// The one program a template is for, or "" for both.
+const tplProgram = t => !t ? "" : t.auto_key === "welcome_letter_in_person" ? "in_person" : t.auto_key === "welcome_letter" ? "hybrid" : (t.auto_rule || {}).program || "";
 // The student a template preview or test email is filled in with. A template for one program gets a student of that
 // program, so {docs_due} and the like show what its students really get.
 function sampleStudent(program) {
@@ -2175,7 +2180,7 @@ function openComposer(o) {
   if ($("m-test")) $("m-test").onclick = async () => {
     const err = $("m-err"), b = $("m-test");
     const tid = ($("m-tpl") && $("m-tpl").value) || o.templateId, tpl = (S.templates || []).find(x => String(x.id) === String(tid));
-    const sample = one || ((o.people || []).map(p => p.student).find(Boolean)) || sampleStudent(tpl && tpl.auto_rule && tpl.auto_rule.program);
+    const sample = one || ((o.people || []).map(p => p.student).find(Boolean)) || sampleStudent(tplProgram(tpl));
     const subject = $("m-subject").value.trim(); if (!subject) { err.hidden = false; err.textContent = "Add a subject."; return; }
     b.disabled = true; b.textContent = "Sending test…"; err.hidden = true;
     try {
@@ -2284,7 +2289,7 @@ function renderTemplates() {
     </div></section>
     <section class="ov-sec"><h2>Student profile emails</h2>
       <p class="small-note">Sent with the buttons in a student's profile. Staff see the email filled in for that student before sending.</p>
-      <div class="tpl-list">${PROFILE_EMAILS.map(([k, l]) => { const t = tplByKey(k); if (!t) return "";
+      <div class="tpl-list">${PROFILE_TPLS.map(([k, l]) => { const t = tplByKey(k); if (!t) return "";
         const blank = !String(t.body_html || "").replace(/<[^>]+>/g, "").trim();
         return `<div class="tpl-row"><div class="tpl-main"><b>${esc(l)}</b><span class="tpl-subj">${esc(t.subject || "(no subject yet)")}</span>${blank ? `<span class="small-note warn-inline">Not written yet</span>` : ""}</div>
           <div class="tpl-side"><button class="ghost" type="button" data-topen="${t.id}">${edit ? (blank ? "Write it" : "Edit") : "View"}</button></div></div>`; }).join("")}</div>
@@ -2378,7 +2383,7 @@ function openTemplate(id, opts) {
   if (rule) { const sum = () => { $("r-sum").innerHTML = "<b>Sends:</b> " + esc(ruleText(readRule())); }; sum(); ["r-days", "r-event", "r-aud", "r-prog", "r-missing"].forEach(i => { $(i).addEventListener("input", sum); $(i).addEventListener("change", sum); }); }
   if (!edit) $("tf").querySelectorAll("input,textarea,select,button,[contenteditable]").forEach(x => { x.disabled = true; if (x.isContentEditable) x.contentEditable = "false"; });
   const preview = () => {
-    const prog = rule ? $("r-prog").value : "", sample = sampleStudent(prog);
+    const prog = rule ? $("r-prog").value : tplProgram(t), sample = sampleStudent(prog);
     $("t-prev-who").textContent = prog ? `with a sample ${lab(PROGRAMS, prog)} student` : "with a sample student";
     $("t-prev").innerHTML = `<p class="tpl-subj"><b>${esc(fillEmail($("t-subject").value, sample, false, auto && auto.sample))}</b></p>${clean(fillEmail(ed.html(), sample, true, auto && (auto.sampleBody || auto.sample)))}`; };
   preview(); $("tf").addEventListener("input", preview); $("t-ed").addEventListener("keyup", preview);
@@ -3056,7 +3061,7 @@ async function refreshProfileMail(s) {
   const box = $("pe-box"); if (!box) return;
   const draw = sent => {
     if (!$("pe-box") || draftId !== s.id) return;
-    $("pe-box").innerHTML = PROFILE_EMAILS.map(([k, l]) => { const t = tplByKey(k), blank = !t || !String(t.body_html || "").replace(/<[^>]+>/g, "").trim(), last = sent[k];
+    $("pe-box").innerHTML = PROFILE_EMAILS.map(([k, l]) => { const t = profileTpl(k, s.program), blank = !t || !String(t.body_html || "").replace(/<[^>]+>/g, "").trim(), last = sent[k];
       return `<button type="button" class="pe-btn" data-pe="${k}">${icon("mail")}<span><b>${esc(l)}</b><small>${blank ? "Not written yet" : last ? "Last sent " + esc(new Date(last).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })) : "Not sent yet"}</small></span></button>`; }).join("");
     $("pe-box").querySelectorAll("[data-pe]").forEach(b => b.onclick = () => profileEmail(s, b.dataset.pe));
   };
@@ -3066,7 +3071,7 @@ async function refreshProfileMail(s) {
   draw(sent);
 }
 function profileEmail(s, key) {
-  const t = tplByKey(key), label = lab(PROFILE_EMAILS, key);
+  const t = profileTpl(key, s.program), label = lab(PROFILE_EMAILS, key);
   const blank = !t || !String(t.body_html || "").replace(/<[^>]+>/g, "").trim();
   if (blank) {
     toast(`The ${label} isn't written yet. Write it in Tools › Email Templates.`);
