@@ -6168,7 +6168,7 @@ async function rcLoad(force) {
     sb.from("e276c_records").select("*").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track),
     ids.length ? pagedRows(() => sb.from("quiz_attempts").select("id, quiz_id, student_id, attempt_no, score, adjusted_score, pinned, status").in("student_id", ids).order("id")) : Promise.resolve({ data: [] }),
     sb.from("program_schedules").select("published, version").eq("cohort_id", ATTN.cohort).eq("track", ATTN.track).maybeSingle(),
-    rolesOn() && isAdmin() ? sb.from("e276c_releases").select("record_id, signed_at") : Promise.resolve({ data: [] })]);
+    rcCanRelease() ? sb.from("e276c_releases").select("record_id, signed_at") : Promise.resolve({ data: [] })]);
   if (RC.key !== key) RC.sel.clear();
   RC.key = key; RC.missing = !!rec.error;
   RC.data = { roster, rel: rel.data || [], recs: rec.data || [], atts: att.data || [], items: ((sc.data && sc.data.published) || []).filter(i => i.kind === "theory") };
@@ -6214,9 +6214,9 @@ function rcCompute(s) {
 }
 // Released to CDPH reviewers: only while the signature it was released with still stands.
 const rcOut = r => !!r && r.status === "final" && (RC.data.rel || []).some(x => x.record_id === r.id && Date.parse(x.signed_at) === Date.parse(r.signed_at));
-const rcCanRelease = () => isAdmin() && rolesOn();
+const rcCanRelease = () => isAdmin() && ((S.settings || {}).features || {}).reviewers === "on";
 async function rcRelease(recs, on) {
-  if (!recs.length || !(await askConfirm(on ? { title: recs.length === 1 ? `Show ${recs[0].data.name}'s E276C to CDPH reviewers?` : `Show ${recs.length} signed E276C records to CDPH reviewers?`, text: "Every CDPH reviewer can open and print them. You can take them back at any time. If a record is unlocked, it's hidden until you release it again.", ok: "Release" }
+  if (!recs.length || !(await askConfirm(on ? { title: recs.length === 1 ? `Show ${recs[0].data.name}'s E276C to CDPH reviewers?` : `Show ${recs.length} signed E276C records to CDPH reviewers?`, text: "CDPH reviewers who can open this kind of class (Hybrid or In-Person) can open and print them. You can take them back at any time. If a record is unlocked, it's hidden until you release it again.", ok: "Release" }
     : { title: "Take it back from CDPH reviewers?", text: "Reviewers won't be able to open this record any more.", ok: "Take back" }))) return false;
   const { error } = await sb.rpc("e276c_release", { p_ids: recs.map(r => r.id), p_on: on }); if (error) { toast(errText(error)); return false; } return true;
 }

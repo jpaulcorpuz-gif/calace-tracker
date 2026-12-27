@@ -1,6 +1,7 @@
 /* Instructors and CDPH reviewers.
    - Staff & permissions: the CDPH reviewers list (admins only). Instructors are assigned in a classroom's Class Members.
-   - What a CDPH reviewer sees after signing in: the Learning Management System only, every class, to read. The pages are the
+   - What a CDPH reviewer sees after signing in: the Learning Management System only, to read, for
+     Hybrid classes, In-Person classes or both (set per reviewer). The pages are the
      staff ones in app.js; their data comes from the reviewer_* database functions, which leave out contact details, attendance
      notes, drafts and quiz answers (migration 20261227000007_cdph_reviewers_lms.sql). Reviewers can't read any table.
    Both stay closed until an admin turns them on under New features: "Instructors" and "CDPH reviewers" are separate. */
@@ -21,16 +22,17 @@ const key = (c, t) => `${c.id}|${t}`;
 const mine = email => new Set(D.access.filter(a => a.email === email).flatMap(a => { const c = C.S.cohorts.find(x => x.id === a.cohort_id); return !c ? [] : c.program === "in_person" ? [key(c, "in_person")] : a.track ? [key(c, a.track)] : [key(c, "weekday"), key(c, "weekend")]; }));
 const count = email => mine(email).size;
 const summary = m => { const n = count(m.email); return n ? `Assigned classes only: ${n} ${n === 1 ? "class" : "classes"}` : "No classes assigned yet"; };
+const classes = r => r.can_hybrid === false ? "In-Person classes only" : r.can_in_person === false ? "Hybrid classes only" : "Hybrid and In-Person classes";
 const ended = r => !!(r.expires_on && r.expires_on < today());
 function section() {
   if (D.missing) return "";
   const L = D.reviewers;
   return `<section class="ov-sec" id="rvs"><h2>CDPH reviewers <span class="cnt">${L.length}</span></h2>
-    ${L.length ? `<div class="ov-tablewrap staff-wrap"><table class="ledger-table staff-table"><thead><tr><th>Name</th><th>Email</th><th>Access</th><th>Status</th><th></th></tr></thead><tbody>
-      ${L.map(r => `<tr class="${r.active && !ended(r) ? "" : "off"}"><td><b>${C.esc(r.full_name)}</b></td><td>${C.esc(r.email)}</td><td>Learning Management System, view only</td>
+    ${L.length ? `<div class="ov-tablewrap staff-wrap"><table class="ledger-table staff-table"><thead><tr><th>Name</th><th>Email</th><th>Can open</th><th>Status</th><th></th></tr></thead><tbody>
+      ${L.map(r => `<tr class="${r.active && !ended(r) ? "" : "off"}"><td><b>${C.esc(r.full_name)}</b></td><td>${C.esc(r.email)}</td><td>${classes(r)}</td>
         <td>${!r.active ? "Can't sign in" : ended(r) ? `Ended ${C.esc(C.fmtDate(r.expires_on))}` : r.expires_on ? `Until ${C.esc(C.fmtDate(r.expires_on))}` : "Active"}</td><td><button class="doc__name" type="button" data-rv="${C.esc(r.email)}">Change</button></td></tr>`).join("")}</tbody></table></div>` : ""}
     <p style="margin:12px 0 0"><button class="ghost" type="button" id="rv-add">+ Add a reviewer</button></p>
-    <p class="small-note">Reviewers sign in on this same page and see only the Learning Management System, to read: the Library and every classroom with its Class Feed, Learning Hub, Attendance, Scores, Class Members and Program Schedule, plus the signed E276C records you release. They see student names and IDs, but no phone numbers, emails, payments, attendance notes or quiz answers.${on() ? "" : " CDPH reviewers is Off under New features, so they see \"Coming Soon\"."}</p></section>`;
+    <p class="small-note">Reviewers sign in on this same page and see only the Learning Management System, to read: the Library and the classrooms you allow (Hybrid, In-Person or both), with Class Feed, Learning Hub, Attendance, Scores, Class Members and Program Schedule, plus the signed E276C records you release. They see student names and IDs, but no phone numbers, emails, payments, attendance notes or quiz answers.${on() ? "" : " CDPH reviewers is Off under New features, so they see \"Coming Soon\"."}</p></section>`;
 }
 function wire() {
   $("rv-add").onclick = () => open(null);
@@ -43,6 +45,8 @@ function open(r) {
     <form class="db" id="rvf" autocomplete="off">
       <section><div class="fg">${C.field("rv-name", "Full name", r ? r.full_name : "")}${r ? "" : C.field("rv-email", "Email they sign in with", "", "email")}
         ${C.field("rv-until", "Last day of access (optional)", r && r.expires_on ? r.expires_on : "", "date")}</div></section>
+      <section><h3>Classes they can open</h3>${C.chk("rv-hy", "Hybrid classes", !r || r.can_hybrid !== false)}${C.chk("rv-ip", "In-Person classes", !r || r.can_in_person !== false)}
+        <p class="small-note">This covers the classrooms, the Library and E276C records.</p></section>
       ${r ? `<section>${C.chk("rv-active", "Can sign in", r.active)}</section>
       <section><h3>Password</h3><p class="small-note" id="st-pwstat">Checking sign-in status…</p>
         <div class="fg">${C.field("st-pw", "Temporary password", "", "password")}</div>
@@ -54,8 +58,10 @@ function open(r) {
   $("rvf").addEventListener("submit", e => e.preventDefault());
   const fail = m => { const e = $("save-err"); e.hidden = false; e.textContent = m; $("rv-save").disabled = false; };
   $("rv-save").onclick = async () => {
-    const email = r ? r.email : $("rv-email").value.trim().toLowerCase(); $("rv-save").disabled = true;
-    const { error } = await C.sb.rpc("reviewer_save", { p_email: email, p_name: $("rv-name").value.trim(), p_active: r ? $("rv-active").checked : true, p_expires: $("rv-until").value || null }); if (error) return fail(C.errText(error));
+    const hy = $("rv-hy").checked, ip = $("rv-ip").checked;
+    if (!hy && !ip) return fail(r ? "Turn on at least one kind of class. To stop their access, turn off \"Can sign in\"." : "Turn on at least one kind of class.");
+    const email = r ? r.email : $("rv-email").value.trim().toLowerCase(); $("save-err").hidden = true; $("rv-save").disabled = true;
+    const { error } = await C.sb.rpc("reviewer_save", { p_email: email, p_name: $("rv-name").value.trim(), p_active: r ? $("rv-active").checked : true, p_expires: $("rv-until").value || null, p_hybrid: hy, p_in_person: ip }); if (error) return fail(C.errText(error));
     C.closeDrawer(); C.toast(r ? "Saved." : "Reviewer added. Open Change to set their temporary password."); C.refreshStaff();
   };
   if ($("rv-del")) $("rv-del").onclick = async () => {
@@ -71,8 +77,8 @@ const ROWS = {
   roles: ["Instructors", "Instructors open only the classes assigned to them. Nothing changes for admins and office staff, except that the Members card leaves Student Management.", () => C.rolesOn(),
     { title: "Turn on instructor access?", text: "Instructors can open the classes assigned to them. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" },
     { title: "Turn off instructor access?", text: "Instructors can't open any class until it's back on. Their assigned classes are kept.", ok: "Turn off" }],
-  reviewers: ["CDPH reviewers", "People on the CDPH reviewers list can read the Learning Management System, every class, and nothing else in strmera.", on,
-    { title: "Turn on CDPH reviewer access?", text: "Everyone on the CDPH reviewers list can sign in and read every classroom, including student names, attendance and scores. They can't change anything.", ok: "Turn on" },
+  reviewers: ["CDPH reviewers", "People on the CDPH reviewers list can read the Learning Management System, for the classes you allow each of them, and nothing else in strmera.", on,
+    { title: "Turn on CDPH reviewer access?", text: "Everyone on the CDPH reviewers list can sign in and read the classrooms you allow them, including student names, attendance and scores. They can't change anything.", ok: "Turn on" },
     { title: "Turn off CDPH reviewer access?", text: "Reviewers see \"Coming Soon\" until it's back on. The list is kept.", ok: "Turn off" }] };
 const switchRow = () => Object.entries(ROWS).map(([f, [name, note, now]]) => `<div class="tc-rule"><div><b>${name}</b><small>${note}</small></div>
     <div class="tabs" role="group" aria-label="${name}">${[["off", "Off"], ["on", "On"]].map(([k, l]) => `<button type="button" data-rolefeat="${f}|${k}" aria-pressed="${now() === (k === "on")}">${l}</button>`).join("")}</div></div>`).join("");
