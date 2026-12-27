@@ -114,7 +114,7 @@ function pageAllowed(p) {
   if (p === "materials") return can("training");
   if (p === "grades") return can("training");
   if (p === "members") return can("training");
-  if (p === "library" || p === "classrooms" || p === "classroom" || p === "lprogram") return isAdmin() || (lmsReleased() && can("training"));   // admins only until classrooms are on for students
+  if (p === "library" || p === "classrooms" || p === "classroom" || p === "lprogram" || p === "gclassroom") return isAdmin() || (lmsReleased() && can("training"));   // admins only until classrooms are on for students
   if (p === "timeclock") return !!S.me;   // everyone's own clock; shows "Coming Soon" until an admin turns it on
   if (p === "chat") return !!S.me;   // every staff member can message
   if (p === "inbox") return !!S.me;  // the school mailbox needs the inbox permission; anyone can read their own work email
@@ -189,7 +189,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram", "timeclock"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram", "gclassroom", "timeclock"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -603,7 +603,7 @@ function renderRail() {
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-time").setAttribute("aria-current", S.page === "timeclock"); $("nav-time-li").hidden = !pageAllowed("timeclock"); if (window.CalaceTime) CalaceTime.badge();
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
-  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram"); $("nav-lms-li").hidden = !pageAllowed("lms");
+  $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram" || S.page === "gclassroom"); $("nav-lms-li").hidden = !pageAllowed("lms");
   if (isInstructor()) { $("nav-lms").querySelector("span").lastChild.textContent = "My classes"; $("nav-lms").title = "The classes assigned to you"; }
   $("nav-avail").setAttribute("aria-current", S.page === "availability"); $("nav-avail-li").hidden = !pageAllowed("availability");
   $("nav-inbox").setAttribute("aria-current", S.page === "inbox" || S.page === "chat"); $("nav-inbox-li").hidden = !isInstructor() || !pageAllowed("inbox"); if (isInstructor() && (S.page === "inbox" || S.page === "chat")) $("nav-lms").setAttribute("aria-current", "false");
@@ -663,6 +663,7 @@ function renderHeader() {
     chat: ["Chat","Messages with students and staff. Each start date gets its own group chats. Don't share patient names or health details."],
     members: ["Members", isInstructor() ? "Students and instructors on your start date." : "Students and instructors on a start date. Students come from enrollment; add an exception by hand with a reason."],
     library: ["Learning Management System", "Programs are the templates for future classrooms."],
+    gclassroom: ["Google Classroom", "The office account's Google classes, to look at only."],
     classrooms: [LC.roomList === "active" ? "Active Classrooms" : "Archived Classrooms", "One classroom per start date, schedule and clinical site."],
     classroom: ["Classroom", "Class Feed, Learning Hub, Attendance, Scores and Class Members."],
     lprogram: ["Program", "The Library program's Learning Hub: the template every new classroom copies."],
@@ -675,7 +676,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || ((S.page === "chat" || S.page === "inbox") && !isInstructor()) || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">${isInstructor() ? "My classes" : "Student Management"}</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || ((S.page === "chat" || S.page === "inbox") && !isInstructor()) || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram" || S.page === "gclassroom") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">${isInstructor() ? "My classes" : "Student Management"}</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
@@ -3978,8 +3979,8 @@ function lcMoveItems(table, list, id) {
 }
 
 /* ---------------- shared bits ---------------- */
-// The office's Google Classroom account. Google opens Classroom if this browser is signed in to it, and asks for its password
-// if not: strmera can't sign anyone in. Instructors don't get the button.
+// The office's Google Classroom account. Its classes show in strmera, view only (gclassroom.js). This link opens the real thing:
+// Google asks for a password if this browser isn't signed in, because strmera can't sign anyone in. Instructors don't get either.
 const GC_ACCOUNT = "calacelms@gmail.com";
 const GC_URL = `https://accounts.google.com/AccountChooser?Email=${encodeURIComponent(GC_ACCOUNT)}&continue=${encodeURIComponent("https://classroom.google.com/")}`;
 function lcSubnav(active) {
@@ -3988,13 +3989,13 @@ function lcSubnav(active) {
     <button type="button" data-lcgo="library" aria-current="${active === "library"}">Library</button>
     <button type="button" data-lcgo="active" aria-current="${active === "active"}">Active Classrooms <small>${nRooms}</small></button>
     <button type="button" data-lcgo="archived" aria-current="${active === "archived"}">Archived Classrooms <small>${nArch}</small></button>
-    ${isInstructor() ? "" : `<a class="lc-gc" href="${esc(GC_URL)}" target="_blank" rel="noopener" title="Opens ${esc(GC_ACCOUNT)} in a new tab">${icon("link")}Google Classroom</a>`}
+    ${isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}
     ${lmsReleased() ? "" : `<span class="lc-preview" title="Only admins see this until classrooms are on for students">Preview · admins only</span>`}</nav>`;
 }
 function lcWireSubnav(w) {
   w.querySelectorAll("[data-lcgo]").forEach(b => b.onclick = () => {
     const g = b.dataset.lcgo; closeDrawer(); QZ.ed = null;
-    if (g === "library") S.page = "library"; else { S.page = "classrooms"; LC.roomList = g; }
+    if (g === "library" || g === "gclassroom") S.page = g; else { S.page = "classrooms"; LC.roomList = g; }
     try { localStorage.setItem("calace.program", S.page); } catch (e) {} render(); routeAnim();
   });
 }
@@ -9022,7 +9023,7 @@ function renderMain() {
     if (S.chatOn) CalaceChat.unmount(); if (S.inboxOn) CalaceInbox.unmount(); S.chatOn = S.inboxOn = false; if (MW.ro) MW.ro.disconnect(); $("mw").remove();
   }
   if (!chatShown() && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock" || S.page === "availability") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock" || S.page === "availability") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "gclassroom") { if (window.CalaceGClassroom) CalaceGClassroom.open(); } else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   refreshNotif();
   if (S.me && !pageAllowed(S.page)) {   // a page this person can't open: go to the first one they can
@@ -10299,12 +10300,13 @@ async function start(session) {
   // Coming back from Google's sign-in for Drive: ?code=…&state=… (or ?error=…) on the tracker's own address.
   const qs = new URLSearchParams(location.search);
   const google = qs.get("state") && (qs.get("code") || qs.get("error")) ? { code: qs.get("code"), state: qs.get("state"), error: qs.get("error") } : null;
-  if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
+  if (google) { let back = ""; try { back = sessionStorage.getItem("calace.afterGoogle") || ""; sessionStorage.removeItem("calace.afterGoogle"); } catch (e) {} S.page = google.state.startsWith("gc-") ? "gclassroom" : back === "inbox" ? "inbox" : "drive"; history.replaceState(null, "", location.pathname); }
   try {
     await loadAll();
     if (/^#(timeclock|schedule|availability)$/.test(location.hash)) { const p = location.hash.slice(1); if (pageAllowed(p)) { S.page = p; if (p === "schedule") S.cal.view = "shifts"; } history.replaceState(null, "", location.pathname); }   // links in shift messages
     render(); subscribe(); if (!isInstructor()) { loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); } if (!isInstructor() || rolesOn()) { startChat(); startInbox(); } if (window.CalaceTime) CalaceTime.start(); if (window.CalaceShifts) CalaceShifts.start(); if (window.CalaceAvail) CalaceAvail.start();
-    if (google && google.code) {
+    if (google && google.state.startsWith("gc-")) { if (window.CalaceGClassroom) await CalaceGClassroom.finish(google); }
+    else if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
       try { const r = await (await driveCall("exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: google.code, state: google.state }) })).json(); if (window.CalaceInbox) CalaceInbox.refresh().then(() => { if ($("mw")) CalaceInbox.mount($("inbox-host")); else if (S.page === "inbox") { S.inboxOn = false; renderInbox(); } }); toast(r.purpose === "mine" ? `Your work email ${r.account_email} is connected. Choose it in From when you send an email.` : r.purpose === "mail" ? `Emails will now be sent from ${r.account_email}.` : `Google Cloud is connected as ${r.account_email}. If this is a new account, choose the folders in step 3.`); }
       catch (e) { toast("Google Cloud didn't connect: " + e.message); }
@@ -10317,6 +10319,7 @@ async function start(session) {
 if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, openRecord, setStaff(l) { staffList = l; }, openStaff: e => openStaff(e), welcomeLetterPdf, profileEmail, openComposer, fillEmail, renderTemplates, openDrawer, CM, drawStuComms, renderComms, setStudents(l) { S.students = l; }, show() { $("gate").hidden = true; $("app").hidden = false; } };
 
 if (window.CalaceRoles) CalaceRoles.init({ sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
+if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
 if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, rail: () => renderRail(), pageAllowed, roleName: r => lab(ROLES, r) });
 
 let started = false, appStarted = false;
