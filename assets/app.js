@@ -1949,25 +1949,25 @@ async function welcomeLetterPdf(s, room) {
 function bytesToB64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
 const letterName = s => `Welcome Letter - ${[s.first_name, s.last_name].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]/g, "")}.pdf`;
 const canClassroom = () => can("templates", 2) || can("cna", 2);
-// In the Welcome Letter email: the filled-in PDF, and this student's class Google Classroom link and code (saved for the whole class).
+// In the Welcome Letter email: the filled-in PDF and, except for In-Person, this student's class Google Classroom link and code (saved for the whole class).
 function letterPanel(s) {
   const room = classroomFor(s) || {}, ready = s.cohort_id && s.site_id && s.schedule, edit = canClassroom() && ready;
   return `<div class="letter-box">
-    <div class="lb-file">${icon("file")}<span><b>${esc(letterName(s))}</b><small>Attached. Your Welcome Letter, filled in for ${esc(s.first_name)}.</small></span><button class="ghost" type="button" id="lb-preview">Preview PDF</button></div>
+    <div class="lb-file">${icon("file")}<span><b>${esc(letterName(s))}</b><small>Attached. Your Welcome Letter, filled in for ${esc(s.first_name)}.</small></span><button class="ghost" type="button" id="lb-preview">Preview PDF</button></div>${s.program === "in_person" ? "" : `
     <p class="lb-h">Google Classroom for this class <small>${esc(classLabel(s))}</small></p>
     ${ready ? `<div class="fg">
       <div class="f w"><label for="lb-link">Classroom link</label><input id="lb-link" type="url" placeholder="https://classroom.google.com/c/…" value="${esc(room.link || "")}"${edit ? "" : " disabled"}></div>
       <div class="f"><label for="lb-code">Class code</label><input id="lb-code" type="text" placeholder="abc1234" value="${esc(room.code || "")}"${edit ? "" : " disabled"}></div>
       ${edit ? `<div class="f lb-save"><button class="primary" type="button" id="lb-save">Save for this class</button></div>` : ""}
     </div><p class="small-note">Saved once for everyone with the same start date, clinical site and schedule. Until it's saved, the letter and email say the link will be shared by the instructor.</p>`
-    : `<p class="warn-note">Add a start date, clinical site and weekday/weekend to ${esc(s.first_name)}'s profile first, so the right Classroom link can be used.</p>`}
+    : `<p class="warn-note">Add a start date, clinical site and weekday/weekend to ${esc(s.first_name)}'s profile first, so the right Classroom link can be used.</p>`}`}
   </div>`;
 }
-// Templates page: every current or upcoming class (start date + site + weekday/weekend that has CNA students) and its Classroom.
+// Templates page: every current or upcoming class (start date + site + weekday/weekend that has Hybrid students) and its Classroom.
 function classroomListHtml() {
   const groups = new Map();
   S.students.forEach(s => {
-    if (s.withdrawn || s.dropped || !["hybrid", "in_person"].includes(s.program) || !s.cohort_id || !s.site_id || !s.schedule) return;
+    if (s.withdrawn || s.dropped || s.program !== "hybrid" || !s.cohort_id || !s.site_id || !s.schedule) return;
     const c = cohortOf(s); if (!c || cohortEnd(c, s.schedule) < ISO_TODAY) return;
     const k = `${s.cohort_id}|${s.site_id}|${s.schedule}`;
     if (!groups.has(k)) groups.set(k, { k, s, start: c.start_date, n: 0 }); groups.get(k).n++;
@@ -2000,7 +2000,7 @@ function classroomListHtml() {
         </div>
       </div></div>`;
   });
-  return `<div class="onb"><b>Google Classroom for each class</b> <span class="small-note">Used in the Welcome Letter email and its PDF. Click a start date to set the link and code for each clinical site and schedule.</span>
+  return `<div class="onb"><b>Google Classroom for each class</b> <span class="small-note">Used in the Hybrid Welcome Letter email and its PDF. Click a start date to set the link and code for each clinical site and schedule.</span>
     ${list.length ? `<div class="cr-list">${cards.join("")}</div>`
       : `<p class="small-note">No current or upcoming classes with students yet.</p>`}</div>`;
 }
