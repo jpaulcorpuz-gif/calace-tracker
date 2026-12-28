@@ -1571,8 +1571,8 @@ function fuButton(s, k, l) {
   return `<button class="tk ${on ? "done" : ""}" type="button" data-fu="${k}" aria-pressed="${on}" aria-label="${esc(l)} email" title="${esc(l)} email${on ? ": sent " + when : ": not sent"}">${on ? CHECK : ""}</button>${on ? `<span class="pm" aria-hidden="true">${esc(when)}</span>` : ""}`;
 }
 function leadSub(s) {
-  const c = cohortOf(s);
-  return [lab(PROGRAMS, s.program), c ? "Starts " + fmtDate(c.start_date, false) : "No start date", s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : ""].filter(Boolean).join(" · ");
+  const c = cohortOf(s), x = siteOf(s), site = !x ? "No facility yet" : x.kind === "waitlist" && s.waitlist ? "" : x.short_name || x.name;   // the name already carries a Waitlist tag
+  return [lab(PROGRAMS, s.program), c ? "Starts " + fmtDate(c.start_date, false) : "No start date", s.schedule === "weekend" ? "Weekend" : s.schedule === "weekday" ? "Weekday" : "", site].filter(Boolean).join(" · ");
 }
 function leadRow(s, i) {
   const nlog = S.log.filter(x => x.student_id === s.id).length;
