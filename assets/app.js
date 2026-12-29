@@ -4068,7 +4068,7 @@ async function renderLibrary() {
       <div class="lc-band"><div><span class="lc-kicker">${esc(lcProgLabel(p))}</span><h3>${esc(p.name)}</h3></div>${admin ? lcDots(`data-lcpm="${p.id}"`, `Actions for ${p.name}`) : ""}</div>
       <p class="lc-desc">${esc(p.description || "")}</p>
       <p class="lc-meta">${n} ${n === 1 ? "classroom" : "classrooms"}${p.status === "trash" ? " · in Trash" : p.status === "archived" ? " · archived" : ""}</p>
-      <div class="lc-foot">${p.status === "active" ? `<button type="button" class="lc-open" data-lcpo="${p.id}">Open program <span aria-hidden="true">→</span></button>` : `<span class="small-note">${p.status === "trash" ? "Restore it from the ⋯ menu." : "Archived: restore it to use it again."}</span>`}
+      <div class="lc-foot">${p.status === "active" ? `<button type="button" class="lc-open" data-lcpo="${p.id}">Open program <span aria-hidden="true">→</span></button>` : `<span class="small-note">${p.status === "trash" ? "Restore it or delete it permanently from the ⋯ menu." : "Archived: restore it to use it again."}</span>`}
         ${admin && p.status === "active" ? `<button type="button" class="lc-color" data-lcpc="${p.id}">Color</button>` : ""}</div></article>`; };
   w.innerHTML = `<div class="lc-page">${lcSubnav("library")}
     ${LC.missing ? lcMissingNote() : `
@@ -4089,7 +4089,7 @@ async function renderLibrary() {
   w.querySelectorAll("[data-lcpc]").forEach(b => b.onclick = () => lcColorDrawer("lms_programs", lcProg(+b.dataset.lcpc)));
   w.querySelectorAll("[data-lcpm]").forEach(b => b.onclick = () => {
     const p = lcProg(+b.dataset.lcpm), n = linked(p).length;
-    if (p.status === "trash") return lcMenu(b, [{ label: "Restore from Trash", run: () => lcSave("lms_programs", p.id, { status: p.prior_status || "active", prior_status: null }, `${p.name} restored.`) }]);
+    if (p.status === "trash") return lcMenu(b, [{ label: "Restore from Trash", run: () => lcSave("lms_programs", p.id, { status: p.prior_status || "active", prior_status: null }, `${p.name} restored.`) }, "-", { label: "Delete permanently", danger: true, run: () => lcDeleteForever("program", p) }]);
     lcMenu(b, [...lcMoveItems("lms_programs", list, p.id), "-",
       { label: "Edit", run: () => lcProgramDrawer(p) },
       { label: "Copy", run: () => lcCopyProgram(p) },
@@ -4168,7 +4168,7 @@ async function renderClassrooms() {
       <h3>${esc(r.name)}</h3><p class="lc-desc">${esc(LC_SUB[r.track])}</p>
       <span class="lc-site">${esc(lcSiteName(r.site_id))}</span>
       <dl class="lc-dates"><div><dt>Starts</dt><dd>${esc(fmtDate(r.start_date))}</dd></div><div><dt>Ends</dt><dd>${esc(fmtDate(r.end_date))}</dd></div></dl>
-      <div class="lc-foot">${r.status === "trash" ? `<span class="small-note">In Trash. Restore it from the ⋯ menu.</span>` : `<button type="button" class="lc-open" data-lcro="${r.id}">Open classroom <span aria-hidden="true">→</span></button>`}
+      <div class="lc-foot">${r.status === "trash" ? `<span class="small-note">In Trash. Restore it or delete it permanently from the ⋯ menu.</span>` : `<button type="button" class="lc-open" data-lcro="${r.id}">Open classroom <span aria-hidden="true">→</span></button>`}
         ${admin && r.status !== "trash" ? `<button type="button" class="lc-color" data-lcrc="${r.id}">Color</button>` : ""}</div></article>`; };
   w.innerHTML = `<div class="lc-page">${lcSubnav(arch ? "archived" : "active")}
     ${LC.missing ? lcMissingNote() : `
@@ -4226,6 +4226,18 @@ function lcPortalDrawer() {
     closeDrawer(); render(); toast(value.students ? "Classrooms are on for all students." : value.preview.length ? "Preview saved." : "Classrooms are off for students.");
   };
 }
+// "Delete permanently", only for what is already in Trash. The database checks again and refuses anything with student records in it.
+async function lcDeleteForever(kind, x) {
+  const ask = go => sb.rpc("lms_delete_forever", { p_kind: kind, p_id: x.id, p_go: go });
+  const { data: d, error } = await ask(false); if (error) return toast(errText(error));
+  if (d.block) return void askConfirm({ title: `${x.name} can't be deleted permanently`, text: d.block, ok: "OK" });
+  const has = [["materials", "material", "materials"], ["quizzes", "quiz", "quizzes"], ["posts", "class post", "class posts"], ["groups", "clinical group", "clinical groups"]].filter(([k]) => d[k]).map(([k, one, many]) => `${d[k]} ${d[k] === 1 ? one : many}`);
+  const list = has.length > 1 ? `${has.slice(0, -1).join(", ")} and ${has[has.length - 1]}` : has[0];
+  if (!await askConfirm({ title: `Delete ${x.name} permanently?`, text: `${list ? `This also deletes its ${list}. ` : "It's empty. "}You can't undo this or restore it.${kind === "classroom" ? "\nStudent profiles, payments and class attendance aren't touched." : ""}`, ok: "Delete permanently", danger: true })) return;
+  const r = await ask(true); if (r.error) return toast(errText(r.error));
+  const files = (r.data && r.data.files) || []; if (files.length) sb.storage.from("materials").remove(files).then(z => { if (z.error) console.warn("files kept", z.error); }, e => console.warn("files kept", e));
+  await lcLoad(true); render(); toast(`${x.name} was deleted permanently.`);
+}
 function lcRoomMenu(r, list) {
   const p = lcProg(r.program_id), back = r.prior_status || "active";
   const restore = async to => {
@@ -4234,7 +4246,7 @@ function lcRoomMenu(r, list) {
     if (clash && r.status === "trash") return toast(`"${clash.name}" already uses this start date, schedule and site.`);
     lcSave("lms_classrooms", r.id, { status: to, prior_status: null }, `${r.name} restored.`);
   };
-  if (r.status === "trash") return [{ label: "Restore from Trash", run: () => restore(back) }];
+  if (r.status === "trash") return [{ label: "Restore from Trash", run: () => restore(back) }, "-", { label: "Delete permanently", danger: true, run: () => lcDeleteForever("classroom", r) }];
   return [...(list ? lcMoveItems("lms_classrooms", list, r.id) : []), list ? "-" : null,
     { label: "Edit", run: () => lcEditRoom(r) },
     { label: "Copy", run: () => lcRoomDrawer(null, r) },
