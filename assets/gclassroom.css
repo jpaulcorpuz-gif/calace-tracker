@@ -63,7 +63,8 @@ button.gcc-word:hover span{text-decoration:underline}.gcc-word .gcc-i{display:no
 .gcc-mid select,.gcc-filter select{border:1px solid #747775;border-radius:4px;background:#fff;color:var(--t);width:100%}
 .gcc-mid select{height:40px;font-size:14px;padding:0 10px}
 .gcc-cfoot{height:56px;flex:none;border-top:1px solid #dadce0;display:flex;justify-content:flex-end;align-items:center;gap:4px;padding:0 8px}
-.gcc-pin[aria-pressed="true"]{color:var(--b)}
+.gcc-pin[aria-pressed="true"],.gcc-pinned,.gcc-pinned:hover{color:var(--b);}
+.gcc-pinned:hover{background:transparent}
 .gcc-drag{opacity:.45}.gcc-before::before,.gcc-after::after{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:4px;background:var(--b)}
 .gcc-before::before{left:-15px}.gcc-after::after{right:-15px}
 /* Class pages */
