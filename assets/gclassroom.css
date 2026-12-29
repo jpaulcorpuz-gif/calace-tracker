@@ -74,7 +74,10 @@ button.gcc-word:hover span{text-decoration:underline}.gcc-word .gcc-i{display:no
 .gcc-dot{width:36px;height:36px;border-radius:50%;background:var(--t2);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}.gcc-dot .gcc-i{width:22px;height:22px}.gcc-work{background:var(--b)}
 .gcc-text{white-space:pre-wrap}.gcc-text a{color:var(--b)}
 .gcc-files{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
-.gcc-file{display:flex;min-height:72px;height:100%;border:1px solid #dadce0;border-radius:8px;overflow:hidden;color:var(--t);text-decoration:none}a.gcc-file:hover{background:#f8f9fa}a.gcc-file:hover b{color:var(--b)}
+.gcc-file{display:flex;min-height:72px;height:100%;border:1px solid #dadce0;border-radius:8px;overflow:hidden;color:var(--t);text-decoration:none}:is(a,button).gcc-file:hover{background:#f8f9fa}:is(a,button).gcc-file:hover b{color:var(--b)}
+button.gcc-file{width:100%;padding:0;background:transparent;font:inherit;text-align:left;cursor:pointer}
+.gcc-inl{border:0;padding:0;background:transparent;color:var(--b);font:inherit;text-align:left;text-decoration:underline;overflow-wrap:anywhere;cursor:pointer}
+.gcc-folder{grid-column:1/-1;display:block;border-left:3px solid #dadce0;padding:4px 0 4px 16px}.gcc-folder>b{display:block;margin-bottom:8px}.gcc-folder .gcc-files{margin:0;padding:0;list-style:none}
 .gcc-fi{width:76px;flex:none;background:#f1f3f4;border-right:1px solid #dadce0;color:var(--b);display:flex;align-items:center;justify-content:center}span.gcc-file .gcc-fi{color:var(--t2)}
 .gcc-ft{min-width:0;padding:12px 16px;display:flex;flex-direction:column;justify-content:center;gap:2px}.gcc-ft b{font:500 14px/20px var(--gs)}
 /* Stream */

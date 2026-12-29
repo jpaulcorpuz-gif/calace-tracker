@@ -9,9 +9,12 @@
 //   GET  courses       LMS staff  The account's active and archived classes
 //   GET  course?id=    LMS staff  One class: announcements, classwork and materials
 //   GET  grades?id=    LMS staff  One class: every student's grade or status on every piece of classwork. Read live, never saved here.
+//   GET  open?id=&item=&file=     LMS staff  A Drive file attached to that classwork (item: w, m or a + its id): its name, how to show it and a
+//                                            link that works for a few hours. For a folder: what's inside. The person needs no Google sign-in.
+//   GET  file?t=                  that link  Streams the file itself. The link is signed here and names one file only.
 //
-// CDPH reviewers can also open status, courses, course and grades, but only for the classes an admin marked for them, without announcements
-// or links to live quizzes. The database decides which classes (reviewer_gclassroom).
+// CDPH reviewers can also open status, courses, course, grades and open, but only for the classes an admin marked for them, without announcements
+// or links to live quizzes or answer files. The database decides which classes (reviewer_gclassroom).
 //
 // Deploy with JWT verification OFF (each route checks the staff sign-in itself).
 // Secrets (already set for the drive function): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
@@ -25,10 +28,10 @@ const RETURN_URLS = ["https://www.calace.one/", "https://strmera.calacenursingac
 const ALLOWED_ORIGINS = ["https://www.calace.one", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
 const G = "https://www.googleapis.com/auth/";
 const SCOPES = ["classroom.courses.readonly", "classroom.announcements.readonly", "classroom.courseworkmaterials.readonly",
-  "classroom.coursework.students.readonly", "classroom.topics.readonly", "classroom.rosters.readonly"].map(s => G + s);
+  "classroom.coursework.students.readonly", "classroom.topics.readonly", "classroom.rosters.readonly", "drive.readonly"].map(s => G + s);
 // Google has two names for "View course work and grades for students" and can answer with the other one (same consent text).
 const ALSO: Record<string, string> = { [G + "classroom.coursework.students.readonly"]: G + "classroom.student-submissions.students.readonly" };
-const API = "https://classroom.googleapis.com/v1/";
+const API = "https://classroom.googleapis.com/v1/", DRIVE = "https://www.googleapis.com/drive/v3/files";
 const PAGE = 100, MAX_PAGES = 5;   // up to 500 of each kind per class
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -42,7 +45,7 @@ function corsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get("origin") ?? "";
   return {
     "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, range",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Vary": "Origin",
   };
@@ -95,7 +98,7 @@ async function log(user_email: string, action: string, details: string) {
   if (error) console.error("activity_log", error.message);
 }
 
-let cached: { value: string; expires: number; at: string } | null = null;
+let cached: { value: string; expires: number; at: string; files: boolean } | null = null;
 async function googleToken(): Promise<string> {
   const { data, error } = await admin.from("google_classroom_connection").select("refresh_token, connected_at").eq("id", 1).maybeSingle();
   if (error) throw new HttpError(500, "Couldn't check the Google Classroom connection.");
@@ -110,27 +113,28 @@ async function googleToken(): Promise<string> {
     if (j.error === "invalid_grant") throw new HttpError(409, "The Google Classroom connection has ended. An admin needs to connect it again.");
     console.error("token", j.error); throw new HttpError(502, "Google didn't accept the saved connection. Try again in a few minutes.");
   }
-  cached = { value: j.access_token, expires: Date.now() + (j.expires_in ?? 3600) * 1000, at: data.connected_at };
+  cached = { value: j.access_token, expires: Date.now() + (j.expires_in ?? 3600) * 1000, at: data.connected_at, files: String(j.scope ?? "").split(" ").includes(G + "drive.readonly") };
   return cached.value;
 }
 type Any = Record<string, any>;
+function refused(status: number, j: Any, path: string): never {
+  const msg = String(j?.error?.message ?? "");
+  console.error("classroom", path.replace(/\d{5,}/g, "#"), status, String(j?.error?.status ?? ""));
+  if (status === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(msg + JSON.stringify(j?.error?.details ?? ""))) throw new HttpError(409, "The Google Classroom API isn't turned on in the school's Google Cloud project yet.");
+  if (status === 404) throw new HttpError(404, "That class isn't in Google Classroom any more.");
+  if (status === 401) { cached = null; throw new HttpError(409, "The Google Classroom connection has ended. An admin needs to connect it again."); }
+  if (status === 403 && /SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(msg + JSON.stringify(j?.error?.details ?? ""))) throw new HttpError(403, "This needs one more Google permission. An admin has to connect Google Classroom one more time.", "reconnect");
+  if (status === 403) throw new HttpError(403, "Google didn't allow this. An admin may need to connect again and tick every box.");
+  if (status === 429) throw new HttpError(429, "Google is busy. Try again in a minute.");
+  throw new HttpError(502, `Google Classroom didn't answer (${status}). Try again.`);
+}
 async function list(token: string, path: string, key: string, params: Record<string, string> = {}, pages = MAX_PAGES): Promise<{ items: Any[]; more: boolean }> {
   const items: Any[] = []; let next = "";
   for (let i = 0; i < pages; i++) {
     const q = new URLSearchParams({ ...params, pageSize: String(PAGE), ...(next ? { pageToken: next } : {}) });
     const r = await fetch(`${API}${path}?${q}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const msg = String(j?.error?.message ?? "");
-      console.error("classroom", path.replace(/\d{5,}/g, "#"), r.status, String(j?.error?.status ?? ""));
-      if (r.status === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(msg + JSON.stringify(j?.error?.details ?? ""))) throw new HttpError(409, "The Google Classroom API isn't turned on in the school's Google Cloud project yet.");
-      if (r.status === 404) throw new HttpError(404, "That class isn't in Google Classroom any more.");
-      if (r.status === 401) { cached = null; throw new HttpError(409, "The Google Classroom connection has ended. An admin needs to connect it again."); }
-      if (r.status === 403 && /SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(msg + JSON.stringify(j?.error?.details ?? ""))) throw new HttpError(403, "This needs one more Google permission. An admin has to connect Google Classroom one more time.", "reconnect");
-      if (r.status === 403) throw new HttpError(403, "Google didn't allow this. An admin may need to connect again and tick every box.");
-      if (r.status === 429) throw new HttpError(429, "Google is busy. Try again in a minute.");
-      throw new HttpError(502, `Google Classroom didn't answer (${r.status}). Try again.`);
-    }
+    if (!r.ok) refused(r.status, j, path);
     items.push(...(j[key] ?? [])); next = j.nextPageToken ?? "";
     if (!next) return { items, more: false };
   }
@@ -161,8 +165,11 @@ async function status(req: Request) {
   const only = await viewer(req);
   const { data, error } = await admin.from("google_classroom_connection").select("account_email, connected_at").eq("id", 1).maybeSingle();
   if (error) throw new HttpError(500, "Couldn't check the Google Classroom connection.");
-  if (only) return json(req, { connected: !!data });
-  return json(req, { configured: !!(CLIENT_ID && CLIENT_SECRET), connected: !!data, account_email: data?.account_email ?? ACCOUNT, connected_at: data?.connected_at ?? null });
+  // Files open here once the connection includes Google's "see your Drive files" permission.
+  let files = false;
+  if (data) try { await googleToken(); files = !!cached?.files; } catch { /* the class list says what's wrong */ }
+  if (only) return json(req, { connected: !!data, files });
+  return json(req, { files, configured: !!(CLIENT_ID && CLIENT_SECRET), connected: !!data, account_email: data?.account_email ?? ACCOUNT, connected_at: data?.connected_at ?? null });
 }
 async function connectUrl(req: Request) {
   const email = await requireStaff(req, true);
@@ -199,7 +206,7 @@ async function exchange(req: Request) {
   const missing = SCOPES.filter(s => !granted.includes(s) && !granted.includes(ALSO[s])).map(s => s.slice(G.length));
   if (missing.length) {
     console.error("exchange: missing", missing.join(" "), "| granted", granted.map(s => s.replace(G, "")).join(" "));   // permission names only
-    throw new HttpError(400, `Google didn't include every permission (missing: ${missing.join(", ")}). Click Connect again and tick every Google Classroom box.`);
+    throw new HttpError(400, `Google didn't include every permission (missing: ${missing.join(", ")}). Click Connect again and tick every box.`);
   }
   if (!tok.refresh_token) throw new HttpError(502, "Google didn't grant lasting access. Click Connect again.");
   const { error } = await admin.from("google_classroom_connection").upsert({ id: 1, refresh_token: tok.refresh_token, account_email: account, connected_by: email, connected_at: new Date().toISOString() });
@@ -262,6 +269,104 @@ async function grades(req: Request) {
     work: work.items.map(x => ({ id: String(x.id), title: String(x.title ?? "Untitled"), topic: topic.get(x.topicId) ?? "", points: x.maxPoints ?? null, due: dueOf(x) })), cells });
 }
 
+// ---------------------------------------------------------------- files
+// Drive ids in a web address: a file, a Google Doc, Sheet or Slides, or a folder. Not forms.
+const DRIVE_URL = /https?:\/\/(?:drive|docs)\.google\.com\/(?!(?:[^\s"<>]*\/)?forms\/)[^\s"<>]*?(?:\/d\/|\/folders\/|[?&]id=)([\w-]{10,})/g;
+const driveIds = (s: unknown) => [...String(s ?? "").matchAll(DRIVE_URL)].map(m => m[1]);
+const FOLDER = "application/vnd.google-apps.folder", SHORTCUT = "application/vnd.google-apps.shortcut", NATIVE = "application/vnd.google-apps.";
+const PRINTS = ["document", "spreadsheet", "presentation", "drawing"].map(k => NATIVE + k);   // Google makes a PDF of these
+const FIELDS = "id,name,mimeType,size,parents,trashed,shortcutDetails";
+async function drive(token: string, path: string): Promise<Any> {
+  const r = await fetch(DRIVE + path, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) return j;
+  const why = JSON.stringify(j?.error ?? "");
+  console.error("drive", r.status, String(j?.error?.status ?? ""));
+  if (/SCOPE_INSUFFICIENT|insufficientPermissions|insufficient authentication scopes/i.test(why)) throw new HttpError(403, "Opening files here needs one more Google permission. An admin has to connect Google Classroom one more time.", "reconnect");
+  if (/SERVICE_DISABLED|accessNotConfigured/i.test(why)) throw new HttpError(409, "The Google Drive API isn't turned on in the school's Google Cloud project yet.");
+  if (r.status === 404 || r.status === 403) throw new HttpError(404, `This file was deleted, or it isn't shared with ${ACCOUNT}.`);
+  if (r.status === 401) { cached = null; throw new HttpError(409, "The Google Classroom connection has ended. An admin needs to connect it again."); }
+  if (r.status === 429) throw new HttpError(429, "Google is busy. Try again in a minute.");
+  throw new HttpError(502, `Google Drive didn't answer (${r.status}). Try again.`);
+}
+const about = (token: string, id: string) => drive(token, `/${encodeURIComponent(id)}?supportsAllDrives=true&fields=${FIELDS}`);
+const hidden = (name: unknown, mime: unknown) => ANSWERS.test(String(name)) || mime === NATIVE + "form";   // from CDPH reviewers
+
+// The signed link: only this function can make one, and it opens one file until it runs out.
+const KEY = crypto.subtle.importKey("raw", new TextEncoder().encode("gclassroom-file:" + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+const b64 = (u: Uint8Array) => btoa(Array.from(u, c => String.fromCharCode(c)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+async function ticket(x: Any) {
+  const p = b64(new TextEncoder().encode(JSON.stringify(x)));
+  return p + "." + b64(new Uint8Array(await crypto.subtle.sign("HMAC", await KEY, new TextEncoder().encode(p))));
+}
+async function readTicket(s: string): Promise<Any> {
+  try {
+    const [p, sig] = s.split(".");
+    if (await crypto.subtle.verify("HMAC", await KEY, unb64(sig), new TextEncoder().encode(p))) { const x = JSON.parse(new TextDecoder().decode(unb64(p))); if (x.exp > Date.now()) return x; }
+  } catch { /* refused below */ }
+  throw new HttpError(403, "This link has run out. Open the file again from the class.");
+}
+
+async function open(req: Request) {
+  const { id, reviewer } = await courseId(req), q = new URL(req.url).searchParams, want = q.get("file") ?? "";
+  const m = (q.get("item") ?? "").match(/^([wma])(\d{1,30})$/);
+  if (!m || !/^[\w-]{10,200}$/.test(want)) throw new HttpError(400, "Choose a file first.");
+  if (reviewer && m[1] === "a") throw new HttpError(403, "This file isn't open to you.");
+  const t = await googleToken(), path = `courses/${id}/${{ w: "courseWork", m: "courseWorkMaterials", a: "announcements" }[m[1]]}/${m[2]}`;
+  const r = await fetch(API + path, { headers: { Authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(20_000) }), x = await r.json().catch(() => ({}));
+  if (!r.ok) refused(r.status, x, path);
+  // The same view of the classwork this person gets on the page: only what it links to can be opened.
+  let shown: Any = { url: null, text: String(x.text ?? x.description ?? ""), files: files(x.materials) };
+  if (reviewer) shown = forReviewer(shown, String(x.title ?? ""));
+  const ok = new Set([...shown.files.flatMap((f: Any) => driveIds(f.url)), ...driveIds(shown.text)]);
+  let f = await about(t, want);
+  // Not attached itself: it must sit inside an attached folder.
+  for (let at = f, n = 0; !ok.has(String(at.id)); n++) {
+    if (n > 6 || !at.parents?.[0] || (reviewer && n && hidden(at.name, at.mimeType))) throw new HttpError(403, "This file isn't part of this classwork.");
+    at = await about(t, at.parents[0]).catch(() => { throw new HttpError(403, "This file isn't part of this classwork."); });
+  }
+  if (reviewer && hidden(f.name, f.mimeType)) throw new HttpError(403, "This file isn't open to you.");
+  if (f.mimeType === SHORTCUT && f.shortcutDetails?.targetId) { f = await about(t, f.shortcutDetails.targetId); if (reviewer && hidden(f.name, f.mimeType)) throw new HttpError(403, "This file isn't open to you."); }
+  if (f.trashed) throw new HttpError(404, "This file is in the trash in Google Drive.");
+  const name = String(f.name ?? "File");
+  if (f.mimeType === FOLDER) {
+    const list: Any[] = []; let next = "";
+    for (let i = 0; i < 3; i++) {
+      const j = await drive(t, "?" + new URLSearchParams({ q: `'${f.id}' in parents and trashed = false`, orderBy: "folder,name_natural", pageSize: "200", supportsAllDrives: "true", includeItemsFromAllDrives: "true", fields: "nextPageToken,files(id,name,mimeType,shortcutDetails)", ...(next ? { pageToken: next } : {}) }));
+      list.push(...(j.files ?? [])); next = j.nextPageToken ?? ""; if (!next) break;
+    }
+    return json(req, { kind: "folder", name, more: !!next, files: list.filter(c => !reviewer || !hidden(c.name, c.shortcutDetails?.targetMimeType ?? c.mimeType)).map(c => ({ id: String(c.id), name: String(c.name), folder: c.mimeType === FOLDER })) });
+  }
+  const pdf = PRINTS.includes(f.mimeType);
+  if (!pdf && String(f.mimeType).startsWith(NATIVE)) throw new HttpError(415, "This kind of Google file can only be opened in Google.");
+  // Only types a browser shows safely are shown; everything else is a download.
+  const type = pdf ? "application/pdf" : String(f.mimeType ?? "");
+  const kind = /^(video|audio)\//.test(type) ? "media" : /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/plain)$/.test(type) ? "view" : "download";
+  return json(req, { kind, name, type, size: pdf ? null : Number(f.size) || null, t: await ticket({ f: f.id, pdf, type: kind === "download" ? "application/octet-stream" : type, exp: Date.now() + (kind === "media" ? 4 : 1) * 3600_000 }) });
+}
+async function file(req: Request) {
+  const x = await readTicket(new URL(req.url).searchParams.get("t") ?? ""), t = await googleToken();
+  const h: Record<string, string> = { Authorization: `Bearer ${t}` };
+  let url = `${DRIVE}/${encodeURIComponent(x.f)}?alt=media&supportsAllDrives=true`;
+  if (x.pdf) url = https((await drive(t, `/${encodeURIComponent(x.f)}?supportsAllDrives=true&fields=exportLinks`)).exportLinks?.["application/pdf"]) ?? `${DRIVE}/${encodeURIComponent(x.f)}/export?mimeType=application/pdf`;
+  else {
+    // A player asks for a video in parts; each answer is at most 8 MB so it never runs into the server's time limit.
+    const m = (req.headers.get("range") ?? "").match(/^bytes=(\d+)-(\d*)$/);
+    if (m) h.Range = `bytes=${m[1]}-${Math.min(m[2] ? +m[2] : Infinity, +m[1] + 8 * 1024 * 1024 - 1)}`;
+  }
+  const r = await fetch(url, { headers: h });
+  if (!r.ok) {
+    const why = await r.text().catch(() => "");
+    console.error("drive file", r.status);
+    if (r.status === 416) return new Response(null, { status: 416, headers: corsHeaders(req) });
+    throw new HttpError(r.status === 429 ? 429 : 502, /cannotDownload|exportSizeLimit/i.test(why) ? "The file's owner turned off downloads in Google Drive, or it's too big to open here." : "Google Drive didn't send this file. Try again.");
+  }
+  const out: Record<string, string> = { ...corsHeaders(req), "Content-Type": x.type, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": x.type === "application/octet-stream" ? "attachment" : "inline" };
+  for (const k of ["content-length", "content-range", "accept-ranges"]) { const v = r.headers.get(k); if (v && !(k === "content-length" && r.headers.get("content-encoding"))) out[k] = v; }
+  return new Response(r.body, { status: r.status, headers: out });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
   const route = new URL(req.url).pathname.split("/").filter(Boolean).pop(), m = `${req.method} ${route}`;
@@ -270,6 +375,8 @@ Deno.serve(async (req) => {
     if (m === "GET courses") return await courses(req);
     if (m === "GET course") return await course(req);
     if (m === "GET grades") return await grades(req);
+    if (m === "GET open") return await open(req);
+    if (m === "GET file") return await file(req);
     if (m === "POST connect-url") return await connectUrl(req);
     if (m === "POST exchange") return await exchange(req);
     if (m === "POST disconnect") return await disconnect(req);
