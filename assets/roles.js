@@ -74,7 +74,7 @@ function open(r) {
 /* ---------------- the on/off switches (New features) ---------------- */
 const on = () => ((C.S.settings || {}).features || {}).reviewers === "on";
 const ROWS = {
-  roles: ["Instructors", "Instructors open only the classes assigned to them. Nothing changes for admins and office staff, except that the Members card leaves Student Management.", () => C.rolesOn(),
+  roles: ["Instructors", "Instructors open only the classes assigned to them. Nothing changes for admins and office staff, except that the Members card leaves Class Management.", () => C.rolesOn(),
     { title: "Turn on instructor access?", text: "Instructors can open the classes assigned to them. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" },
     { title: "Turn off instructor access?", text: "Instructors can't open any class until it's back on. Their assigned classes are kept.", ok: "Turn off" }],
   reviewers: ["CDPH reviewers", "People on the CDPH reviewers list can read the Learning Management System, for the classes you allow each of them, and nothing else in strmera.", on,

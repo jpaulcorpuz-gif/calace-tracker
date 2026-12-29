@@ -601,14 +601,14 @@ function renderRail() {
   // One "Students" entry; the programs are a segmented control on that page.
   const nStu = S.students.filter(s => !s.withdrawn && !s.dropped && paid.has(s.id) && !pastEnd(s)).length;
   $("programs").innerHTML = pageAllowed("students") || can("programs")
-    ? `<li><button type="button" data-stuhub="1" aria-current="${S.page === "students" || S.page === "other"}"><span>${icon("users")}Students</span><span class="ct">${nStu || ""}</span></button></li>` : "";
+    ? `<li><button type="button" data-stuhub="1" aria-current="${S.page === "students" || S.page === "other"}"><span>${icon("users")}Student Management</span><span class="ct">${nStu || ""}</span></button></li>` : "";
   $("add-student").textContent = S.page === "other" ? "+ Add " + OTHER[S.other].label + " sign-up" : "+ Add student";
   $("nav-log").setAttribute("aria-current", S.page === "log");
   $("nav-comms").setAttribute("aria-current", S.page === "comms"); $("nav-comms-li").hidden = !pageAllowed("comms");
   $("nav-time").setAttribute("aria-current", S.page === "timeclock"); $("nav-time-li").hidden = !pageAllowed("timeclock"); if (window.CalaceTime) CalaceTime.badge();
   $("nav-billing").setAttribute("aria-current", S.page === "billing"); $("nav-billing-li").hidden = !pageAllowed("billing");
   $("nav-lms").setAttribute("aria-current", S.page === "lms" || S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || S.page === "chat" || S.page === "inbox" || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram" || S.page === "gclassroom"); $("nav-lms-li").hidden = !pageAllowed("lms");
-  if (isInstructor()) { $("nav-lms").querySelector("span").lastChild.textContent = "My classes"; $("nav-lms").title = "The classes assigned to you"; }
+  if (isInstructor()) { $("nav-lms").querySelector("span").lastChild.textContent = "Class Management"; $("nav-lms").title = "The classes assigned to you"; }
   $("nav-avail").setAttribute("aria-current", S.page === "availability"); $("nav-avail-li").hidden = !pageAllowed("availability");
   $("nav-inbox").setAttribute("aria-current", S.page === "inbox" || S.page === "chat"); $("nav-inbox-li").hidden = !isInstructor() || !pageAllowed("inbox"); if (isInstructor() && (S.page === "inbox" || S.page === "chat")) $("nav-lms").setAttribute("aria-current", "false");
   if (!isInstructor() && timeOffTab()) CalaceAvail.badge();
@@ -658,7 +658,7 @@ function renderHeader() {
     portal: ["Announcements", "The announcements students see on their dashboard, and the dashboard link."],
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
     attendance: ["Attendance", "Theory check-ins from the Student Portal and clinical attendance. Pick a start date, schedule and class day."],
-    lms: isInstructor() ? ["My classes", "Attendance, grades, members, materials and messages for the classes assigned to you."] : ["Student Management", "Everything for one program and start date: materials, attendance, members, grades, messages and the Student Portal."],
+    lms: isInstructor() ? ["Class Management", "Attendance, grades, members, materials and messages for the classes assigned to you."] : ["Class Management", "Everything for one program and start date: materials, attendance, members, grades, messages and the Student Portal."],
     workspace: isInstructor() ? ["Schedule & Records", "Your class's published Program Schedule, and the CDPH records (E276C) to review and sign."] : ["Academic Workspace", "Staff only. Curriculum templates, each start date's Program Schedule and the setup checklist."],
     materials: ["Program Materials", isInstructor() ? "Modules, slides, videos and reviewers your students see. You can open them; the office makes changes." : "Modules, slides, videos, reviewers and resources students see in their LMS. Add links or upload files, then publish."],
     grades: ["Grades", "Module quiz and final exam scores for a start date. Click a score to see every attempt" + (isInstructor() ? " or give a student more time." : ", correct a score or give a student more time.")],
@@ -680,7 +680,7 @@ function renderHeader() {
     ["f-logprog", "f-odate", "q", "views", "f-status", "f-cohort", "f-sched", "f-loc"].forEach(id => $(id).hidden = true);
     $("prog-title").textContent = plain[0];
     // Attendance and the Academic Workspace live inside the LMS: show the way back.
-    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || ((S.page === "chat" || S.page === "inbox") && !isInstructor()) || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram" || S.page === "gclassroom") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">${isInstructor() ? "My classes" : "Student Management"}</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
+    if ((S.page === "portal" || S.page === "attendance" || S.page === "workspace" || S.page === "materials" || S.page === "grades" || S.page === "members" || ((S.page === "chat" || S.page === "inbox") && !isInstructor()) || S.page === "library" || S.page === "classrooms" || S.page === "classroom" || S.page === "lprogram" || S.page === "gclassroom") && pageAllowed("lms")) $("prog-title").innerHTML = `<button type="button" class="lms-crumb" data-page="lms">Class Management</button><span class="lms-sep" aria-hidden="true">›</span>${esc(plain[0])}`;
     $("ledger").innerHTML = `<span>${esc(plain[1])}</span>`;
     return;
   }
