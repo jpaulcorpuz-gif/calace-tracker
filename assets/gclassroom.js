@@ -268,7 +268,43 @@ async function showFolder(btn) {
     box.innerHTML = d.files.length ? `<b>${esc(d.name)}</b><ul class="gcc-files">${d.files.map(f => `<li>${fileBtn(f.id, btn.dataset.gcfi, f.folder ? "/folders/" : "", tile(f), "gcc-file")}</li>`).join("")}</ul>${d.more ? `<p class="gcc-note">Only the first files are shown.</p>` : ""}` : `<p class="gcc-note">This folder is empty.</p>`;
   } catch (e) { box.innerHTML = `<p class="gcc-note" role="alert">${esc(e.message)}</p>`; }
 }
-const fileInfo = b => call(`open?id=${encodeURIComponent(V.course)}&item=${encodeURIComponent(b.dataset.gcfi)}&file=${encodeURIComponent(b.dataset.gcf)}`);
+const fileInfo = b => call(`open?id=${encodeURIComponent(V.course)}&item=${encodeURIComponent(b.dataset.gcfi)}&file=${encodeURIComponent(b.dataset.gcf)}&v=2`);
+// Google's web copy of a Sheet or a Doc is a zip: a page per tab, its styles and its pictures.
+async function unzip(buf) {
+  const v = new DataView(buf), out = []; let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("The file didn't open. Try again.");
+  for (let n = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true); n--;) {
+    const how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl)), from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
+    const raw = new Blob([new Uint8Array(buf, from, size)]);
+    if (!name.endsWith("/")) out.push({ name, data: how ? await new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob() : raw });
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return out;
+}
+const dataUrl = (b, type) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(new Blob([b], { type })); });
+// Draws the copy like the Google page it came from. Each page sits in a frame where no script can run.
+async function showCopy(d, f, blob) {
+  const all = await unzip(await blob.arrayBuffer()), pages = all.filter(x => /\.html?$/i.test(x.name)), pics = {}; let css = "";
+  if (!pages.length) throw new Error("The file didn't open. Try again.");
+  for (const x of all) {
+    const k = (x.name.match(/\.(css|png|jpe?g|gif|webp)$/i) || [])[1]; if (!k) continue;
+    if (/css/i.test(k)) css += await x.data.text(); else pics[x.name.split("/").pop()] = await dataUrl(x.data, "image/" + k.toLowerCase().replace("jpg", "jpeg"));
+  }
+  const sheet = f.kind === "sheet", look = sheet ? "html,body{margin:0;background:#fff}" : "html{background:#f8f9fa}body{box-sizing:border-box;max-width:816px!important;margin:16px auto!important;background:#fff;box-shadow:0 1px 3px rgba(60,64,67,.3)}@media(max-width:700px){body{padding:20px!important;margin:0!important}}img{max-width:100%}";
+  const page = async x => { const h = new DOMParser().parseFromString(await x.data.text(), "text/html"); h.querySelectorAll("script,link,base,meta[http-equiv]").forEach(n => n.remove());
+    h.querySelectorAll("img[src]").forEach(n => { const p = pics[decodeURIComponent(n.getAttribute("src")).split("/").pop()]; if (p) n.src = p; });
+    h.querySelectorAll("a[href]").forEach(a => { if (/^https?:/i.test(a.getAttribute("href"))) { a.target = "_blank"; a.rel = "noopener"; } });
+    const s = h.createElement("style"); s.textContent = css; h.head.prepend(s); const s2 = h.createElement("style"); s2.textContent = look; h.head.append(s2); return "<!doctype html>" + h.documentElement.outerHTML; };
+  const st = d.createElement("style"); st.textContent = "body{display:grid!important;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);justify-content:stretch!important;height:100vh;min-height:0!important;text-align:left!important;align-items:stretch!important}header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid #dadce0;background:#fff}header i{flex:none;width:22px;height:28px;border-radius:3px;background:" + (sheet ? "#188038" : "#1a73e8") + "}header b{font-weight:500;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}header span{margin-left:auto;flex:none;font-size:13px;background:#f1f3f4;border-radius:12px;padding:4px 10px}iframe{border:0;width:100%;height:100%;background:#fff}nav{display:flex;overflow-x:auto;background:#f8f9fa;border-top:1px solid #dadce0;padding:0 8px}nav button{flex:none;border:0;background:none;font:500 14px/1 system-ui,sans-serif;color:#444746;padding:13px 16px;cursor:pointer}nav button[aria-pressed=true]{background:#e1e9f7;color:#0b57d0}nav button:focus-visible{outline:2px solid #0b57d0;outline-offset:-2px}";
+  const el = (t, o) => Object.assign(d.createElement(t), o || {}), head = el("header"), frame = el("iframe", { title: f.name }), nav = el("nav");
+  head.append(el("i"), el("b", { textContent: f.name }), el("span", { textContent: "View only" }));
+  frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox"); nav.setAttribute("aria-label", "Sheet tabs");
+  const go = async i => { [...nav.children].forEach((b, n) => b.setAttribute("aria-pressed", n === i)); frame.srcdoc = await page(pages[i]); };
+  if (sheet) pages.forEach((x, i) => nav.append(el("button", { type: "button", textContent: x.name.split("/").pop().replace(/\.html?$/i, ""), onclick: () => go(i) })));
+  d.head.append(st); d.body.replaceChildren(head, frame, ...(sheet ? [nav] : [])); await go(0);
+}
 // The new tab has to open on the click itself; the file follows once it has arrived.
 async function openFile(btn) {
   if ("gcfd" in btn.dataset) return showFolder(btn);
@@ -276,7 +312,9 @@ async function openFile(btn) {
   const d = win.document, say = m => { if (!win.closed) d.getElementById("m").textContent = m; };
   d.write('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Opening…</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8f9fa;color:#3c4043;font:16px/1.5 system-ui,sans-serif;text-align:center}p{padding:24px;max-width:480px}video{max-width:100%;max-height:100vh}</style><body><p id="m" role="status">Opening the file…</p></body></html>'); d.close();
   try {
-    const f = await fileInfo(btn), url = C.url + "file?t=" + encodeURIComponent(f.t);
+    const f = await fileInfo(btn);
+    if (f.kind === "google") { if (!win.closed) { win.opener = null; win.location.replace(f.url); } return; }
+    const url = C.url + "file?t=" + encodeURIComponent(f.t);
     if (f.kind === "folder") { win.close(); btn.dataset.gcfd = ""; return showFolder(btn); }
     if (win.closed) return;
     d.title = f.name;
@@ -285,6 +323,7 @@ async function openFile(btn) {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The file didn't open. Try again.");
     const parts = [], rd = res.body.getReader(); let got = 0;
     for (;;) { const { done, value } = await rd.read(); if (done) break; if (win.closed) { rd.cancel(); return; } parts.push(value); got += value.length; say(`Opening ${f.name}… ${f.size ? Math.min(99, Math.round(got / f.size * 100)) + "%" : (got / 1048576).toFixed(1) + " MB"}`); }
+    if (f.kind === "sheet" || f.kind === "doc") return await showCopy(d, f, new Blob(parts));
     const blob = URL.createObjectURL(new Blob(parts, { type: f.kind === "download" ? "application/octet-stream" : f.type === "text/plain" ? "text/plain;charset=utf-8" : f.type }));
     if (f.kind === "view") { win.location.replace(blob); return; }
     const a = d.createElement("a"); a.href = blob; a.download = f.name; a.textContent = "Save it again"; d.getElementById("m").textContent = `${f.name} can't be shown in a browser, so it was downloaded. Open it from your Downloads. `; d.getElementById("m").append(a); a.click();
