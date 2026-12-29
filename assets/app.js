@@ -5563,7 +5563,7 @@ async function lhRender(t, owner, again) {
   if (LH.missing) { t.innerHTML = `<div class="lc-empty"><b>The Learning Hub isn't set up yet.</b><p>Run the Learning Hub SQL (migration 53) in Supabase, then reload.</p></div>`; return; }
   const topics = LH.topics, room = owner.classroom_id ? lcRoom(owner.classroom_id) : null;
   const shownRes = tp => LH.res.filter(x => x.topic_id === tp.id && (!pv || (lhLive(x) && (x.kind !== "quiz" || ((LH.quizzes.find(q => q.id === x.quiz_id) || {}).status === "published")))));
-  const stat = x => { if (x.kind === "quiz") { const q = LH.quizzes.find(z => z.id === x.quiz_id) || {}; return q.status === "published" ? ["✓ Published", "ok"] : ["Draft", "due"]; }
+  const stat = x => { if (x.kind === "quiz") { const q = LH.quizzes.find(z => z.id === x.quiz_id) || {}; return q.status === "published" ? ["✓ Published", "ok"] : qzWaits(q) ? [`Shows ${ptWhen(q.publish_at)}`, "go"] : ["Draft", "due"]; }
     return x.status === "draft" ? ["Draft", "due"] : x.status === "scheduled" && !lhLive(x) ? [`Shows ${new Date(x.publish_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`, "go"] : ["✓ Published", "ok"]; };
   const sub = x => { if (x.kind === "quiz") { const c = LH.qn[x.quiz_id] || { n: 0, pts: 0 }; return `Assessment · ${c.n} ${c.n === 1 ? "question" : "questions"} · ${+c.pts.toFixed(2)} pts`; } return LH_KINDS[x.kind][0] + (x.file_name ? ` · ${x.file_name}` : x.url ? ` · ${matHost(x.url)}` : " · Text"); };
   const card = x => { const [l, ic, c] = LH_KINDS[x.kind] || LH_KINDS.link, [st, sc] = stat(x);
@@ -5624,7 +5624,7 @@ async function lhDelete(x, reload) {
     const { count } = await sb.from("quiz_attempts").select("id", { count: "exact", head: true }).eq("quiz_id", x.quiz_id);
     if (count) {
       if (!(await askConfirm({ title: `Retire ${q.title || x.title}?`, text: `Students have taken it ${count} ${count === 1 ? "time" : "times"}. It's kept with their scores but leaves the Learning Hub.`, ok: "Retire quiz", danger: true }))) return;
-      const a = await sb.from("quizzes").update({ archived: true, status: "draft" }).eq("id", x.quiz_id); if (a.error) return toast(errText(a.error));
+      const a = await sb.from("quizzes").update({ archived: true, status: "draft", publish_at: null }).eq("id", x.quiz_id); if (a.error) return toast(errText(a.error));
       const b = await sb.from("lms_resources").delete().eq("id", x.id); if (b.error) return toast(errText(b.error));
     } else {
       if (!(await askConfirm({ title: `Delete ${q.title || x.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
@@ -5778,6 +5778,7 @@ async function lhCopyDrawer(owner, pick) {
   };
   form();
 }
+const lhQuizTitle = t => t && t.module ? `Module ${t.module} Quiz: ${t.title}` : /final/i.test((t && t.title) || "") ? "Final Exam" : `${(t && t.title) || "New"} Quiz`;
 // Open the quiz builder for a v2 quiz (or a new one in a topic).
 async function lhQuiz(id, topic, again) {
   const owner = LH.owner, key = lhKeyOf(owner);
@@ -5796,7 +5797,7 @@ async function lhQuiz(id, topic, again) {
     QZ.ed = { quiz: { ...qz }, topic_id: r ? r.topic_id : null, qs: (data || []).map(qzRow), pics: (data || []).map(x => x.image_path).filter(Boolean), removed: [], ctx };
   } else {
     const mod = topic && topic.module, fin = !mod && /final/i.test((topic && topic.title) || "");
-    QZ.ed = { quiz: { program: ctx.program, module: mod || null, is_final: fin, title: fin ? "Final Examination" : mod ? `Module ${mod} Quiz: ${topic.title}` : `${(topic && topic.title) || "New"} Quiz`, instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, topic_id: topic ? topic.id : null, qs: [], removed: [], ctx };
+    QZ.ed = { quiz: { program: ctx.program, module: mod || null, is_final: fin, title: lhQuizTitle(topic), instructions: "", time_limit_min: null, shuffle: true, show_answers: "after_due", status: "draft" }, topic_id: topic ? topic.id : null, qs: [], removed: [], ctx };
   }
   window.scrollTo({ top: 0 }); again();
 }
@@ -6577,6 +6578,10 @@ const qzAddDays = (d, n) => { const [y, m, dd] = d.split("-").map(Number); retur
 // LMS settings (LMS > Academic Workspace > Settings): quiz deadline time and day, reminders, member visibility.
 const lmsCfg = () => { const v = (S.settings && S.settings.lms) || {}; return { deadline_time: v.deadline_time || "17:00", deadline_days: v.deadline_days == null ? 1 : +v.deadline_days, show_members: v.show_members !== false, reminders: { enabled: false, before_hours: 48, overdue: true, failed: true, repeat_days: 3, ...(v.reminders || {}) } }; };
 // A date and time in Pacific time as an ISO timestamp (handles daylight saving).
+const ptLocal = d => d ? new Date(d).toLocaleString("sv-SE", { timeZone: "America/Los_Angeles" }).slice(0, 16).replace(" ", "T") : "";   // for a date-and-time box, in Pacific time
+const ptWhen = d => new Date(d).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+// A quiz waiting for its date is a draft with publish_at. The database publishes it when the time comes (private.quiz_publish_due).
+const qzWaits = q => q.status === "draft" && !!q.publish_at;
 function ptISO(day, hm) {
   const [y, m, d] = day.split("-").map(Number), [H, M] = hm.split(":").map(Number), want = Date.UTC(y, m - 1, d, H, M);
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -6655,16 +6660,21 @@ function qzEditor(w, edit) {
   const letter = j => String.fromCharCode(65 + j);
   const totalPts = E.qs.reduce((t, q) => t + (num(q.points) > 0 ? num(q.points) : 1), 0);
   const topicOpts = X ? X.topics.map(t => [t.id, (t.module ? `Module ${t.module}: ` : "") + t.title]) : [];
+  // The topic already says what the quiz is: a module topic holds that module's quiz, the final examination topic holds the final.
+  // "Counts as" is asked only when the topic doesn't say it, or a saved quiz differs from it.
+  const auto = id => { const t = X && X.topics.find(x => x.id === id); return !t ? "" : t.module ? "module" : /final/i.test(t.title) ? "final" : ""; };
+  const kind = auto(E.topic_id), askType = !!X && (!kind || (kind === "final") !== !!qz.is_final), waits = qz.status === "scheduled" || qzWaits(qz);
   const pic = (q, i) => `<div class="qz-img">${q.image_path || q.file ? `<img data-qimg="${i}"${q.pic ? ` src="${esc(q.pic)}"` : ""} alt="${esc(qzAlt(q, i))}"><div class="qz-imgx"><label>Describe the picture <small>(read aloud to students who can't see it)</small><input type="text" maxlength="300" data-qalt="${i}" value="${esc(q.image_alt || "")}" placeholder="For example: a diagram of the heart"${dis}></label>${edit ? `<span><button class="lnk" type="button" data-qpick="${i}">Replace image</button><button class="lnk danger" type="button" data-qimgdel="${i}">Remove image</button></span>` : ""}</div>` : edit ? `<button class="lnk" type="button" data-qpick="${i}">+ Add image</button>` : ""}<p class="err-t" data-qie="${i}"${q.picErr || q.picBad ? "" : " hidden"}>${esc(q.picErr || (q.picBad ? "The saved picture didn't load. Reload the page to try again." : ""))}</p></div>`;
   w.innerHTML = `<div class="mat-page qz-page">
     ${QZ.missing ? `<p class="warn-note">Run the Quizzes SQL in Supabase to turn on quizzes.</p>` : ""}
     <button class="lnk" type="button" id="qz-back">‹ ${X ? esc(X.back) : "Back to Program Materials"}</button>
-    <div class="ws-card"><h3>${qz.id ? "Edit" : "New"} ${qz.is_final ? "final exam" : qz.module ? `module ${qz.module} quiz` : "quiz"}</h3>
+    <div class="ws-card"><h3>${qz.id ? "Edit" : "New"} quiz</h3>
       <div class="fg qz-set">
         ${field("qz-title", "Title", qz.title, "text", "w")}
-        ${X ? sel("qz-topic", "Topic", E.topic_id || "", topicOpts) + sel("qz-type", "Counts as", qz.is_final ? "final" : "module", [["module", "Module quiz (the topic's module number)"], ["final", "Final exam"]]) : sel("qz-prog", "Program", qz.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
+        ${X ? sel("qz-topic", "Topic", E.topic_id || "", topicOpts) + (askType ? sel("qz-type", "Counts as", qz.is_final ? "final" : "module", [["module", "Module quiz (the topic's module number)"], ["final", "Final exam"]]) : "") : sel("qz-prog", "Program", qz.program, LMS_PROGRAMS.concat([["all", "All programs"]]))}
         ${field("qz-time", "Time limit in minutes (blank = none)", qz.time_limit_min || "", "number")}
-        ${sel("qz-status", "Status", qz.status, [["draft", "Draft: students can't see it"], ["published", "Published: students can take it"]])}
+        ${sel("qz-status", "Status", waits ? "scheduled" : qz.status, [["draft", "Draft: students can't see it"], ["published", "Published: students can take it"], ["scheduled", "Scheduled: students see it from a date and time"]])}
+        <div class="f" id="qz-atf"${waits ? "" : " hidden"}><label for="qz-at">Show from (Pacific time)</label><input id="qz-at" type="datetime-local" value="${esc(qz.at != null ? qz.at : ptLocal(qz.publish_at))}"${dis}>${X && X.owner.program_id ? `<small class="small-note">Classrooms you make before this time copy the date. Classrooms you make after it show the quiz right away.</small>` : ""}</div>
         <div class="f"><span class="lbl">Order</span><label class="chk"><input type="checkbox" id="qz-shuffle"${qz.shuffle ? " checked" : ""}${dis}> Shuffle questions and answers for each attempt</label></div>
         <div class="f w"><label for="qz-instr">Instructions <small>(optional, shown before the quiz starts)</small></label><textarea id="qz-instr" rows="2"${dis}>${esc(qz.instructions || "")}</textarea></div>
       </div>
@@ -6684,15 +6694,22 @@ function qzEditor(w, edit) {
   if (!edit) { w.querySelectorAll("input,select,textarea").forEach(x => x.disabled = true); return; }
   $("qz-cancel").onclick = close;
   // Typing keeps the draft in memory; adding, removing or moving re-draws.
-  const grab = () => { qz.title = $("qz-title").value; if (X) { E.topic_id = +$("qz-topic").value || null; const t = X.topics.find(x => x.id === E.topic_id); qz.is_final = $("qz-type").value === "final"; qz.module = qz.is_final ? null : (t && t.module) || null; } else qz.program = $("qz-prog").value;
-    qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.status = $("qz-status").value; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
+  const grab = () => { qz.title = $("qz-title").value; if (X) { E.topic_id = +$("qz-topic").value || null; const t = X.topics.find(x => x.id === E.topic_id); if ($("qz-type")) qz.is_final = $("qz-type").value === "final"; qz.module = qz.is_final ? null : (t && t.module) || null; } else qz.program = $("qz-prog").value;
+    qz.time_limit_min = +$("qz-time").value > 0 ? Math.round(+$("qz-time").value) : null; qz.status = $("qz-status").value; qz.at = $("qz-at").value; if (qz.status !== "scheduled") qz.publish_at = null; qz.shuffle = $("qz-shuffle").checked; qz.instructions = $("qz-instr").value; };
   w.querySelectorAll("[data-qp]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qp].prompt = t.value; });
   w.querySelectorAll("[data-qc]").forEach(t => t.oninput = () => { const [i, j] = t.dataset.qc.split(":").map(Number); E.qs[i].choices[j] = t.value; });
   w.querySelectorAll("[data-qpt]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qpt].points = t.value; const tot = E.qs.reduce((s, q) => s + (num(q.points) > 0 ? num(q.points) : 1), 0); const el = w.querySelector(".qz-tot"); if (el) el.textContent = `· ${+tot.toFixed(2)} ${tot === 1 ? "point" : "points"} total`; });
   w.querySelectorAll("[data-qfb]").forEach(t => t.oninput = () => { E.qs[+t.dataset.qfb].feedback = t.value; });
   w.querySelectorAll(".qz-ch input[type=radio]").forEach(r => r.onchange = () => { E.qs[+r.name.slice(3)].answer = +r.value; });
   const redraw = () => { grab(); qzEditor(w, edit); };
-  if (X) { $("qz-topic").onchange = redraw; $("qz-type").onchange = redraw; }
+  $("qz-status").onchange = e => { $("qz-atf").hidden = e.target.value !== "scheduled"; if (e.target.value === "scheduled") $("qz-at").focus(); };
+  w.querySelector(".qz-page").oninput = () => { $("qz-err").hidden = true; };   // an old "fix this" message goes once something is changed
+  if (X) {
+    // Another topic: the kind follows it, and so does a title nobody has typed over.
+    $("qz-topic").onchange = () => { const was = X.topics.find(x => x.id === E.topic_id); grab(); const now = X.topics.find(x => x.id === E.topic_id), k = auto(E.topic_id);
+      if (k) { qz.is_final = k === "final"; qz.module = qz.is_final ? null : now.module; } if (!qz.title.trim() || qz.title === lhQuizTitle(was)) qz.title = lhQuizTitle(now); qzEditor(w, edit); };
+    if ($("qz-type")) $("qz-type").onchange = redraw;
+  }
   $("qz-add").onclick = () => { E.qs.push({ prompt: "", choices: ["", "", "", ""], answer: -1, points: 1, feedback: "" }); redraw(); setTimeout(() => { const t = w.querySelector(`[data-qp="${E.qs.length - 1}"]`); if (t) { t.focus(); t.scrollIntoView({ block: "center" }); } }, 30); };
   w.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => { const [q] = E.qs.splice(+b.dataset.qdel, 1); if (q.id) E.removed.push(q.id); redraw(); });
   w.querySelectorAll("[data-qmove]").forEach(b => b.onclick = () => { const [i, dir] = b.dataset.qmove.split(":").map(Number); const [q] = E.qs.splice(i, 1); E.qs.splice(i + dir, 0, q); redraw(); });
@@ -6720,7 +6737,10 @@ function qzEditor(w, edit) {
       if (!(pts > 0)) return fail(`Question ${i + 1}: points must be more than 0.`);
       rows.push({ id: q.id, seq: i + 1, prompt: String(q.prompt).trim(), choices: keep.map(([c]) => c), answer: ans, points: Math.round(pts * 100) / 100, feedback: String(q.feedback || "").trim() || null });
     }
-    if (qz.status === "published" && !rows.length) return fail("Add at least one question before publishing.");
+    if (qz.status !== "draft" && !rows.length) return fail(`Add at least one question before ${qz.status === "published" ? "publishing" : "scheduling"}.`);
+    const later = qz.status === "scheduled", at = later && qz.at ? ptISO(qz.at.slice(0, 10), qz.at.slice(11, 16)) : null;
+    if (later && !at) return fail("Pick the date and time students start seeing it.");
+    if (later && new Date(at) <= new Date()) return fail("That time has already passed. Pick a later one, or choose Published to show it now.");
     $("qz-save").disabled = true; $("qz-save").textContent = "Saving…";
     try {
       // New pictures go up first. If one fails, nothing about the quiz has changed yet and everything typed is still here.
@@ -6729,7 +6749,7 @@ function qzEditor(w, edit) {
         if (up.error) throw new Error(`The picture for question ${i + 1} didn't upload (${errText(up.error)}). Nothing was saved yet, and your questions and pictures are still here. Press Save quiz to try again.`);
         q.image_path = path; q.file = null; }
       rows.forEach((r, i) => { r.image_path = E.qs[i].image_path || null; r.image_alt = E.qs[i].image_path ? String(E.qs[i].image_alt || "").trim() || null : null; });
-      const meta = { program: X ? X.program : qz.program, module: qz.is_final ? null : qz.module, is_final: qz.is_final, title: qz.title.trim(), instructions: (qz.instructions || "").trim() || null, time_limit_min: qz.time_limit_min, shuffle: qz.shuffle, show_answers: qz.show_answers, status: qz.status };
+      const meta = { program: X ? X.program : qz.program, module: qz.is_final ? null : qz.module, is_final: qz.is_final, title: qz.title.trim(), instructions: (qz.instructions || "").trim() || null, time_limit_min: qz.time_limit_min, shuffle: qz.shuffle, show_answers: qz.show_answers, status: later ? "draft" : qz.status, publish_at: at };
       if (X) Object.assign(meta, X.owner.classroom_id ? { classroom_id: X.owner.classroom_id } : { lms_program_id: X.owner.program_id });
       let id = qz.id; const isNew = !id;
       if (id) { const { error } = await sb.from("quizzes").update(meta).eq("id", id); if (error) throw error; }
@@ -6741,14 +6761,14 @@ function qzEditor(w, edit) {
       await qzDropPics((E.pics || []).filter(p => !rows.some(r => r.image_path === p)));
       if (X) { await X.saved(id, meta, isNew, E.topic_id); QZ.ed = null; X.redraw(); }
       else { QZ.ed = null; await matLoad(); renderMaterials(); }
-      toast(qz.status === "published" ? "Quiz saved and published." : "Quiz saved as a draft.");
+      toast(later ? `Quiz saved. Students see it from ${ptWhen(at)} (Pacific).` : qz.status === "published" ? "Quiz saved and published." : "Quiz saved as a draft.");
     } catch (e) { $("qz-save").disabled = false; $("qz-save").textContent = "Save quiz"; fail(/quizzes_one/.test(e.message || "") ? (qz.is_final ? "There's already a final exam here. Edit that one instead." : "There's already a quiz for that module here. Edit that one instead.") : errText(e)); }
   };
   if ($("qz-del")) $("qz-del").onclick = async () => {
     const { count } = await sb.from("quiz_attempts").select("id", { count: "exact", head: true }).eq("quiz_id", qz.id);
     if (count) {
       if (!(await askConfirm({ title: `Retire ${qz.title}?`, text: `Students have taken it ${count} ${count === 1 ? "time" : "times"}, so it's kept with their scores but hidden. You can then make a new quiz for this ${qz.is_final ? "final" : "module"}.`, ok: "Retire quiz", danger: true }))) return;
-      const { error } = await sb.from("quizzes").update({ archived: true, status: "draft" }).eq("id", qz.id); if (error) return fail(errText(error));
+      const { error } = await sb.from("quizzes").update({ archived: true, status: "draft", publish_at: null }).eq("id", qz.id); if (error) return fail(errText(error));
       if (X) await sb.from("lms_resources").delete().eq("quiz_id", qz.id);
     } else {
       if (!(await askConfirm({ title: `Delete ${qz.title}?`, text: "The quiz and its questions are deleted. No student has taken it.", ok: "Delete", danger: true }))) return;
