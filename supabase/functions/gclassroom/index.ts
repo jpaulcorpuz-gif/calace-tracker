@@ -274,8 +274,11 @@ async function grades(req: Request) {
 const DRIVE_URL = /https?:\/\/(?:drive|docs)\.google\.com\/(?!(?:[^\s"<>]*\/)?forms\/)[^\s"<>]*?(?:\/d\/|\/folders\/|[?&]id=)([\w-]{10,})/g;
 const driveIds = (s: unknown) => [...String(s ?? "").matchAll(DRIVE_URL)].map(m => m[1]);
 const FOLDER = "application/vnd.google-apps.folder", SHORTCUT = "application/vnd.google-apps.shortcut", NATIVE = "application/vnd.google-apps.";
-const PRINTS = ["document", "spreadsheet", "presentation", "drawing"].map(k => NATIVE + k);   // Google makes a PDF of these
-const FIELDS = "id,name,mimeType,size,parents,trashed,shortcutDetails";
+const PRINTS = ["document", "spreadsheet", "presentation", "drawing"].map(k => NATIVE + k);   // Google makes a copy of these
+// The page draws a Sheet or a Doc from Google's web copy (a zip), so it still looks like one. Slides have no such copy: PDF.
+const COPY: Record<string, [string, string]> = { [NATIVE + "spreadsheet"]: ["sheet", "application/zip"], [NATIVE + "document"]: ["doc", "application/zip"], [NATIVE + "drawing"]: ["view", "image/png"] };
+const LINKED = ["anyoneWithLink", "anyone"];   // Drive's own ids for "Anyone with the link"
+const FIELDS = "id,name,mimeType,size,parents,trashed,shortcutDetails,permissionIds,webViewLink";
 async function drive(token: string, path: string): Promise<Any> {
   const r = await fetch(DRIVE + path, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
   const j = await r.json().catch(() => ({}));
@@ -338,6 +341,12 @@ async function open(req: Request) {
     }
     return json(req, { kind: "folder", name, more: !!next, files: list.filter(c => !reviewer || !hidden(c.name, c.shortcutDetails?.targetMimeType ?? c.mimeType)).map(c => ({ id: String(c.id), name: String(c.name), folder: c.mimeType === FOLDER })) });
   }
+  // Pages opened before this still ask without v=2, and get a PDF.
+  const now = q.get("v") === "2", link = https(f.webViewLink);
+  // Shared with anyone who has the link: the real file opens in Google, and Google asks for no sign-in.
+  if (now && link && (f.permissionIds ?? []).some((p: string) => LINKED.includes(p))) return json(req, { kind: "google", name, url: link });
+  const copy = now ? COPY[f.mimeType] : undefined;
+  if (copy) return json(req, { kind: copy[0], name, type: copy[1], size: null, t: await ticket({ f: f.id, as: copy[1], type: copy[1], exp: Date.now() + 3600_000 }) });
   const pdf = PRINTS.includes(f.mimeType);
   if (!pdf && String(f.mimeType).startsWith(NATIVE)) throw new HttpError(415, "This kind of Google file can only be opened in Google.");
   // Only types a browser shows safely are shown; everything else is a download.
@@ -349,7 +358,8 @@ async function file(req: Request) {
   const x = await readTicket(new URL(req.url).searchParams.get("t") ?? ""), t = await googleToken();
   const h: Record<string, string> = { Authorization: `Bearer ${t}` };
   let url = `${DRIVE}/${encodeURIComponent(x.f)}?alt=media&supportsAllDrives=true`;
-  if (x.pdf) url = https((await drive(t, `/${encodeURIComponent(x.f)}?supportsAllDrives=true&fields=exportLinks`)).exportLinks?.["application/pdf"]) ?? `${DRIVE}/${encodeURIComponent(x.f)}/export?mimeType=application/pdf`;
+  const as = x.as ?? (x.pdf ? "application/pdf" : "");
+  if (as) url = https((await drive(t, `/${encodeURIComponent(x.f)}?supportsAllDrives=true&fields=exportLinks`)).exportLinks?.[as]) ?? `${DRIVE}/${encodeURIComponent(x.f)}/export?mimeType=${encodeURIComponent(as)}`;
   else {
     // A player asks for a video in parts; each answer is at most 8 MB so it never runs into the server's time limit.
     const m = (req.headers.get("range") ?? "").match(/^bytes=(\d+)-(\d*)$/);
