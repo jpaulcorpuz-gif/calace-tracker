@@ -112,6 +112,7 @@ function flags(e) {
   return f.map(([k, l]) => `<span class="pill ${k}">${esc(l)}</span>`).join(" ");
 }
 const late = e => !e.clock_out && (now() - new Date(e.clock_in) > 14 * 36e5 || (e.shift_end && now() - new Date(e.shift_end) > 36e5));
+const HOME = "Work from home";
 const where = e => [e.shift_label, e.place_name].filter(Boolean).join(" · ") || "No shift";
 const brk = e => num(e.unpaid_min) ? hm(e.unpaid_min) + " unpaid break" : "";
 
@@ -121,6 +122,8 @@ function viewMe() {
   const m = T.me, o = m.open, on = o && o.breaks.find(b => !b.ended_at), r = ready(), next = m.shifts.filter(s => !r.includes(s)).slice(0, 6);
   if (T.shift === null || (T.shift !== "none" && !r.some(s => s.id === T.shift))) T.shift = r.length ? r[0].id : "none";
   const sh = r.find(s => s.id === T.shift), fixed = sh && sh.place_id, can = r.length || m.cfg.unscheduled;
+  if (T.place === "home" ? !m.cfg.elsewhere : T.place && !m.places.some(p => String(p.id) === T.place)) T.place = "";
+  const pl = placeOf(), first = sh && sh.place_name ? sh.place_name : m.places.length ? "Choose a place" : "No place chosen";
   const clock = o ? `<section class="tc-clock ${on ? "brk" : "in"}"><p class="tc-k">${on ? `On ${on.paid ? "a paid" : "an unpaid"} break since ${esc(time(on.started_at))}` : `Clocked in since ${esc(time(o.clock_in))}${day(o.clock_in) !== today() ? ", " + esc(long(o.clock_in)) : ""}`}</p>
       <p class="tc-big num" id="tc-run" role="timer" aria-label="Time worked"></p><p class="tc-sub">${esc(where(o))}</p>
       <div class="tc-acts">${on ? `<button class="primary" type="button" id="tc-back">End break</button>` : `<button class="ghost" type="button" data-brk="0">Unpaid break</button><button class="ghost" type="button" data-brk="1">Paid break</button>`}<button class="${on ? "ghost" : "primary"}" type="button" id="tc-out">Clock out</button></div></section>`
@@ -128,8 +131,9 @@ function viewMe() {
     : `<section class="tc-clock"><p class="tc-k">${esc(long(now()))}</p><p class="tc-big num" id="tc-now"></p>
       ${can ? `${r.length ? `<fieldset class="tc-pick"><legend>What are you clocking in for?</legend>${r.map(s => `<label><input type="radio" name="tc-shift" value="${s.id}"${T.shift === s.id ? " checked" : ""}><span><b>${esc(s.title)}</b><small>${esc(time(s.starts))} – ${esc(time(s.ends))}${s.place_name ? " · " + esc(s.place_name) : ""}</small></span></label>`).join("")}
         ${m.cfg.unscheduled ? `<label><input type="radio" name="tc-shift" value="none"${T.shift === "none" ? " checked" : ""}><span><b>Something else</b><small>Not one of these shifts</small></span></label>` : ""}</fieldset>` : ""}
-      ${fixed ? "" : `<div class="f tc-place"><label for="tc-place">Where are you working?</label><select id="tc-place"><option value="">${m.cfg.elsewhere ? "Somewhere else" : "Choose a place"}</option>${m.places.map(p => `<option value="${p.id}"${String(p.id) === T.place ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>`}
-      <div class="tc-acts"><button class="primary" type="button" id="tc-in">Clock in</button></div>` : `<p class="tc-sub">${m.shifts.length ? `You can clock in from ${num(m.cfg.early_min)} minutes before your next shift.` : "You have no shift on the Schedule to clock in for."}</p>`}
+      ${fixed ? "" : `<div class="f tc-place"><label for="tc-place">Where are you working?</label><select id="tc-place"><option value="">${esc(first)}</option>${m.places.map(p => `<option value="${p.id}"${String(p.id) === T.place ? " selected" : ""}>${esc(p.name)}</option>`).join("")}${m.cfg.elsewhere ? `<option value="home"${T.place === "home" ? " selected" : ""}>${HOME}</option>` : ""}</select></div>`}
+      ${pl ? `<div class="tc-at"><b>${esc(pl.name)}</b>${pl.address ? `<small>${esc(pl.address)}</small>` : ""}${pl.checked && pl.lat != null ? `<div class="tc-map" id="tc-map"></div><small>${m.cfg.geofence ? `You need to be within ${num(pl.radius_ft).toLocaleString("en-US")} ft to clock in.` : `Your distance is saved, but it won't stop you clocking in.`}</small>` : ""}</div>` : ""}
+      <button class="primary tc-round" type="button" id="tc-in">${C.icon("clock")}<span>Clock in</span></button>` : `<p class="tc-sub">${m.shifts.length ? `You can clock in from ${num(m.cfg.early_min)} minutes before your next shift.` : "You have no shift on the Schedule to clock in for."}</p>`}
       <p class="small-note">Your location is read once when you clock in and once when you clock out, only at places with a map point. Only the distance is saved.</p></section>`;
   const open = m.entries.filter(e => !e.clock_out).length, pend = new Set(m.changes.filter(c => c.status === "pending").map(c => c.entry_id));
   return `${clock}
@@ -142,6 +146,21 @@ function viewMe() {
       <div class="tc-mid">${c.kind === "request" ? "You asked: " : "The office: "}${esc(c.reason)}${c.decision_note ? `<small>Office: ${esc(c.decision_note)}</small>` : ""}</div>${stat(c)}${c.status === "pending" ? `<button class="ghost sm" type="button" data-cancel="${c.id}">Cancel</button>` : ""}</div>`).join("")}</div></section>` : ""}`;
 }
 const stat = c => `<span class="pill ${c.kind === "void" ? "off" : { pending: "due", approved: "ok", declined: "hold", cancelled: "off" }[c.status]}">${c.kind === "admin" ? "Changed" : c.kind === "void" ? "Removed" : { pending: "Waiting", approved: "Approved", declined: "Declined", cancelled: "Cancelled" }[c.status]}</span>`;
+// The place this clock-in would use: the shift's own place, or the one chosen.
+function placeOf() {
+  const sh = ready().find(s => s.id === T.shift), id = sh && sh.place_id ? sh.place_id : T.place && T.place !== "home" ? +T.place : null;
+  return id ? T.me.places.find(p => p.id === id) || null : null;
+}
+// The page redraws every minute: the same map is put back instead of loading again.
+function meMap() {
+  const box = $("tc-map"), p = box && placeOf(); if (!p || !window.CalaceMap) return;
+  const k = [p.id, p.lat, p.lng, p.radius_ft].join();
+  if (T.map && T.map.k === k) { box.replaceWith(T.map.el); if (T.map.api) T.map.api.size(); return; }
+  if (T.map && T.map.api) T.map.api.remove();
+  const mine = T.map = { k, el: box, api: null }; box.setAttribute("role", "img"); box.setAttribute("aria-label", `Map of ${p.name}`);
+  const off = () => { mine.el.classList.add("off"); };
+  CalaceMap.make(box, { off }).then(a => { if (!a) { if (T.map === mine) T.map = null; return; } mine.api = a; a.show(p.lat, p.lng, p.radius_ft); }, () => { off(); });
+}
 function wireMe(w) {
   const o = T.me.open, run = () => {
     if ($("tc-run")) { const s = Math.floor(worked(o) * 60); $("tc-run").textContent = [s / 3600, s / 60 % 60, s % 60].map(x => String(Math.floor(x)).padStart(2, "0")).join(":"); }
@@ -149,11 +168,13 @@ function wireMe(w) {
   };
   run(); tick = setInterval(run, 1000); if (SH()) SH().wireMine(w);
   w.querySelectorAll('[name="tc-shift"]').forEach(i => i.onchange = () => { T.shift = i.value === "none" ? "none" : +i.value; draw(); const n = w.querySelector('[name="tc-shift"]:checked'); if (n) n.focus(); });
-  if ($("tc-place")) $("tc-place").onchange = e => { T.place = e.target.value; };
+  meMap();
+  if ($("tc-place")) $("tc-place").onchange = e => { T.place = e.target.value; draw(); if ($("tc-place")) $("tc-place").focus(); };
   if ($("tc-in")) $("tc-in").onclick = () => {
-    const sh = T.me.shifts.find(s => s.id === T.shift), pid = sh && sh.place_id ? sh.place_id : T.place ? +T.place : null, pl = T.me.places.find(p => p.id === pid);
-    $("tc-in").textContent = pl && pl.checked ? "Checking your location…" : "Clocking in…";
-    act(async () => { const pos = pl && pl.checked ? await position(15000) : null; await rpc("time_clock_in", { p_event: sh ? sh.id : null, p_place: pid, ...(pos || NOPOS) }); T.shift = null; }, "You're clocked in.");
+    const sh = T.me.shifts.find(s => s.id === T.shift), home = !(sh && sh.place_id) && T.place === "home", pid = sh && sh.place_id ? sh.place_id : home || !T.place ? null : +T.place, pl = T.me.places.find(p => p.id === pid);
+    if (!pid && !home && T.me.places.length && !(sh && sh.place_name)) { C.toast("Choose where you're working first."); return void ($("tc-place") && $("tc-place").focus()); }
+    $("tc-in").lastElementChild.textContent = pl && pl.checked ? "Checking your location…" : "Clocking in…";
+    act(async () => { const pos = pl && pl.checked ? await position(15000) : null; await rpc("time_clock_in", { p_event: sh ? sh.id : null, p_place: pid, ...(pos || NOPOS), ...(home ? { p_home: true } : {}) }); T.shift = null; }, "You're clocked in.");
   };
   if ($("tc-out")) $("tc-out").onclick = async () => {
     const note = await C.askText({ title: "Clock out?", text: `You've worked ${hm(worked(o))} so far.`, label: "Note for the office (optional)", required: false, ok: "Clock out", rows: 2 });
@@ -221,7 +242,7 @@ function viewSetup() {
       <p><button class="ghost" type="button" id="tc-newplace">Add a place</button></p></section>
     <section class="ov-sec"><h2>Rules</h2><div class="tc-rules">
       ${sw("tr-geofence", c.geofence, "Must be at the place to clock in", "Only for places with a map point. Phones can be wrong or tricked, so treat this as a check, not proof. Clocking out is never blocked.")}
-      ${sw("tr-elsewhere", c.elsewhere, "Allow “Somewhere else”", "People can clock in without choosing a place. Their location isn't checked.")}
+      ${sw("tr-elsewhere", c.elsewhere, "Allow “Work from home”", "People can choose Work from home when they clock in. Their location isn't checked.")}
       ${sw("tr-unscheduled", c.unscheduled, "Allow clocking in without a shift", "For office staff and work that isn't on the Schedule.")}
       <div class="tc-rule"><div><b>Earliest clock-in for a shift</b><small>Minutes before the shift starts.</small></div><input type="number" id="tr-early" min="0" max="240" value="${num(c.early_min)}" aria-label="Minutes before the shift"></div>
       ${sw("tr-auto", c.auto_out, "Clock out automatically after a shift", "For people who forget. Only works for shifts on the Schedule, and the entry is marked.")}
@@ -269,15 +290,35 @@ function editor({ mode, e }) {
   if ($("te-del")) $("te-del").onclick = async () => { const why = await C.askText({ title: "Remove this time entry?", text: "It stops counting. A record of it is kept in the history.", label: "Reason", ok: "Remove entry", danger: true }); if (why) run(() => rpc("time_admin_void", { p_entry: e.id, p_reason: why }), "Entry removed."); };
 }
 function placeEditor(p) {
-  const run = dialog(p ? p.name : "Add a place", "Where people can clock in.", `<section><div class="fg">${C.field("tp-name", "Name", p ? p.name : "")}${C.sel("tp-site", "Clinical site", p ? p.site_id : "", [["", "Not a clinical site"]].concat((C.S.sites || []).filter(s => s.active !== false).map(s => [s.id, s.short_name])))}</div>${C.field("tp-addr", "Address (optional)", p ? p.address || "" : "")}</section>
-    <section><h3>Map point</h3>${C.field("tp-pos", "Position", p && p.lat != null ? p.lat + ", " + p.lng : "")}<p class="small-note">In Google Maps, right-click the building and click the two numbers at the top to copy them, then paste them here. Or stand there and use the button. Leave it empty to skip the location check.</p>
-      <p class="tc-acts"><button class="ghost" type="button" id="tp-here">Use where I am now</button><a class="lnk" id="tp-map" target="_blank" rel="noopener" hidden>See on map</a></p>
-      ${C.field("tp-rad", "How close they must be, in feet", p ? p.radius_ft : 500, "number")}${C.chk("tp-on", "In use", !p || p.active)}</section>`, "Save place");
-  const pos = () => { const s = $("tp-pos").value.trim(); if (!s) return [null, null]; const m = s.match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)?$/); return m ? [+m[1], +m[2]] : null; };
-  const map = () => { const x = pos(), a = $("tp-map"); a.hidden = !x || x[0] === null; if (!a.hidden) a.href = `https://www.google.com/maps?q=${x[0]},${x[1]}`; };
-  map(); $("tp-pos").oninput = map;
-  $("tp-here").onclick = async () => { const b = $("tp-here"); b.disabled = true; b.textContent = "Finding you…"; const x = await position(15000); if (!$("tp-here")) return; b.disabled = false; b.textContent = "Use where I am now"; if (!x) return C.toast("Your location couldn't be read. Allow location for this site and try again."); $("tp-pos").value = x.p_lat.toFixed(6) + ", " + x.p_lng.toFixed(6); map(); C.toast(`Position found, accurate to about ${Math.round(x.p_acc * 3.28)} ft.`); };
-  $("tc-form").onsubmit = ev => { ev.preventDefault(); run(async () => { const x = pos(); if (!x) throw new Error("The position should be two numbers with a comma, like 37.3688, -121.9010."); return rpc("time_place_save", { p_id: p ? p.id : null, p: { name: $("tp-name").value, site_id: $("tp-site").value || null, address: $("tp-addr").value, lat: x[0], lng: x[1], radius_ft: Math.round(num($("tp-rad").value)), active: $("tp-on").checked } }); }, "Place saved."); };
+  const run = dialog(p ? p.name : "Add a place", "Where people can clock in.", `<section><div class="fg">${C.field("tp-name", "Name", p ? p.name : "")}${C.sel("tp-site", "Clinical site", p ? p.site_id : "", [["", "Not a clinical site"]].concat((C.S.sites || []).filter(s => s.active !== false).map(s => [s.id, s.short_name])))}</div>
+      <div class="f"><label for="tp-addr">Address</label><div class="tp-find"><input type="text" id="tp-addr" value="${esc(p ? p.address || "" : "")}" placeholder="Street, city, state"><button class="ghost" type="button" id="tp-go">Find on map</button></div></div><div id="tp-hits" class="tp-hits" aria-live="polite"></div></section>
+    <section><h3>Map point</h3><div class="tc-map" id="tp-canvas"></div><p class="small-note" id="tp-hint">Find the address, or click the map. Drag the pin to the right spot. The circle is where people can clock in.</p>
+      <div class="fg">${C.field("tp-rad", "How close they must be, in feet", p ? p.radius_ft : 500, "number")}${C.field("tp-pos", "Position", p && p.lat != null ? p.lat + ", " + p.lng : "")}</div><input type="range" id="tp-slide" min="100" max="2000" step="50" aria-label="How close they must be, in feet">
+      <p class="tc-acts"><button class="ghost" type="button" id="tp-here">Use where I am now</button><a class="lnk" id="tp-map" target="_blank" rel="noopener" hidden>See on Google Maps</a></p>
+      <p class="small-note">You can also paste the position from Google Maps: right-click the building and click the two numbers. Leave the position empty to skip the location check.</p>${C.chk("tp-on", "In use", !p || p.active)}</section>`, "Save place");
+  const pos = () => { const s = $("tp-pos").value.trim(); if (!s) return [null, null]; const m = s.match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)?$/); return m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180 ? [+m[1], +m[2]] : null; };
+  let map = null; const ft = () => num($("tp-rad").value);
+  const show = keep => { const x = pos(), a = $("tp-map"); a.hidden = !x || x[0] === null; if (!a.hidden) a.href = `https://www.google.com/maps?q=${x[0]},${x[1]}`; if (map && x) map.show(x[0], x[1], ft(), keep); };
+  const put = (lat, lng, keep) => { $("tp-pos").value = lat.toFixed(6) + ", " + lng.toFixed(6); show(keep); };
+  const off = () => { if ($("tp-canvas")) { $("tp-canvas").classList.add("off"); $("tp-hint").textContent = "The map can't be shown right now. You can still type or paste the position below and save."; } };
+  $("tp-slide").value = ft(); show();
+  if (window.CalaceMap) CalaceMap.make($("tp-canvas"), { move: (lat, lng) => { if ($("tp-pos")) put(lat, lng, true); }, off }).then(a => { map = a; if (a && $("tp-pos")) show(); }, off); else off();
+  $("tp-pos").oninput = () => show();
+  $("tp-rad").oninput = () => { $("tp-slide").value = ft(); show(); };
+  $("tp-slide").oninput = () => { $("tp-rad").value = $("tp-slide").value; show(); };
+  const find = async () => {
+    const q = $("tp-addr").value.trim(), b = $("tp-go"), h = $("tp-hits"); if (!q) { h.textContent = "Type an address first."; return $("tp-addr").focus(); }
+    if (b.disabled) return; b.disabled = true; b.textContent = "Searching…"; h.textContent = "";
+    let l = [], bad = ""; try { l = await CalaceMap.find(q); } catch (e) { bad = e.message; }
+    if (!b.isConnected) return; b.disabled = false; b.textContent = "Find on map";
+    if (bad || !l.length) { h.textContent = bad || "No match. Check the address, or click the map to set the pin."; return; }
+    const pick = i => { put(l[i].lat, l[i].lng); h.querySelectorAll("button").forEach((x, k) => x.setAttribute("aria-pressed", k === i)); };
+    h.innerHTML = `<small>${l.length === 1 ? "Found:" : "Choose the right one:"}</small>` + l.map((x, i) => `<button type="button" aria-pressed="false" data-hit="${i}">${esc(x.name)}</button>`).join("");
+    h.querySelectorAll("[data-hit]").forEach(x => x.onclick = () => pick(+x.dataset.hit)); if (l.length === 1) pick(0);
+  };
+  $("tp-go").onclick = find; $("tp-addr").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); find(); } };
+  $("tp-here").onclick = async () => { const b = $("tp-here"); b.disabled = true; b.textContent = "Finding you…"; const x = await position(15000); if (!b.isConnected) return; b.disabled = false; b.textContent = "Use where I am now"; if (!x) return C.toast("Your location couldn't be read. Allow location for this site and try again."); put(x.p_lat, x.p_lng); C.toast(`Position found, accurate to about ${Math.round(x.p_acc * 3.28)} ft.`); };
+  $("tc-form").onsubmit = ev => { ev.preventDefault(); run(async () => { const x = pos(); if (!x) throw new Error("The position should be two numbers with a comma, like 37.3688, -121.9010."); return rpc("time_place_save", { p_id: p ? p.id : null, p: { name: $("tp-name").value, site_id: $("tp-site").value || null, address: $("tp-addr").value, lat: x[0], lng: x[1], radius_ft: Math.round(ft()), active: $("tp-on").checked } }); }, "Place saved."); };
 }
 
 /* ---------------- on/off switch (Staff & permissions, admins only) ---------------- */
