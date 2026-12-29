@@ -45,8 +45,12 @@ const sub = c => [c.section, c.room].filter(Boolean).join(" · ");
 const empty = (title, more = "") => `<div class="gcc-empty"><b>${title}</b>${more}</div>`;
 const day = (s, time) => { const d = new Date(s); return !s || isNaN(d) ? "" : d.toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric", ...(time ? { hour: "numeric", minute: "2-digit" } : {}) }); };
 const ext = (url, label, cls) => url ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : "";
+// Files in Google Drive open through strmera (the office account reads them), so nobody has to sign in to Google. Needs V.st.files.
+const DRIVE_URL = /https?:\/\/(?:drive|docs)\.google\.com\/(?!(?:[^\s"<>]*\/)?forms\/)[^\s"<>]*?(?:\/d\/|\/folders\/|[?&](?:amp;)?id=)([\w-]{10,})/;
+const driveId = (u, key) => key && V.st && V.st.files && u ? (DRIVE_URL.exec(u) || [])[1] : "";
+const fileBtn = (id, key, u, label, cls) => `<button type="button" class="${cls}" data-gcf="${esc(id)}" data-gcfi="${esc(key)}"${/\/folders\//.test(u) ? ' data-gcfd aria-expanded="false"' : ""}>${label}</button>`;
 // Plain text from Google: escaped first, then web addresses become links.
-const text = t => esc(t).replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<])+/g, u => { const m = u.match(/^(.*?)([.,;:!?)]*)$/); return `<a href="${m[1]}" target="_blank" rel="noopener">${m[1]}</a>${m[2]}`; });
+const text = (t, key) => esc(t).replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<])+/g, u => { const m = u.match(/^(.*?)([.,;:!?)]*)$/), id = driveId(m[1], key); return id ? fileBtn(id, key, m[1], m[1], "gcc-inl") + m[2] : `<a href="${m[1]}" target="_blank" rel="noopener">${m[1]}</a>${m[2]}`; });
 // Google sends the newest first, so Module 17 would come before Module 1. Numbered titles go 1, 2, 3…; the rest follow in Google's order.
 const NUM = [/\bmod(?:ule)?s?[\s.#:_-]*(\d{1,2})(?!\d|\s*(?:[-–—&]|to|and|through)\s*\d)/i, /\b(?:quiz|chapter|unit|week|lesson|part|slides?|test|day|section)[\s.#:_-]*(\d{1,2})(?!\d|\s*(?:[-–—&/]|to|and|through)\s*\d)/i, /^\W*(\d{1,2})(?=[\s.):_-])(?!\s*[-–—]\s*\d)/];
 const num = t => { for (const re of NUM) { const m = re.exec(t || ""); if (m) return +m[1]; } return Infinity; };
@@ -157,7 +161,7 @@ const byName = l => [...l].sort((a, b) => nameOf(a).localeCompare(nameOf(b), "en
 // What People and Grades show until the names and grades are here; "" when they are.
 function gradesWait() {
   const g = V.gr || {};
-  if (g.err) return empty(g.code === "reconnect" ? "Names and grades need one more Google permission." : "The names and grades didn't load.", `<p>${esc(g.code !== "reconnect" ? g.err : C.isAdmin() ? `Connect once more as ${C.account} and tick every Google Classroom box, so strmera can also read the students' names. It stays view only.` : "An admin has to connect Google Classroom one more time.")}</p>
+  if (g.err) return empty(g.code === "reconnect" ? "Names and grades need one more Google permission." : "The names and grades didn't load.", `<p>${esc(g.code !== "reconnect" ? g.err : C.isAdmin() ? `Connect once more as ${C.account} and tick every box, so strmera can also read the students' names. It stays view only.` : "An admin has to connect Google Classroom one more time.")}</p>
     ${g.code !== "reconnect" ? `<button type="button" class="gcc-btn" id="gcr-gagain">Try again</button>` : C.isAdmin() ? `<button type="button" class="gcc-btn gcc-btn-main" id="gcr-connect">Connect ${esc(C.account)}</button>` : ""}`);
   return !g.data ? `<p class="gcc-note">Loading…</p>` : g.data.students.length ? "" : empty("No students have joined this class.");
 }
@@ -192,27 +196,27 @@ function gradesView() {
 function connectBox(again) {
   if (C.isReviewer()) return empty("Google Classroom isn't available right now.", "<p>Please let CAL ACE Nursing Academy know.</p>");
   if (!C.isAdmin()) return empty(again ? "Google Classroom needs to be connected again." : "Google Classroom isn't connected yet.", "<p>An admin can connect it on this page.</p>");
-  return empty(again ? "Connect Google Classroom again" : "Connect Google Classroom", `<p>Sign in once as <b>${esc(C.account)}</b> and tick every Google Classroom box. Staff can then see its classes here without signing in to Google. They can't post, grade or change anything.</p>
+  return empty(again ? "Connect Google Classroom again" : "Connect Google Classroom", `<p>Sign in once as <b>${esc(C.account)}</b> and tick every box. Staff can then see its classes here without signing in to Google. They can't post, grade or change anything.</p>
     <button type="button" class="gcc-btn gcc-btn-main" id="gcr-connect">Connect ${esc(C.account)}</button>`);
 }
 const kindIcon = x => x.kind === "Question" ? "question" : x.kind ? "work" : "material";
-const fileIcon = k => /^Video/.test(k) ? "video" : /^(Form|Quiz)/.test(k) ? "quiz" : k === "Link" ? "link" : "file";
-function files(x) {
+const fileIcon = k => /^Video/.test(k) ? "video" : /^(Form|Quiz)/.test(k) ? "quiz" : k === "Link" ? "link" : k === "Folder" ? "folder" : "file";
+function files(x, key) {
   if (!x.files.length) return "";
   const tile = f => `<span class="gcc-fi">${icon(fileIcon(f.kind))}</span><span class="gcc-ft"><b>${esc(f.title)}</b><small>${esc(f.kind)}</small></span>`;
-  return `<ul class="gcc-files">${inOrder(x.files, f => f.title).map(f => `<li>${ext(f.url, tile(f), "gcc-file") || `<span class="gcc-file">${tile(f)}</span>`}</li>`).join("")}</ul>`;
+  return `<ul class="gcc-files">${inOrder(x.files, f => f.title).map(f => `<li>${(driveId(f.url, key) && fileBtn(driveId(f.url, key), key, f.url, tile({ ...f, kind: /\/folders\//.test(f.url) ? "Folder" : f.kind }), "gcc-file")) || ext(f.url, tile(f), "gcc-file") || `<span class="gcc-file">${tile(f)}</span>`}</li>`).join("")}</ul>`;
 }
 // One row of Classwork. It opens on a click, one at a time, like Google's.
 function item(x) {
-  const meta = [x.kind || "Material", x.points != null ? `${x.points} points` : "", x.due && x.created ? "Posted " + day(x.created) : ""].filter(Boolean).join(" · ");
-  return `<details class="gcc-item" name="gcc-item" data-gcri="${esc((x.kind ? "w" : "m") + x.id)}"><summary><span class="gcc-dot${x.kind ? " gcc-work" : ""}">${icon(kindIcon(x))}</span><span class="gcc-line"><b>${esc(x.title)}</b><span>${x.due ? "Due " + esc(day(x.due, true)) : x.created ? "Posted " + esc(day(x.created)) : ""}</span></span></summary>
-    <div class="gcc-body"><p class="gcc-meta">${esc(meta)}</p>${x.text ? `<p class="gcc-text">${text(x.text)}</p>` : ""}${files(x)}</div>${x.url ? `<div class="gcc-foot">${ext(x.url, "Open in Google Classroom", "gcc-link")}</div>` : ""}</details>`;
+  const key = (x.kind ? "w" : "m") + x.id, meta = [x.kind || "Material", x.points != null ? `${x.points} points` : "", x.due && x.created ? "Posted " + day(x.created) : ""].filter(Boolean).join(" · ");
+  return `<details class="gcc-item" name="gcc-item" data-gcri="${esc(key)}"><summary><span class="gcc-dot${x.kind ? " gcc-work" : ""}">${icon(kindIcon(x))}</span><span class="gcc-line"><b>${esc(x.title)}</b><span>${x.due ? "Due " + esc(day(x.due, true)) : x.created ? "Posted " + esc(day(x.created)) : ""}</span></span></summary>
+    <div class="gcc-body"><p class="gcc-meta">${esc(meta)}</p>${x.text ? `<p class="gcc-text">${text(x.text, key)}</p>` : ""}${files(x, key)}</div>${x.url ? `<div class="gcc-foot">${ext(x.url, "Open in Google Classroom", "gcc-link")}</div>` : ""}</details>`;
 }
 function workView(d) {
   const all = [...d.work, ...d.materials]; if (!all.length) return empty("No classwork in this class yet.");
   const by = new Map(); all.forEach(x => { const k = x.topic || ""; by.set(k, [...(by.get(k) || []), x]); });
   const none = by.get(""), topics = inOrder([...by].filter(([k]) => k), g => g[0]), rows = xs => inOrder(xs, x => x.title).map(item).join("");
-  return `<div class="gcc-cw">${C.isReviewer() ? `<p class="gcc-note">Some files open in Google and may ask you to sign in or request access.</p>` : ""}
+  return `<div class="gcc-cw">${C.isReviewer() && !V.st.files ? `<p class="gcc-note">Some files open in Google and may ask you to sign in or request access.</p>` : ""}
     ${topics.length ? `<div class="gcc-filter"><label><span>Topic filter</span><select id="gcr-topic"><option value="">All topics</option>${topics.map(([k], i) => `<option value="${i}">${esc(k)}</option>`).join("")}</select></label><button type="button" class="gcc-link" id="gcr-fold">Collapse all</button></div>` : ""}
     ${none ? `<section data-gcrs="none">${rows(none)}</section>` : ""}
     ${topics.map(([k, xs], i) => `<details open class="gcc-topic" data-gcrs="${i}"><summary><h2>${esc(k)}</h2>${icon("down", "gcc-turn")}</summary>${rows(xs)}</details>`).join("")}</div>`;
@@ -224,7 +228,7 @@ function streamView(c, d) {
   return `<div class="gcc-stream"><div class="gcc-banner" style="--c:${color(c.id)}">${ART}<div><h2>${esc(c.name)}</h2>${sub(c) ? `<p>${esc(sub(c))}</p>` : ""}</div></div>
     <div class="gcc-cols"><aside class="gcc-up"><b>Upcoming</b>${next.length ? next.map(x => `<button type="button" data-gcrgo="w${esc(x.id)}"><span>Due ${esc(day(x.due))}</span>${esc(x.title)}</button>`).join("") : "<span>No work due soon</span>"}</aside>
     <div class="gcc-posts">${posts.length ? posts.map(({ x, post }) => post
-      ? `<article class="gcc-post gcc-ann"><header><span class="gcc-dot gcc-work">${icon("post")}</span><span><b>Announcement</b><small>${esc(day(x.created))}</small></span>${x.url ? ext(x.url, icon("open"), "gcc-ib").replace("<a ", '<a aria-label="Open this announcement in Google Classroom" title="Open in Google Classroom" ') : ""}</header>${x.text ? `<p class="gcc-text">${text(x.text)}</p>` : ""}${files(x)}</article>`
+      ? `<article class="gcc-post gcc-ann"><header><span class="gcc-dot gcc-work">${icon("post")}</span><span><b>Announcement</b><small>${esc(day(x.created))}</small></span>${x.url ? ext(x.url, icon("open"), "gcc-ib").replace("<a ", '<a aria-label="Open this announcement in Google Classroom" title="Open in Google Classroom" ') : ""}</header>${x.text ? `<p class="gcc-text">${text(x.text, "a" + x.id)}</p>` : ""}${files(x, "a" + x.id)}</article>`
       : `<button type="button" class="gcc-post" data-gcrgo="${esc((x.kind ? "w" : "m") + x.id)}"><span class="gcc-dot${x.kind ? " gcc-work" : ""}">${icon(kindIcon(x))}</span><span><b>New ${what(x)}: ${esc(x.title)}</b><small>${esc(day(x.created))}</small></span></button>`).join("") : empty("Nothing here yet.")}</div></div></div>`;
 }
 function courseView(c) {
@@ -249,6 +253,42 @@ function navView(cur) {
   const go = (k, i, l) => `<button type="button" class="gcc-nb" data-gcra="${k}"${!cur && V.arch === k ? ' aria-current="page"' : ""}>${icon(i)}<span>${l}</span><small>${n(k)}</small></button>`;
   return `<div class="gcc-navw"><nav class="gcc-nav" id="gcc-nav" aria-label="Google Classroom">${go(false, "home", "Home")}${go(true, "archive", "Archived classes")}
     <p>${C.isReviewer() ? "Classes" : "Teaching"}</p>${[...a.pinned, ...a.rest].map(c => `<button type="button" class="gcc-nc" data-gcrd="${esc(c.id)}"${cur && cur.id === c.id ? ' aria-current="page"' : ""}>${avatar(c.name, c.id)}<span><b>${esc(c.name)}</b><small>${esc(sub(c))}</small></span></button>`).join("")}</nav></div>`;
+}
+// Until an admin connects once more, files still open in Google and ask for a sign-in.
+const filesBox = () => V.st && V.st.connected && V.st.files === false && C.isAdmin() ? `<div class="gcc-err"><span>Files still ask people to sign in to Google. Connect once more as ${esc(C.account)} and tick every box, so they open right here for staff and CDPH reviewers.</span> <button type="button" class="gcc-btn gcc-btn-main" id="gcr-connect2">Connect ${esc(C.account)}</button></div>` : "";
+async function showFolder(btn) {
+  const li = btn.closest("li") || btn, old = btn.getAttribute("aria-expanded") === "true";
+  if (old) { btn.setAttribute("aria-expanded", "false"); btn.gcBox.remove(); return; }
+  btn.setAttribute("aria-expanded", "true");
+  const box = btn.gcBox = document.createElement(li === btn ? "span" : "li"); box.className = "gcc-folder"; box.innerHTML = `<p class="gcc-note">Loading…</p>`; li.after(box);
+  try {
+    const d = await fileInfo(btn);
+    if (d.kind !== "folder") throw new Error("This folder didn't open. Try again.");
+    const tile = f => `<span class="gcc-fi">${icon(f.folder ? "folder" : "file")}</span><span class="gcc-ft"><b>${esc(f.name)}</b><small>${f.folder ? "Folder" : "Drive file"}</small></span>`;
+    box.innerHTML = d.files.length ? `<b>${esc(d.name)}</b><ul class="gcc-files">${d.files.map(f => `<li>${fileBtn(f.id, btn.dataset.gcfi, f.folder ? "/folders/" : "", tile(f), "gcc-file")}</li>`).join("")}</ul>${d.more ? `<p class="gcc-note">Only the first files are shown.</p>` : ""}` : `<p class="gcc-note">This folder is empty.</p>`;
+  } catch (e) { box.innerHTML = `<p class="gcc-note" role="alert">${esc(e.message)}</p>`; }
+}
+const fileInfo = b => call(`open?id=${encodeURIComponent(V.course)}&item=${encodeURIComponent(b.dataset.gcfi)}&file=${encodeURIComponent(b.dataset.gcf)}`);
+// The new tab has to open on the click itself; the file follows once it has arrived.
+async function openFile(btn) {
+  if ("gcfd" in btn.dataset) return showFolder(btn);
+  const win = window.open("", "_blank"); if (!win) return C.toast("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
+  const d = win.document, say = m => { if (!win.closed) d.getElementById("m").textContent = m; };
+  d.write('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Opening…</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8f9fa;color:#3c4043;font:16px/1.5 system-ui,sans-serif;text-align:center}p{padding:24px;max-width:480px}video{max-width:100%;max-height:100vh}</style><body><p id="m" role="status">Opening the file…</p></body></html>'); d.close();
+  try {
+    const f = await fileInfo(btn), url = C.url + "file?t=" + encodeURIComponent(f.t);
+    if (f.kind === "folder") { win.close(); btn.dataset.gcfd = ""; return showFolder(btn); }
+    if (win.closed) return;
+    d.title = f.name;
+    if (f.kind === "media") { const v = d.createElement(/^audio/.test(f.type) ? "audio" : "video"); v.controls = v.autoplay = true; v.onerror = () => { v.replaceWith(Object.assign(d.createElement("p"), { textContent: "Your browser can't play this video." })); }; v.src = url; d.getElementById("m").replaceWith(v); return; }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The file didn't open. Try again.");
+    const parts = [], rd = res.body.getReader(); let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; if (win.closed) { rd.cancel(); return; } parts.push(value); got += value.length; say(`Opening ${f.name}… ${f.size ? Math.min(99, Math.round(got / f.size * 100)) + "%" : (got / 1048576).toFixed(1) + " MB"}`); }
+    const blob = URL.createObjectURL(new Blob(parts, { type: f.kind === "download" ? "application/octet-stream" : f.type === "text/plain" ? "text/plain;charset=utf-8" : f.type }));
+    if (f.kind === "view") { win.location.replace(blob); return; }
+    const a = d.createElement("a"); a.href = blob; a.download = f.name; a.textContent = "Save it again"; d.getElementById("m").textContent = `${f.name} can't be shown in a browser, so it was downloaded. Open it from your Downloads. `; d.getElementById("m").append(a); a.click();
+  } catch (e) { say(e.message); }
 }
 function gearView() {
   if (C.isReviewer() || !V.st) return "";
@@ -285,7 +325,7 @@ function render() {
       ${cur ? `<button type="button" class="gcc-word" id="gcr-back" aria-label="All classes">${icon("back")}<span>Classroom</span></button>${icon("next", "gcc-crumb")}<div class="gcc-title"><b>${esc(cur.name)}</b><small>${esc([cur.archived ? "Archived" : "", sub(cur)].filter(Boolean).join(" · "))}</small></div>` : `<span class="gcc-word"><span>Classroom</span></span><span class="gcc-title"></span>`}
       <span class="gcc-chip">View only</span>${V.st ? `<button type="button" class="gcc-ib" id="gcr-refresh" aria-label="Refresh" title="Refresh">${icon("refresh")}</button>` : ""}
       ${link ? `<a class="gcc-ib" href="${esc(link)}" target="_blank" rel="noopener" aria-label="Open Google Classroom" title="Open Google Classroom">${icon("open")}</a>` : ""}${gearView()}</header>
-    <div class="gcc-main">${nav ? navView(cur) : ""}<div class="gcc-content">${V.err ? `<div class="gcc-err" role="alert">${esc(V.err)} ${ended ? "" : `<button type="button" class="gcc-link" id="gcr-again">Try again</button>`}</div>` : ""}${body}</div></div></section></div></div>`;
+    <div class="gcc-main">${nav ? navView(cur) : ""}<div class="gcc-content">${V.err ? `<div class="gcc-err" role="alert">${esc(V.err)} ${ended ? "" : `<button type="button" class="gcc-link" id="gcr-again">Try again</button>`}</div>` : ""}${filesBox()}${body}</div></div></section></div></div>`;
   if ($("gcc-nav")) $("gcc-nav").scrollTop = side;
   C.wireSubnav(w);
   const on = (id, f) => { if ($(id)) $(id).onclick = f; }, again = () => load(V.course && V.list ? "course" : "all");
@@ -296,7 +336,7 @@ function render() {
   on("gcr-fold", () => { const l = [...w.querySelectorAll(".gcc-topic")], shut = l.some(x => x.open); l.forEach(x => { x.open = !shut; }); $("gcr-fold").textContent = shut ? "Expand all" : "Collapse all"; });
   if ($("gcr-topic")) $("gcr-topic").onchange = e => { const v = e.target.value; w.querySelectorAll("[data-gcrs]").forEach(x => { x.hidden = v !== "" && x.dataset.gcrs !== v; if (x.dataset.gcrs === v) x.open = true; }); };
   on("gcr-gagain", () => { V.gr = null; loadGrades(); });
-  on("gcr-connect", async () => { const b = $("gcr-connect"); b.disabled = true; try { location.assign((await call("connect-url", { return_to: location.origin + location.pathname })).url); } catch (e) { b.disabled = false; C.toast(e.message); } });
+  for (const id of ["gcr-connect", "gcr-connect2"]) on(id, async () => { const b = $(id); b.disabled = true; try { location.assign((await call("connect-url", { return_to: location.origin + location.pathname })).url); } catch (e) { b.disabled = false; C.toast(e.message); } });
   on("gcr-off", async () => {
     if (!(await C.askConfirm({ title: "Disconnect Google Classroom?", text: "Staff won't see its classes in strmera until an admin connects it again. Nothing in Google Classroom changes.", ok: "Disconnect" }))) return;
     try { const r = await call("disconnect", {}); C.toast(r.removed && !r.revoked ? "Disconnected here. Also remove the access at myaccount.google.com/permissions." : "Google Classroom disconnected."); load("all"); } catch (e) { C.toast(e.message); }
@@ -305,6 +345,7 @@ function render() {
   w.querySelectorAll("[data-gcrm]").forEach(b => b.onclick = () => cardMenu(b));
   w.querySelectorAll("[data-gcrv]").forEach(s => s.onchange = () => mark(s));
   wireDrag(w);
+  w.querySelector(".gcc").addEventListener("click", e => { const b = e.target.closest("[data-gcf]"); if (b) openFile(b); });
   const each = (a, f) => w.querySelectorAll(`[data-${a}]`).forEach(b => b.onclick = () => f(b.dataset[a]));
   each("gcro", id => openCourse(id)); each("gcrd", id => openCourse(id)); each("gcrgr", id => openCourse(id, "grades")); each("gcrw", id => openCourse(id, "work"));
   each("gcrt", k => { V.tab = k; render(); const b = w.querySelector(`[data-gcrt="${k}"]`); if (b) b.focus({ preventScroll: true }); tabTop(); if (needsGrades() && V.data) loadGrades(); });
