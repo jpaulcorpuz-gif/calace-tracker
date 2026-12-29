@@ -63,6 +63,18 @@
 
   // ------------------------------------------------------------ public CNA options
   const opts = [...document.querySelectorAll("#opts .opt")];
+  // Under each price: what it comes to by card. The rate is read from the fee line printed on the page (no fee line = nothing
+  // shown), and the sum is the same as feeCents in the billing function, which works out the real charge.
+  (function cardTotals() {
+    const line = document.querySelector("#pay .cardfee"), m = line && line.textContent.match(/([0-9.]+)%(?: \+ \$([0-9.]+))?, never more than ([0-9.]+)%/);
+    if (!m) return;
+    opts.forEach(o => {
+      const p = PUBLIC[o.dataset.opt], t = o.querySelector(".opt-t"); if (!p || !t) return;
+      const c = cents(p.amount), fee = Math.min(Math.floor(c * Number(m[1]) / 100) + cents(m[2]), Math.floor(c * Number(m[3]) / 100));
+      const s = document.createElement("small"); s.className = "opt-card";
+      s.textContent = `By card: ${money2((c + fee) / 100)} (includes ${money2(fee / 100)} merchant fee)`; t.appendChild(s);
+    });
+  })();
   function setPick(k, focus) {
     PICK = k;
     opts.forEach((o, i) => { const on = o.dataset.opt === k; o.setAttribute("aria-checked", String(on)); o.tabIndex = (k ? on : i === 0) ? 0 : -1; if (on && focus) o.focus(); });
