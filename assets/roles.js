@@ -77,7 +77,7 @@ const ROWS = {
   roles: ["Instructors", "Instructors open only the classes assigned to them. Nothing changes for admins and office staff, except that the Members card leaves Class Management.", () => C.rolesOn(),
     { title: "Turn on instructor access?", text: "Instructors can open the classes assigned to them. Only do this once CAL ACE has confirmed that CDPH approved it.", ok: "Turn on" },
     { title: "Turn off instructor access?", text: "Instructors can't open any class until it's back on. Their assigned classes are kept.", ok: "Turn off" }],
-  reviewers: ["CDPH reviewers", "People on the CDPH reviewers list can read the Learning Management System, for the classes you allow each of them, and nothing else in strmera.", on,
+  reviewers: ["CDPH reviewers", "People on the CDPH reviewers list can read the Learning Management System, for the classes you allow each of them, and nothing else here.", on,
     { title: "Turn on CDPH reviewer access?", text: "Everyone on the CDPH reviewers list can sign in and read the classrooms you allow them, including student names, attendance and scores. They can't change anything.", ok: "Turn on" },
     { title: "Turn off CDPH reviewer access?", text: "Reviewers see \"Coming Soon\" until it's back on. The list is kept.", ok: "Turn off" }] };
 const switchRow = () => Object.entries(ROWS).map(([f, [name, note, now]]) => `<div class="tc-rule"><div><b>${name}</b><small>${note}</small></div>
@@ -99,20 +99,20 @@ async function reviewer(me, signOut) {
   $("gate").hidden = true; $("app").hidden = true;
   let el = $("reviewer"); if (!el) { el = document.createElement("div"); el.id = "reviewer"; el.className = "rv"; document.body.insertBefore(el, $("layer")); }
   const wrap = $("wrap");
-  el.innerHTML = `<header class="rv-top"><div><b class="sm-name">strm<span>era.</span></b><small>CAL ACE Nursing Academy · CDPH review</small></div><span class="rv-who">${C.esc(me.name)} <button type="button" class="linkish" id="rv-out">Sign out</button><small>View only${me.expires_on ? ` · access ends ${C.esc(C.fmtDate(me.expires_on))}` : ""}</small></span></header><main class="rv-main rv-lms" id="rv-main"></main>`;
+  el.innerHTML = `<header class="rv-top"><div class="rv-brand"><img src="assets/brand/emblem.png" alt="" width="44" height="44"><div><b class="sm-name">CAL ACE Nursing Academy</b><small>CDPH review</small></div></div><span class="rv-who">${C.esc(me.name)} <button type="button" class="linkish" id="rv-out">Sign out</button><small>View only${me.expires_on ? ` · access ends ${C.esc(C.fmtDate(me.expires_on))}` : ""}</small></span></header><main class="rv-main rv-lms" id="rv-main"></main>`;
   $("rv-out").onclick = signOut; $("rv-main").appendChild(wrap);
   if (!me.on) { wrap.innerHTML = `<div class="empty tc-soon">${C.icon("book")}<h3>Coming Soon</h3><p>Your review page isn't open yet. CAL ACE Nursing Academy will let you know when it's ready.</p></div>`; return; }
   wrap.innerHTML = `<p class="small-note">Loading…</p>`;
   const { data, error } = await C.sb.rpc("reviewer_lms");
   if (error || !data) { wrap.innerHTML = `<p class="warn-note">${C.esc(error ? C.errText(error) : "Couldn't load the classes. Reload the page.")}</p>`; return; }
   const S = C.S; S.me = { email: me.email, full_name: me.name, role: "reviewer", permissions: {} };
-  S.sites = data.sites; S.settings = { lms: data.deadline || {} }; S.page = "classrooms";
+  S.sites = data.sites; S.settings = { lms: data.deadline || {} }; S.page = "gclassroom";   // the first tab, and where reviewers land
   Object.assign(C.LC, { programs: data.programs, rooms: data.rooms, members: [], roomList: "active", tab: "feed", room: null, missing: false }); V.records = data.records;
   draw();
 }
 // render() for reviewers: only these pages exist. The classroom and program pages wait for their data.
 async function draw() {
-  const S = C.S, w = $("wrap"); if (!PAGES.includes(S.page)) S.page = "classrooms";
+  const S = C.S, w = $("wrap"); if (!PAGES.includes(S.page)) S.page = "gclassroom";
   const at = [S.page, C.LC.room, C.LC.prog].join("|"); if (V.at !== at) { V.at = at; $("reviewer").scrollTop = 0; }   // a new page starts at the top
   if (S.page === "rvrecords") return drawRecords(w);
   const room = S.page === "classroom", id = room ? C.LC.room : S.page === "lprogram" ? C.LC.prog : null, box = room ? V.rooms : V.progs;

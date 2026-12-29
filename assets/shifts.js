@@ -114,7 +114,7 @@ function vTodo() {
     <section class="ov-sec"><h2>Nobody assigned</h2>${empty.length ? `<div class="tc-list">${empty.slice(0, 40).map(s => row(s, what(s), find(s) ? `<span class="pill ok">Offer is open</span>` : "", find(s) ? `<button class="ghost sm" type="button" data-assign="${s.id}">Assign</button>` : fill(s))).join("")}</div>` : `<p class="small-note">Every shift on the Schedule has someone.</p>`}</section>
     <p class="small-note">To offer a new shift, add it to the Calendar without an instructor. It shows up here.</p>`;
 }
-const ST = { new: ["off", "Not told yet"], changed: ["due", "Changed, not told"], waiting: ["due", "Waiting for an answer"], confirmed: ["ok", "Confirmed"], problem: ["hold", "Problem reported"], nolink: ["off", "No strmera account"] };
+const ST = { new: ["off", "Not told yet"], changed: ["due", "Changed, not told"], waiting: ["due", "Waiting for an answer"], confirmed: ["ok", "Confirmed"], problem: ["hold", "Problem reported"], nolink: ["off", "No staff account"] };
 const key = s => `${s.id}|${s.email || ""}`;
 const btnsFor = s => `${s.email && s.state !== "confirmed" ? `${s.state === "problem" ? "" : `<button class="ghost sm" type="button" data-tell="${esc(key(s))}">${s.state === "waiting" ? "Remind" : "Tell them"}</button>`}<button class="ghost sm" type="button" data-okfor="${esc(key(s))}">Mark confirmed</button>` : ""}<button class="ghost sm" type="button" data-move="${s.id}" data-name="${esc(s.who)}">Change</button>`;
 function vConf() {
@@ -123,7 +123,7 @@ function vConf() {
       <div class="tc-tools"><select id="sh-days" aria-label="Period">${[[7, "Next 7 days"], [14, "Next 14 days"], [30, "Next 30 days"], [60, "Next 60 days"]].map(([d, t]) => `<option value="${d}"${V.days === d ? " selected" : ""}>${t}</option>`).join("")}</select><select id="sh-who" aria-label="Person"><option value="">Everyone</option>${names.map(x => `<option${x === V.who ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>
         ${wait.length ? `<button class="ghost" type="button" id="sh-remind">Remind about ${n1(wait.length, "shift")}</button>` : ""}${untold.length ? `<button class="primary" type="button" id="sh-tell">Tell people about ${n1(untold.length, "shift")}</button>` : ""}</div></div>
       ${l.length ? `<div class="tc-list">${l.map(s => row(s, `<b>${esc(s.who)}</b><small>${what(s)}</small>`, `<span class="pill ${ST[s.state][0]}">${ST[s.state][1]}</span>`, btnsFor(s))).join("")}</div>` : `<p class="small-note">No shifts with an instructor in this period.</p>`}
-      ${no.size ? `<p class="small-note">These names aren't linked to a strmera account, so they can't get messages or confirm: ${esc(dot([...no].join(", ")))} Add them on Staff &amp; permissions, then link the name in Time Clock → Setup.</p>` : ""}</section>`;
+      ${no.size ? `<p class="small-note">These names aren't linked to a staff account, so they can't get messages or confirm: ${esc(dot([...no].join(", ")))} Add them on Staff &amp; permissions, then link the name in Time Clock → Setup.</p>` : ""}</section>`;
 }
 const MODE = { drop: ["hold", "Dropped"], unassign: ["due", "Taken off"], open: ["due", "Opened to all"], reassign: ["off", "Assigned"], claim: ["ok", "Picked up"] };
 const KIND = { assigned: "Please confirm", reminder: "Reminder", offer: "Open shift", removed: "Taken off a shift", cancelled: "Shift cancelled", office_drop: "Shift dropped", office_problem: "Problem reported", office_claim: "Shift picked up", office_decline: "Offer declined", office_timeoff: "Time off asked for", office_timeoff_back: "Time off cancelled", timeoff_yes: "Time off approved", timeoff_no: "Time off declined" };
@@ -137,7 +137,7 @@ function vSet() {
   const c = B.cfg;
   return `<section class="ov-sec"><h2>Messages</h2><div class="tc-rules">
       <div class="tc-rule"><div><b>Office email</b><small>Gets a message when someone drops a shift, reports a problem or picks one up. Leave it empty for none.</small></div><input type="email" id="sh-office" class="sh-mail" value="${esc(c.office_email || "")}" placeholder="name@example.com" aria-label="Office email"></div>
-      ${K.sw("sh-r24", c.remind24, "Remind people the day before", "One message about 24 hours before each shift. Goes to everyone with a shift and a strmera account.")}
+      ${K.sw("sh-r24", c.remind24, "Remind people the day before", "One message about 24 hours before each shift. Goes to everyone with a shift and a staff account.")}
       ${K.sw("sh-r1", c.remind1, "Remind people one hour before", "One message about an hour before each shift.")}</div>
       <p class="small-note">Messages go by email from the CAL ACE mailbox, and by text only to people who asked for texts on their Time Clock page.</p></section>`;
 }
@@ -162,7 +162,7 @@ function wire(w) {
   if ($("sh-who")) $("sh-who").onchange = e => { V.who = e.target.value; draw(); };
   const save = p => act(() => K.rpc("shift_config_save", { p: { ...B.cfg, ...p } }), "Saved.");
   if ($("sh-office")) $("sh-office").onchange = e => { const v = e.target.value; e.target.blur(); save({ office_email: v }); };
-  [["sh-r24", "remind24", "the day before"], ["sh-r1", "remind1", "one hour before"]].forEach(([id, k, t]) => { if ($(id)) $(id).onclick = async () => { if (!B.cfg[k] && !(await C.askConfirm({ title: "Turn on these reminders?", text: `Everyone with a shift and a strmera account gets a message ${t}.`, ok: "Turn on" }))) return; save({ [k]: !B.cfg[k] }); }; });
+  [["sh-r24", "remind24", "the day before"], ["sh-r1", "remind1", "one hour before"]].forEach(([id, k, t]) => { if ($(id)) $(id).onclick = async () => { if (!B.cfg[k] && !(await C.askConfirm({ title: "Turn on these reminders?", text: `Everyone with a shift and a staff account gets a message ${t}.`, ok: "Turn on" }))) return; save({ [k]: !B.cfg[k] }); }; });
 }
 
 /* ---------------- dialogs for the office ---------------- */
@@ -178,7 +178,7 @@ const sentTo = r => `Offered to ${n1(r.offered, "person", "people")}.${r.busy &&
 const peopleSel = (id, skip) => C.sel(id, "Who takes it", "", [["", "Choose a person"]].concat(B.people.filter(p => p.name !== skip).map(p => [p.email, p.name])));
 function offerBox(s) {
   const inst = B.people.filter(p => p.role === "instructor"), old = B.offers.find(o => o.id === s.id && o.status === "open");
-  const run = K.dialog("Offer this shift", `${s.title}, ${at(s)}`, `<section><div class="tc-pick" role="radiogroup" aria-label="Who gets the offer"><label><input type="radio" name="so-to" value="all"${inst.length ? " checked" : " disabled"}><span><b>All instructors</b><small>${inst.length ? n1(inst.length, "person", "people") + " with a strmera account" : "No instructor has a strmera account yet"}</small></span></label><label><input type="radio" name="so-to" value="some"${inst.length ? "" : " checked"}><span><b>Only people I choose</b></span></label></div>
+  const run = K.dialog("Offer this shift", `${s.title}, ${at(s)}`, `<section><div class="tc-pick" role="radiogroup" aria-label="Who gets the offer"><label><input type="radio" name="so-to" value="all"${inst.length ? " checked" : " disabled"}><span><b>All instructors</b><small>${inst.length ? n1(inst.length, "person", "people") + " with a staff account" : "No instructor has a staff account yet"}</small></span></label><label><input type="radio" name="so-to" value="some"${inst.length ? "" : " checked"}><span><b>Only people I choose</b></span></label></div>
       <div id="so-some" class="sh-ppl" hidden>${B.people.map(p => `<label class="chk"><input type="checkbox" value="${esc(p.email)}"> ${esc(p.name)}</label>`).join("")}</div>
       ${C.sel("so-h", "Offer stays open for", 24, HOURS)}<div class="f"><label for="so-note">Note (optional)</label><textarea id="so-note" maxlength="300">${esc(old && old.note || "")}</textarea></div>
       <p class="small-note">Each person gets a message. The first one to pick it up gets the shift. People who already work or have time off then are skipped. An offer always ends when the shift starts.</p></section>`, old ? "Replace the offer" : "Send offer");
@@ -194,7 +194,7 @@ function assignBox(s) {
 function moveBox(s, name) {
   const run = K.dialog(`Change ${name}'s shift`, `${s.title}, ${at(s)}`, `<section><div class="tc-pick" role="radiogroup" aria-label="What should happen"><label><input type="radio" name="sm-to" value="reassign" checked><span><b>Give it to someone else</b></span></label><label><input type="radio" name="sm-to" value="open"><span><b>Offer it to all instructors</b><small>The first one to pick it up gets it</small></span></label><label><input type="radio" name="sm-to" value="unassign"><span><b>Take them off, find cover later</b><small>It goes on the Needs cover list</small></span></label></div>
       <div id="sm-who-w">${peopleSel("sm-who", name)}</div><div id="sm-h-w" hidden>${C.sel("sm-h", "Offer stays open for", 24, HOURS)}</div>
-      <div class="f"><label for="sm-why">Reason (optional)</label><textarea id="sm-why" maxlength="300"></textarea></div><p class="small-note">${esc(name)} is told they're no longer on it, with your reason, if they have a strmera account. The history keeps that they had it.</p></section>`, "Save change");
+      <div class="f"><label for="sm-why">Reason (optional)</label><textarea id="sm-why" maxlength="300"></textarea></div><p class="small-note">${esc(name)} is told they're no longer on it, with your reason, if they have a staff account. The history keeps that they had it.</p></section>`, "Save change");
   const mode = () => document.querySelector('[name="sm-to"]:checked').value, show = () => { $("sm-who-w").hidden = mode() !== "reassign"; $("sm-h-w").hidden = mode() !== "open"; };
   document.querySelectorAll('[name="sm-to"]').forEach(r => r.onchange = show);
   $("tc-form").onsubmit = e => { e.preventDefault(); run(async () => { const r = await K.rpc("shift_override", { p_event: s.id, p_name: name, p_mode: mode(), p_to: $("sm-who").value || null, p_hours: +$("sm-h").value, p_reason: $("sm-why").value }); return r && r.offered ? sentTo(r) : "Shift changed."; }, null, after); }; fit(s, "sm-who");

@@ -161,7 +161,7 @@ const byName = l => [...l].sort((a, b) => nameOf(a).localeCompare(nameOf(b), "en
 // What People and Grades show until the names and grades are here; "" when they are.
 function gradesWait() {
   const g = V.gr || {};
-  if (g.err) return empty(g.code === "reconnect" ? "Names and grades need one more Google permission." : "The names and grades didn't load.", `<p>${esc(g.code !== "reconnect" ? g.err : C.isAdmin() ? `Connect once more as ${C.account} and tick every box, so strmera can also read the students' names. It stays view only.` : "An admin has to connect Google Classroom one more time.")}</p>
+  if (g.err) return empty(g.code === "reconnect" ? "Names and grades need one more Google permission." : "The names and grades didn't load.", `<p>${esc(g.code !== "reconnect" ? g.err : C.isAdmin() ? `Connect once more as ${C.account} and tick every box, so this page can also read the students' names. It stays view only.` : "An admin has to connect Google Classroom one more time.")}</p>
     ${g.code !== "reconnect" ? `<button type="button" class="gcc-btn" id="gcr-gagain">Try again</button>` : C.isAdmin() ? `<button type="button" class="gcc-btn gcc-btn-main" id="gcr-connect">Connect ${esc(C.account)}</button>` : ""}`);
   return !g.data ? `<p class="gcc-note">Loading…</p>` : g.data.students.length ? "" : empty("No students have joined this class.");
 }
@@ -338,7 +338,7 @@ function render() {
   on("gcr-gagain", () => { V.gr = null; loadGrades(); });
   for (const id of ["gcr-connect", "gcr-connect2"]) on(id, async () => { const b = $(id); b.disabled = true; try { location.assign((await call("connect-url", { return_to: location.origin + location.pathname })).url); } catch (e) { b.disabled = false; C.toast(e.message); } });
   on("gcr-off", async () => {
-    if (!(await C.askConfirm({ title: "Disconnect Google Classroom?", text: "Staff won't see its classes in strmera until an admin connects it again. Nothing in Google Classroom changes.", ok: "Disconnect" }))) return;
+    if (!(await C.askConfirm({ title: "Disconnect Google Classroom?", text: "Staff won't see its classes here until an admin connects it again. Nothing in Google Classroom changes.", ok: "Disconnect" }))) return;
     try { const r = await call("disconnect", {}); C.toast(r.removed && !r.revoked ? "Disconnected here. Also remove the access at myaccount.google.com/permissions." : "Google Classroom disconnected."); load("all"); } catch (e) { C.toast(e.message); }
   });
   w.querySelectorAll("[data-gcrp]").forEach(b => b.onclick = () => pinCard(b.dataset.gcrp));

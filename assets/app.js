@@ -343,8 +343,8 @@ function playIntro() {
   if (!motionOn() || document.querySelector(".intro")) return;
   const el = document.createElement("div"); el.className = "intro"; el.setAttribute("aria-hidden", "true");
   el.innerHTML = `<div class="intro__box"><svg class="intro__ring" viewBox="0 0 120 120"><circle cx="60" cy="60" r="54"/></svg>
-    <div class="intro__mark sm-mark"><img src="assets/brand/strmera-icon.svg" alt=""></div>
-    <div class="intro__word sm-name">strm<span>era.</span></div><div class="intro__tag">CAL ACE Nursing Academy</div></div>`;
+    <div class="intro__mark sm-mark"><img src="assets/brand/emblem.png" alt=""></div>
+    <div class="intro__word sm-name">CAL ACE</div><div class="intro__tag">Nursing Academy</div></div>`;
   document.body.appendChild(el);
   const leave = () => { if (el.classList.contains("leaving")) return; el.classList.add("leaving"); setTimeout(() => el.remove(), 480); };
   el.addEventListener("click", leave); setTimeout(leave, 1300);
@@ -1611,7 +1611,7 @@ const AUTO_EMAILS = {
   welcome: { when: "When a student's first payment is recorded" },
   start_reminder: { when: "Days before the student's start date", days: true },
   missing_reqs: { when: "To paid students still missing requirements, days before their start date", days: true },
-  cert_283b: { when: "When an admin releases the student's Final 283B in strmera" },
+  cert_283b: { when: "When an admin releases the student's Final 283B" },
   new_copy: { when: "Right away, each time staff ask for a new copy of a Live Scan, TB test or Physical exam", fields: [["document", "Document name"], ["reason", "Reason staff typed"]], sample: { document: "TB test", reason: "The page is blurry and the results can't be read." } }
 };
 // Payment reminders: the billing function fills these in, with only these fields and no attachments. Days are chosen in Billing settings.
@@ -4040,10 +4040,11 @@ const GC_URL = `https://accounts.google.com/AccountChooser?Email=${encodeURIComp
 function lcSubnav(active) {
   const nRooms = (LC.rooms || []).filter(r => r.status === "active").length, nArch = (LC.rooms || []).filter(r => r.status !== "active").length;
   return `<nav class="lc-subnav" aria-label="Learning Management System">
+    ${isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}
     <button type="button" data-lcgo="library" aria-current="${active === "library"}">Library</button>
     <button type="button" data-lcgo="active" aria-current="${active === "active"}">Active Classrooms <small>${nRooms}</small></button>
     <button type="button" data-lcgo="archived" aria-current="${active === "archived"}">Archived Classrooms <small>${nArch}</small></button>
-    ${isInstructor() ? "" : `<button type="button" data-lcgo="gclassroom" aria-current="${active === "gclassroom"}">Google Classroom</button>`}${isReviewer() ? `
+    ${isReviewer() ? `
     <button type="button" data-lcgo="rvrecords" aria-current="${active === "rvrecords"}">E276C records</button>` : ""}
     ${lmsReleased() || isReviewer() ? "" : `<span class="lc-preview" title="Only admins see this until classrooms are on for students">Preview · admins only</span>`}</nav>`;
 }
@@ -9706,7 +9707,7 @@ async function viewDoc(id) {
   // Always a new tab: strmera itself never leaves the page. ("noopener" would make window.open return nothing,
   // which used to look like a blocked pop-up and sent this tab to the file too.)
   const win = window.open("", "_blank");   // opened inside the click so pop-up blockers allow it
-  if (!win) { docError("Your browser blocked the new tab. Allow pop-ups for strmera, then open the file again."); return; }
+  if (!win) { docError("Your browser blocked the new tab. Allow pop-ups for this site, then open the file again."); return; }
   if (!f.drive_file_id && f.url) { win.opener = null; win.location = f.url; return; }
   win.document.write("<p style='font:14px system-ui;padding:24px'>Opening " + esc(f.file_name || "file") + " from Google Drive…</p>");
   try {
@@ -10362,7 +10363,7 @@ async function staffAuth(path, body, method = "POST") {
 }
 let mustChange = false;
 function gateSignIn(msg) {
-  showGate(`<h1>Sign in to the tracker</h1><p>Use your staff email and password.</p>
+  showGate(`<h1>Sign In</h1>
     <form id="gate-form"><div class="f"><label for="gate-email">Email</label><input id="gate-email" type="email" autocomplete="username" required></div>
     <div class="f"><label for="gate-pw">Password</label><input id="gate-pw" type="password" autocomplete="current-password" required></div>
     <button class="primary" type="submit" id="gate-send">Sign in</button><span class="err" id="gate-err"${msg ? "" : " hidden"}>${esc(msg || "")}</span>
@@ -10387,7 +10388,7 @@ function gateSignIn(msg) {
 function gateSetPassword(staff, session) {
   const temp = !!staff.must_change_password || mustChange;
   showGate(`<h1>${temp ? "Choose a new password" : "Set your password"}</h1>
-    <p>${temp ? "You signed in with a temporary password. Choose your own before you continue." : "The tracker now signs in with email and password instead of an emailed link. Choose a password for <b>" + esc(staff.email) + "</b>."}</p>
+    <p>${temp ? "You signed in with a temporary password. Choose your own before you continue." : "Choose a password for <b>" + esc(staff.email) + "</b>."}</p>
     <form id="gate-form"><input type="email" autocomplete="username" value="${esc(staff.email)}" hidden>
     <div class="f"><label for="gate-pw1">New password</label><input id="gate-pw1" type="password" autocomplete="new-password" minlength="8" required></div>
     <div class="f"><label for="gate-pw2">Type it again</label><input id="gate-pw2" type="password" autocomplete="new-password" minlength="8" required></div>
@@ -10407,7 +10408,7 @@ function gateSetPassword(staff, session) {
   setTimeout(() => $("gate-pw1") && $("gate-pw1").focus(), 50);
 }
 function gateNotStaff(email) {
-  showGate(`<h1>You're not on the staff list yet</h1><p>You're signed in as <b>${esc(email)}</b>, but this address can't open the tracker. Ask an admin to add it, then sign in again.</p>
+  showGate(`<h1>This account doesn't have access yet</h1><p>You're signed in as <b>${esc(email)}</b>, but this address doesn't have access. Ask an admin to add it, then sign in again.</p>
     <button class="ghost" type="button" id="gate-out">Sign out</button>`);
   $("gate-out").onclick = signOutHere;
 }
