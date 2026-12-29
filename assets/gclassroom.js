@@ -79,6 +79,7 @@ async function mark(sel) {
 }
 const canArrange = () => !!V.lay && C.can("training", 2);
 async function readLayout() {
+  if (C.isReviewer()) { const { data, error } = await C.sb.rpc("reviewer_gclassroom_layout"); if (error) throw error; return data; }   // the staff arrangement, to look at only
   const { data, error } = await C.sb.from("google_classroom_layout").select("pinned, sort").eq("id", 1).maybeSingle();
   if (error) throw error;
   return data ? { pinned: data.pinned || [], sort: data.sort || [] } : null;
@@ -137,7 +138,7 @@ async function load(what) {   // what: "all" or "course"
   if (what === "all") { V.st = V.list = null; V.course = V.data = null; } else V.data = null;
   render();
   try {
-    if (what === "all") { const st = await call("status"); if (n !== seq) return; V.st = st; if (st.connected) { render(); const [r, lay, marks] = await Promise.all([call("courses"), C.isReviewer() ? null : readLayout().catch(() => null), readMarks().catch(() => null)]); if (n !== seq) return; V.lay = lay; V.marks = marks; V.list = r.courses; V.more = r.more; } }
+    if (what === "all") { const st = await call("status"); if (n !== seq) return; V.st = st; if (st.connected) { render(); const [r, lay, marks] = await Promise.all([call("courses"), readLayout().catch(() => null), readMarks().catch(() => null)]); if (n !== seq) return; V.lay = lay; V.marks = marks; V.list = r.courses; V.more = r.more; } }
     else { const d = await call("course?id=" + encodeURIComponent(V.course)); if (n !== seq) return; V.data = d; }
   } catch (e) { if (n !== seq) return; V.err = e.message; }
   render();
@@ -236,7 +237,7 @@ function listView() {
   const card = (c, pin) => { const id = esc(c.id), n = esc(c.name); return `<article class="gcc-card${edit ? " gcc-move" : ""}" style="--c:${color(c.id)}"${edit ? ` draggable="true" data-gcrc="${id}"` : ""}>
       <div class="gcc-top">${ART}<div><h3><button type="button" data-gcro="${id}" title="${n}">${n}</button></h3><p>${esc(sub(c))}</p></div>${edit ? `<button type="button" class="gcc-ib" data-gcrm="${id}" aria-label="Move ${n}" aria-haspopup="menu">${icon("more")}</button>` : ""}</div>
       <div class="gcc-mid">${V.marks ? `<label>CDPH reviewers<select data-gcrv="${id}">${[["", "Not shown"], ["hybrid", "Hybrid"], ["in_person", "In-Person"]].map(([k, l]) => `<option value="${k}"${(V.marks[c.id] || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}</div>
-      <div class="gcc-cfoot">${edit ? `<button type="button" class="gcc-ib gcc-pin" data-gcrp="${id}" aria-pressed="${pin}" aria-label="${pin ? "Unpin" : "Pin"} ${n}" title="${pin ? "Unpin" : "Pin to top"}">${icon(pin ? "pinned" : "pin")}</button>` : ""}<button type="button" class="gcc-ib" data-gcrgr="${id}" aria-label="Grades of ${n}" title="Open grades">${icon("grades")}</button><button type="button" class="gcc-ib" data-gcrw="${id}" aria-label="Classwork of ${n}" title="Open classwork">${icon("folder")}</button></div></article>`; };
+      <div class="gcc-cfoot">${edit ? `<button type="button" class="gcc-ib gcc-pin" data-gcrp="${id}" aria-pressed="${pin}" aria-label="${pin ? "Unpin" : "Pin"} ${n}" title="${pin ? "Unpin" : "Pin to top"}">${icon(pin ? "pinned" : "pin")}</button>` : pin ? `<span class="gcc-ib gcc-pin gcc-pinned" role="img" aria-label="Pinned" title="Pinned">${icon("pinned")}</span>` : ""}<button type="button" class="gcc-ib" data-gcrgr="${id}" aria-label="Grades of ${n}" title="Open grades">${icon("grades")}</button><button type="button" class="gcc-ib" data-gcrw="${id}" aria-label="Classwork of ${n}" title="Open classwork">${icon("folder")}</button></div></article>`; };
   const grid = (l, pin) => `<div class="gcc-grid">${l.map(c => card(c, pin)).join("")}</div>`;
   return `<div class="gcc-home">${V.more ? `<p class="gcc-note">Only the 500 newest classes are shown.</p>` : ""}
     ${shown.length ? `${a.pinned.length ? `<h2>Pinned</h2>${grid(a.pinned, true)}${a.rest.length ? `<h2>Other classes</h2>` : ""}` : ""}${a.rest.length ? grid(a.rest, false) : ""}`
