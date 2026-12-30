@@ -15,6 +15,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { addDays } from "./account.ts";
+import { CAREER_FIELDS } from "./career.ts";
 import { EXAM_FIELDS } from "./exam.ts";
 import type { QuizData } from "./quiz.ts";
 import { CALL, CLOSE, COMMON, type Data, e164, fieldsIn, fill, type Item, keyOf, MAX_A_DAY, now, OPEN, plain, plan, RULES, SAMPLE, STOP, trim } from "./rules.ts";
@@ -71,7 +72,7 @@ async function loadQuiz(): Promise<QuizData> {
 async function load(day: string): Promise<Data> {
   const quizP = loadQuiz(); quizP.catch(() => {});   // its error is reported below
   const from = addDays(day, -150);   // far enough back to count a class's absences
-  const [students, cohorts, sites, payments, adjustments, days, att, came, files, cfg, groups, assign, sessions, moves, facs, events, typed] = await Promise.all([
+  const [students, cohorts, sites, payments, adjustments, days, att, came, files, cfg, groups, assign, sessions, moves, facs, events, typed, signups, classes] = await Promise.all([
     every("students", "*", q => q.not("withdrawn", "is", true).not("dropped", "is", true)),
     every("cohorts", "id, start_date, weekday_end, weekend_end"), every("sites", "id, name, short_name, address, kind"),
     every("payments", "id, student_id, stage, amount, method, paid_on, created_at, verified_at, source, card_fee, status, reference, description, stripe_event_id, verified_by, created_by"),
@@ -85,7 +86,9 @@ async function load(day: string): Promise<Data> {
     every("lms_clinical_sessions", "id, group_id, day, student_id, replaces, shift_end"), every("lms_clinical_moves", "id, group_id, facility_id, effective"),
     every("lms_facilities", "id, name, address"),
     every("schedule_events", "id, title, kind, day, start_time, end_time, site_id, program, cohort_id, created_at, updated_at", q => q.in("kind", ["orientation", "event"]).gte("day", addDays(day, -2)).lte("day", addDays(day, 60))),
-    every("activity_log", "id, student_id, field, at", q => q.in("field", EXAM_FIELDS).gte("at", new Date(Date.now() - 4 * 864e5).toISOString()))]);
+    every("activity_log", "id, student_id, field, at", q => q.in("field", [...EXAM_FIELDS, ...CAREER_FIELDS]).gte("at", new Date(Date.now() - 4 * 864e5).toISOString())),
+    every("bls_registrations", "id, full_name, email, phone, data, imported_at"),
+    every("program_classes", "id, day, start_time, location", q => q.eq("program", "bls").eq("archived", false).gte("day", day).lte("day", addDays(day, 4)))]);
   const entered = new Map<string, string>(); for (const x of typed) { const k = x.student_id + "|" + x.field; if (!entered.has(k) || x.at > entered.get(k)!) entered.set(k, x.at); }
   const set = Object.fromEntries((must<any>(cfg, "settings") ?? []).map((r: any) => [r.key, r.value]));
   if (!set.pay_plans || !set.billing) throw new Error("The payment settings are missing.");
@@ -105,7 +108,7 @@ async function load(day: string): Promise<Data> {
     groupStart.set(id, { day: first.day, site: f?.name ?? "", address: f?.address ?? "",
       days: own.map(x => { const [h, m] = String(x.shift_end ?? "").split(":").map(Number); return { day: x.day, end: h ? h + (m || 0) / 60 : undefined }; }) });
   }
-  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, quiz: await quizP, events, entered, plans: set.pay_plans, billing: set.billing, groupStart };
+  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, quiz: await quizP, events, entered, bls: { signups, classes }, plans: set.pay_plans, billing: set.billing, groupStart };
 }
 
 type Rule = { key: string; is_on: boolean; on_since: string | null; body: string };

@@ -17,9 +17,14 @@ export function eventTexts(events: Row[], s: Row, sites: Map<any, any>, finishin
   const clinical = s.clinical_later ? null : s.clinical_cohort_id ?? s.cohort_id;
   for (const e of events) {
     const type = eventType(e), start = hours(e.start_time);
-    if (!type || !e.cohort_id || start == null || (e.program && e.program !== s.program)) continue;   // no class or no time yet: nothing certain to say
+    if (!type || !e.cohort_id || (e.program && e.program !== s.program)) continue;   // no class yet
     if (e.cohort_id !== (type === "orient" ? s.cohort_id : clinical)) continue;
     if (type !== "orient" && !finishing) continue;   // over the absence limit: staff talk to them
+    if (start == null) {   // on the Schedule without a time: tell them it is coming, and nothing that could still change
+      const w = h.at(e.updated_at ?? e.created_at), on = w.hour < LATE ? w.day : addDays(w.day, 1), name = nameOf(e);
+      if (e.day > addDays(on, 1)) h.add("event_tba", `${e.id}|tba`, on, { event: /^[A-Z][a-z]/.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name }, w.hour < LATE ? w.hour + 1 : OPEN);
+      continue;
+    }
     const site = sites.get(e.site_id), t = clock(e.start_time), key = `${e.id}|${e.day}`;
     const v = (when: string) => ({ event: nameOf(e), event_when: when, event_place: site ? `Place: ${[site.name, site.address].filter(Boolean).join(", ")}.` : "Please check your email for the place or link." });
     const rule = { orient: "orientation_day", clin: "clin_event", grad: "grad_reminder" }[type];

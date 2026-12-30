@@ -1,6 +1,7 @@
 // Text Automations: who gets which text, and when. No database or network here, so it can be tested on its own.
 // deno-lint-ignore-file no-explicit-any
 import { addDays, computeAccount } from "./account.ts";
+import { type Bls, blsSoon, careerTexts } from "./career.ts";
 import { eventTexts, examTexts } from "./exam.ts";
 import { numbers, type QuizData, quizNames, standing, TRIES } from "./quiz.ts";
 
@@ -52,6 +53,17 @@ export const RULES: Record<string, { rank: number; at: number; until: number; fi
   grad_done: { rank: 9, at: OPEN, until: CLOSE, fields: [], light: true },
   clin_event_after: { rank: 10, at: OPEN, until: CLOSE, fields: [], light: true },
   orientation_after: { rank: 10, at: OPEN, until: CLOSE, fields: [], light: true },
+  bls_tomorrow: { rank: 2, at: 11, until: CLOSE, fields: ["bls_when", "bls_place"] },
+  event_tba: { rank: 8, at: OPEN, until: CLOSE, fields: ["event"] },
+  clin_site_set: { rank: 6, at: OPEN, until: CLOSE, fields: ["clinical_site", "clinical_address", "clinical_date"] },
+  cert_final: { rank: 4, at: 11, until: CLOSE, fields: ["cert_expires"] },
+  cert_renew: { rank: 6, at: 11, until: CLOSE, fields: ["cert_expires"] },
+  cert_added: { rank: 7, at: OPEN, until: CLOSE, fields: ["cert_expires"] },
+  cert_year1: { rank: 7, at: 11, until: CLOSE, fields: ["cert_expires"] },
+  job_openings: { rank: 12, at: 11, until: CLOSE, fields: [], light: true },
+  job_interview: { rank: 13, at: 11, until: CLOSE, fields: [], light: true },
+  job_checkin: { rank: 14, at: 11, until: CLOSE, fields: [], light: true },
+  alumni_checkin: { rank: 15, at: 11, until: CLOSE, fields: [], light: true },
   docs_missing: { rank: 8, at: 11, until: CLOSE, fields: ["missing_items", "docs_due"] },
 };
 // Absences allowed in theory, and the same number again in clinicals (Student Handbooks, section V.A). More than this means
@@ -79,7 +91,7 @@ export function now(d = new Date()) {
 
 export type Data = { students: Row[]; cohorts: Row[]; sites: Row[]; payments: any[]; adjustments: any[]; days: Row[]; absences: { student_id: string; kind: string; day: string; excused?: boolean }[];
   present?: { student_id: string; kind: string; day: string }[];   // the last days only
-  quiz?: QuizData; events?: Row[]; entered?: Map<string, string>;   // Schedule entries; when staff last changed an exam field
+  quiz?: QuizData; events?: Row[]; entered?: Map<string, string>; bls?: Bls;   // Schedule entries; when staff last changed an exam field
   inReview: { student_id: string; kind: string }[]; plans: any; billing: any; groupStart?: Map<string, { day: string; site: string; address: string; days?: { day: string; end?: number }[] }> };
 export type Item = { student_id: string; rule: string; event: string; send_on: string; at?: number; hold?: string; values: Record<string, string> };   // at: a later hour than the rule's own. hold: why it isn't sent
 
@@ -100,6 +112,7 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
   for (const x of d.days) { const k = `${x.kind}|${x.cohort_id}|${x.track}`; if (!calendar.has(k)) calendar.set(k, []); calendar.get(k)!.push(x.day); }
   const firstClin = new Map<string, string>();
   for (const x of d.days) if (x.kind === "clin") { const k = x.cohort_id + "|" + x.track; if (!firstClin.has(k) || x.day < firstClin.get(k)!) firstClin.set(k, x.day); }
+  const bls = blsSoon(d.bls, n.day);
   for (const s of d.students) {
     if (s.withdrawn || s.dropped || !e164(s.phone) || !["hybrid", "in_person"].includes(s.program)) continue;
     if (s.text_consent === false) continue;   // left the texting box empty when signing up
@@ -160,6 +173,7 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
     const help = { day: n.day, add, nice, at: (t: string) => now(new Date(t)) }, usedClin = new Set(absent.filter(x => x.kind === "clin" && (!start || x.day >= start)).map(x => x.day)).size;
     eventTexts(d.events ?? [], s, st, usedTheory <= ALLOWED[s.program] && usedClin <= ALLOWED[s.program], help);
     examTexts(s, d.entered ?? new Map(), help);
+    careerTexts(s, { entered: d.entered ?? new Map(), bls, site, clin }, help);
     if (start) {
       const theory = [...(calendar.get(`theory|${s.cohort_id}|${track}`) ?? [])].sort(), last = theory[theory.length - 1], fine = usedTheory <= ALLOWED[s.program], lunch = ip ? 11.5 : undefined;
       const q = d.quiz ? standing(d.quiz, s, track, theory) : null, link = { quiz_link: PORTAL + "#lms" };
@@ -230,4 +244,4 @@ export function trim(items: Item[]) {
 }
 export const keyOf = (i: { student_id: string; rule: string; event: string }) => `${i.student_id}#${i.rule}#${i.event}`;
 export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today", absence_note: "This is absence 1 of 2 allowed. Your first make-up is free.",
-  missing_items: "Live Scan, TB test", docs_due: "due January 17", event: "Clinical orientation", event_when: "tomorrow, January 30, at 10 AM", event_place: "Place: CAL ACE Nursing Academy, 100 Main St, San Jose.", exam_details: "written test February 10 at 9 AM, skills test February 13 at 10 AM", exam_part: "skills test", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: PORTAL + "#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", event: "Clinical orientation", event_when: "tomorrow, January 30, at 10 AM", event_place: "Place: CAL ACE Nursing Academy, 100 Main St, San Jose.", exam_details: "written test February 10 at 9 AM, skills test February 13 at 10 AM", exam_part: "skills test", bls_when: "January 8 at 10 AM", bls_place: "Place: 1535 Landess Avenue, Unit 103, Milpitas. Please go inside the supermarket.", cert_expires: "March 1, 2029", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: PORTAL + "#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };

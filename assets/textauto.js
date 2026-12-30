@@ -30,6 +30,17 @@ const INFO = {
   exam_tomorrow: ["Day before the state exam", "The day before, at noon", ["exam_details"]],
   exam_passed: ["State exam passed", "30 minutes after staff enter a pass for both parts", []],
   exam_failed: ["State exam: one part to retake", "30 minutes after staff enter a part as not passed", ["exam_part"]],
+  event_tba: ["Date being set", "An hour after staff add an orientation or graduation to the Schedule page with its class but no start time", ["event"]],
+  bls_tomorrow: ["BLS class tomorrow", "The day before, at 11 AM. For CNA students who signed up for BLS with the same email or phone", ["bls_when", "bls_place"]],
+  clin_site_set: ["Clinical site chosen", "Hybrid only: an hour after the clinical site is chosen or changed in the profile, until 2 days before clinicals", ["clinical_site", "clinical_address", "clinical_date"]],
+  job_openings: ["Job placement", "2 days after they passed both exam parts. Replies show in Communications", []],
+  job_interview: ["Interview questions", "5 days after passing", []],
+  job_checkin: ["First job check-in", "19 days after passing", []],
+  alumni_checkin: ["Alumni check-in", "30 days after the class ended, if the final exam and skills are ticked", []],
+  cert_added: ["CNA certificate arrived", "30 minutes after staff enter the certificate's end date in the profile", ["cert_expires"]],
+  cert_year1: ["Certificate: one year left", "One year before the end date", ["cert_expires"]],
+  cert_renew: ["Certificate: how to renew", "4 months before the end date", ["cert_expires"]],
+  cert_final: ["Certificate: last reminder", "30 days before. Entering the new end date stops it", ["cert_expires"]],
   start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
   start_in_person: ["Day before class, In-Person", "The day before the start date, from 5 PM", ["start_date"]],
   first_morning: ["Morning of the first day, Hybrid", "On the start date, 8 AM to 10 AM", ["start_date"]],
@@ -48,7 +59,7 @@ const INFO = {
   missed_clinical_hybrid: ["Missed clinical day, Hybrid", "Soon after they're marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
   missed_clinical_in_person: ["Missed clinical day, In-Person", "Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]] };
 const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today",
-  missing_items: "Live Scan, TB test", docs_due: "due January 17", event: "Clinical orientation", event_when: "tomorrow, January 30, at 10 AM", event_place: "Place: CAL ACE Nursing Academy, 100 Main St, San Jose.", exam_details: "written test February 10 at 9 AM, skills test February 13 at 10 AM", exam_part: "skills test", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: "https://portal.calacenursingacademy.com/student/#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", event: "Clinical orientation", event_when: "tomorrow, January 30, at 10 AM", event_place: "Place: CAL ACE Nursing Academy, 100 Main St, San Jose.", exam_details: "written test February 10 at 9 AM, skills test February 13 at 10 AM", exam_part: "skills test", bls_when: "January 8 at 10 AM", bls_place: "Place: 1535 Landess Avenue, Unit 103, Milpitas. Please go inside the supermarket.", cert_expires: "March 1, 2029", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: "https://portal.calacenursingacademy.com/student/#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
 const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
 const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];
 const NOTES = { missed_theory_hybrid: "This is absence 1 of 2 allowed for theory. Your first make-up is free.", missed_clinical_hybrid: "This is absence 1 of 2 allowed for clinicals. Your first make-up is free.",
@@ -125,7 +136,7 @@ function render() {
 function unready() {
   const on = new Set(V.rules.filter(r => r.is_on).map(r => r.key)), keys = { orient: ["orientation_day", "orientation_after"], clin: ["clin_event", "clin_event_after"], grad: ["grad_soon", "grad_reminder", "grad_done"] };
   const l = (C.S.events || []).filter(e => e.day >= today() && ["orientation", "event"].includes(e.kind) && (!e.cohort_id || !e.start_time)).filter(e => { const t = /graduat/i.test(e.title) ? "grad" : /clinical orientation|pinning/i.test(e.title) ? "clin" : e.kind === "orientation" ? "orient" : ""; return t && keys[t].some(k => on.has(k)); }).sort((a, b) => a.day < b.day ? -1 : 1);
-  return l.length ? `<section class="ov-sec"><h2>Finish these on the Schedule page <span class="badge">${l.length}</span></h2><p class="small-note">No texts go out for these until the missing part is added.</p><ul class="tx-list">${l.map(e => `<li><span class="tx-who"><b>${esc(e.title)}</b><small>${esc(dayName(e.day))}</small></span><span class="tx-body">Missing: ${[!e.cohort_id && "the class (Start date)", !e.start_time && "the start time"].filter(Boolean).join(" and ")}</span></li>`).join("")}</ul></section>` : "";
+  return l.length ? `<section class="ov-sec"><h2>Finish these on the Schedule page <span class="badge">${l.length}</span></h2><p class="small-note">Reminders for these only go out once the missing part is added.</p><ul class="tx-list">${l.map(e => `<li><span class="tx-who"><b>${esc(e.title)}</b><small>${esc(dayName(e.day))}</small></span><span class="tx-body">Missing: ${[!e.cohort_id && "the class (Start date)", !e.start_time && "the start time"].filter(Boolean).join(" and ")}</span></li>`).join("")}</ul></section>` : "";
 }
 // Students over the absence limit, or with a quiz they didn't pass in two tries, get no automatic text. They stay on this list for three days.
 function calls() {
