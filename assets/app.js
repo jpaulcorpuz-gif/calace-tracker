@@ -2490,7 +2490,7 @@ function renderClasses() {
           <span class="cc-date"><b>${esc(fmtDate(c.start_date))}</b><small>${t === "hybrid" ? `Weekday ends ${esc(c.weekday_end ? fmtDate(c.weekday_end, false) : "—")} · Weekend ends ${esc(c.weekend_end ? fmtDate(c.weekend_end, false) : "—")}` : `Ends ${esc(c.weekday_end ? fmtDate(c.weekday_end) : "—")}`}</small></span>
           <span class="cc-tags">${c.archived ? `<span class="cc-tag mute">Archived</span>` : past ? `<span class="cc-tag mute">Finished</span>` : c.open ? `<span class="cc-tag ok">Open${c.closes_on ? " until " + esc(fmtDate(c.closes_on, false)) : ""}</span>` : `<span class="cc-tag red">Closed</span>`}
             ${t === "hybrid" ? `<span class="cc-tag">${sites.length} ${sites.length === 1 ? "facility" : "facilities"}</span>` : c.seats ? `<span class="cc-tag">${c.seats} seats</span>` : ""}
-            <span class="cc-tag">${n} ${n === 1 ? "student" : "students"}</span></span>
+            <span class="cc-tag">${n} ${n === 1 ? "student" : "students"}</span>${(m => m ? `<span class="cc-tag">+ ${m} for clinicals only</span>` : "")(clinOnlyIn(S.students.filter(s => !s.withdrawn && !s.dropped), c.id).length)}</span>
           ${t === "hybrid" && sites.length ? `<span class="cc-sites">${sites.map(cs => { const x = S.sites.find(y => y.id === cs.site_id); return x ? `<i>${esc(x.short_name || x.name)} · ${esc(cs.availability === "both" ? "Wkday + Wkend" : lab(AVAIL, cs.availability))}${cs.seats ? " · " + cs.seats : ""}</i>` : ""; }).join("")}</span>` : ""}
         </button>`; }).join("")}</div>` : `<div class="empty"><h3>No start dates${S.cc.past ? "" : " coming up"}</h3><p>${edit ? "Click <b>+ Add start date</b> to add one." : "Ask an admin to add one."}</p></div>`);
   } else if (t === "sites") {
@@ -3162,6 +3162,8 @@ function ovBarRow(label, list, max, paid) {
     <div class="ovb-track" role="img" aria-label="${esc(tip)}">${p ? `<i class="ovb-paid" style="width:${w(p)}%"></i>` : ""}${u ? `<i class="ovb-unpaid" style="width:${w(u)}%"></i>` : ""}${!list.length ? `<span class="ovb-empty">No students yet</span>` : ""}</div>
     <div class="ovb-v"><b class="num">${p}</b> paid · <b class="num">${u}</b> unpaid</div></div>`;
 }
+// Students whose clinicals are with this class while their theory is with another one: they take a seat here.
+const clinOnlyIn = (list, cid) => list.filter(s => !s.clinical_later && s.clinical_cohort_id === cid && s.cohort_id !== cid);
 /* Cohort Enrollment: each start date's groups (clinical facility x Weekday/Weekend) with PAID students only,
    because paying is what secures a student's spot at a facility. Each group is shown against the seat limit. */
 function seatCap() { const v = S.settings.seat_cap; const n = num(v && typeof v === "object" ? (v.value ?? v.seats) : v); return n > 0 ? n : 13; }
@@ -3191,12 +3193,22 @@ function cohortEnrollment(active, paid) {
       return { ...g, site, n, kind, cap: rowCap };
     }).filter(r => r.kind === "group" || r.n > 0)
       .sort((a, b) => ({ group: 0, waitlist: 1, none: 2 }[a.kind] - { group: 0, waitlist: 1, none: 2 }[b.kind]) || a.sched.localeCompare(b.sched) || siteLabel(a.site).localeCompare(siteLabel(b.site)));
+    // Under the group's name: who moved in or out for clinicals (they count where the clinicals are), the waitlist, and a schedule that isn't open there.
+    const by = (list, key) => { const m = new Map(); list.forEach(s => m.set(s[key], (m.get(s[key]) || 0) + 1)); return [...m].map(([id, k]) => { const x = S.cohorts.find(y => y.id === id); return `${k} ${x ? (x.start_date.slice(0, 4) !== c.start_date.slice(0, 4) ? fmtDate(x.start_date) : fmtDate(x.start_date, false)) : "another"}`; }); };
+    rows.forEach(r => {
+      const mine = s => (s.site_id || 0) === r.siteId && schedOf(c, s) === r.sched, inn = clinOnlyIn(here, c.id).filter(mine);
+      const out = payers.filter(s => s.cohort_id === c.id && !s.clinical_later && s.clinical_cohort_id && s.clinical_cohort_id !== c.id && mine(s)), wl = here.filter(s => s.waitlist && mine(s)).length;
+      const cs = S.cohortSites.find(x => x.cohort_id === c.id && x.site_id === r.siteId), open = r.sched === "in_person" || r.sched === "none" || (cs && (cs.availability === "both" || cs.availability === r.sched));
+      r.notes = [inn.length && `Includes ${inn.length} moved here for clinicals (theory class: ${by(inn, "cohort_id").map(x => x.replace(/^\d+ /, "")).join(", ")})`,
+        out.length && (c.program === "in_person" ? `${out.length} also ${out.length === 1 ? "takes" : "take"} a seat in another class for clinicals (${by(out, "clinical_cohort_id").map(x => x.replace(/^\d+ /, "")).join(", ")})` : `${out.length} moved to another class for clinicals, not counted here (${by(out, "clinical_cohort_id").map(x => x.replace(/^\d+ /, "")).join(", ")})`),
+        r.kind === "group" && wl && `Includes ${wl} on the waitlist`, r.kind === "group" && !open && `${r.sched === "weekday" ? "Weekday" : "Weekend"} isn't open at this facility for this class`].filter(Boolean);
+    });
     const groups = rows.filter(r => r.kind === "group");
     return { c, rows, total: here.length, groups: groups.length, full: groups.filter(r => r.n >= r.cap).length,
       waitlist: rows.filter(r => r.kind === "waitlist").reduce((t, r) => t + r.n, 0), unplaced: rows.filter(r => r.kind === "none").reduce((t, r) => t + r.n, 0), past: ends(c) < ISO_TODAY };
   };
   const all = cohorts.map(build), past = all.filter(x => x.past), now = all.filter(x => !x.past);
-  const nowIds = new Set(now.map(x => x.c.id)), inNow = active.filter(s => nowIds.has(s.cohort_id));
+  const nowIds = new Set(now.map(x => x.c.id)), inNow = active.filter(s => nowIds.has(s.cohort_id) || (!s.clinical_later && nowIds.has(s.clinical_cohort_id)));
   const paidN = inNow.filter(s => paid.has(s.id)).length, unpaidN = inNow.length - paidN;
   const pref = r => r.sched === "weekday" ? "Weekday" : r.sched === "weekend" ? "Weekend" : r.sched === "in_person" ? "In-Person" : "Not chosen";
   const badge = r => r.kind !== "group" ? `<span class="ce-b muted">${r.n} ${r.n === 1 ? "student" : "students"}</span>`
@@ -3206,7 +3218,7 @@ function cohortEnrollment(active, paid) {
         <span class="ce-chip ok">${x.total} ${x.total === 1 ? "student" : "students"}</span><span class="ce-chip amb">${x.groups} ${x.groups === 1 ? "group" : "groups"}</span>
         ${x.waitlist ? `<span class="ce-chip amb">${x.waitlist} waitlist</span>` : ""}${x.full ? `<span class="ce-chip red">${x.full} full</span>` : ""}${x.unplaced ? `<span class="ce-chip red">${x.unplaced} need a facility</span>` : ""}</summary>
       ${x.rows.length ? `<table class="ce-t"><thead><tr><th>Preference</th><th>Group</th><th>Enrolled</th></tr></thead><tbody>
-        ${x.rows.map(r => `<tr><td>${pref(r)}</td><td>${esc(r.kind === "waitlist" ? "Waitlist (pending clinical site)" : siteLabel(r.site))}</td><td>${badge(r)}</td></tr>`).join("")}</tbody></table>`
+        ${x.rows.map(r => `<tr><td>${pref(r)}</td><td>${esc(r.kind === "waitlist" ? "Waitlist (pending clinical site)" : siteLabel(r.site))}${r.notes.map(x => `<small class="ce-n">${esc(x)}</small>`).join("")}</td><td>${badge(r)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="small-note ce-empty">No facilities are open for this start date yet.</p>`}
     </details>`;
   return `<div class="ce-head"><p><b class="num">${paidN}</b> paid students (${unpaidN} unpaid sign-ups not counted) · capacity ${cap} per group unless set otherwise in Class Configuration. Click a date to expand.</p></div>
@@ -3255,7 +3267,7 @@ function overviewHtml() {
     const items = all.filter(x => x.c.start_date.startsWith(ym)), studs = items.flatMap(x => x.rows.flatMap(([, l]) => l));
     const p = studs.filter(s => paid.has(s.id)).length;
     return `<article class="ov-month"><header><h3>${esc(monthLabel(ym))}</h3><span><b class="num">${studs.length}</b> students · <b class="num">${p}</b> paid · <b class="num">${studs.length - p}</b> unpaid</span></header>
-      ${items.map(({ c, rows }) => `<div class="ov-cohort"><h4>${esc(fmtDate(c.start_date))} start <small>${esc(c.program === "in_person" ? "CNA In-Person" : "CNA Hybrid")}</small></h4>${rows.map(([l, list]) => ovBarRow(l, list, max, paid)).join("")}</div>`).join("")}
+      ${items.map(({ c, rows }) => `<div class="ov-cohort"><h4>${esc(fmtDate(c.start_date))} start <small>${esc(c.program === "in_person" ? "CNA In-Person" : "CNA Hybrid")}</small></h4>${rows.map(([l, list]) => ovBarRow(l, list, max, paid)).join("")}${(n => n ? `<p class="small-note">+ ${n} from another theory class, here for clinicals only</p>` : "")(clinOnlyIn(active, c.id).length)}</div>`).join("")}
     </article>`;
   }).join("");
   return `<div class="ov">
@@ -3499,7 +3511,7 @@ function renderHome() {
       <span class="sd-ic">${icon("people")}</span>
       <span class="sd-t">${started ? "Started" : "Starts"} ${esc(fmtDate(c.start_date, false))}<small>${esc(lab(PROGRAMS, c.program))}${started ? " · in progress" : ""}</small></span>
       <span class="sd-faces">${faces}${p.length > 3 ? `<span class="av more">+${p.length - 3}</span>` : ""}${!p.length ? `<span class="sd-none">No paid students yet</span>` : ""}</span>
-      <span class="sd-f">${icon("users", "sd-fi")}${p.length} paid · ${st.length - p.length} unpaid</span></button>`;
+      <span class="sd-f">${icon("users", "sd-fi")}${p.length} paid · ${st.length - p.length} unpaid${(n => n ? ` · ${n} moved in` : "")(clinOnlyIn(active, c.id).length)}</span></button>`;
   }).join("");
   // Recent payments
   const recentPays = S.payments.filter(p => num(p.amount) > 0).slice().sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id).slice(0, 5);
@@ -10124,6 +10136,8 @@ function readForm() {
   };
   [...REQS, ...ATT, ...EXAMS].forEach(([k]) => o[k] = c("r-" + k));
   if ($("r-covid_vaccine")) o.covid_vaccine = c("r-covid_vaccine");
+  // In-Person has one campus: a student moved from Hybrid with no site chosen gets it, or they would take no seat.
+  if (o.program === "in_person" && !o.site_id && o.cohort_id) { const ip = S.sites.filter(x => x.kind === "in_person"); if (ip.length === 1) o.site_id = ip[0].id; }
   const co = S.cohorts.find(x => x.id === o.cohort_id);
   // Hybrid clinicals: students from before (no clinical class saved) keep "same class" as empty, so nothing changes for them.
   const prev = draftId ? S.students.find(x => x.id === draftId) : null, cv = $("c-clin") ? $("c-clin").value : "";

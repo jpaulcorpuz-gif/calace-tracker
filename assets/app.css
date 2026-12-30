@@ -277,6 +277,7 @@ body[data-lead-edit="false"] #m-sent{display:none!important}
 .ce-t th{text-align:left;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:8px 16px;background:color-mix(in srgb,var(--due-soft) 45%,var(--sheet));border-bottom:1px solid var(--line)}
 .ce-t td{padding:9px 16px;border-bottom:1px solid var(--line-soft)}
 .ce-t tr:last-child td{border-bottom:0}
+.ce-n{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
 .ce-b{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;background:var(--navy);color:var(--on-solid);white-space:nowrap}
 .ce-b.full{background:var(--due);color:var(--on-solid)}
 .ce-b.over{background:var(--hold);color:var(--on-solid)}
