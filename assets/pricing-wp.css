@@ -155,3 +155,8 @@
 #calace-pricing table.tbl th,#calace-pricing table.tbl td{border-bottom:1px solid var(--line)}
 #calace-pricing table.tbl thead th{background:var(--soft);color:var(--accent-deep)}
 #calace-pricing table.tbl tbody tr:last-child td{border-bottom:0}
+
+/* WordPress page 804 (/pricing): show the new payment section and hide the old one with the Stripe links, whatever the Elementor
+   Responsive switches say. Not applied while the page is open in the Elementor editor. Remove this block to go back. */
+body.page-id-804:not(.elementor-editor-active) .elementor-804 .elementor-element-b7c1515 { display: flex !important; }
+body.page-id-804:not(.elementor-editor-active) .elementor-804 .elementor-element-787d139 { display: none !important; }
