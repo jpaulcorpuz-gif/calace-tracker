@@ -15,6 +15,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { addDays } from "./account.ts";
+import { EXAM_FIELDS } from "./exam.ts";
 import type { QuizData } from "./quiz.ts";
 import { CALL, CLOSE, COMMON, type Data, e164, fieldsIn, fill, type Item, keyOf, MAX_A_DAY, now, OPEN, plain, plan, RULES, SAMPLE, STOP, trim } from "./rules.ts";
 
@@ -70,7 +71,7 @@ async function loadQuiz(): Promise<QuizData> {
 async function load(day: string): Promise<Data> {
   const quizP = loadQuiz(); quizP.catch(() => {});   // its error is reported below
   const from = addDays(day, -150);   // far enough back to count a class's absences
-  const [students, cohorts, sites, payments, adjustments, days, att, came, files, cfg, groups, assign, sessions, moves, facs] = await Promise.all([
+  const [students, cohorts, sites, payments, adjustments, days, att, came, files, cfg, groups, assign, sessions, moves, facs, events, typed] = await Promise.all([
     every("students", "*", q => q.not("withdrawn", "is", true).not("dropped", "is", true)),
     every("cohorts", "id, start_date, weekday_end, weekend_end"), every("sites", "id, name, short_name, address, kind"),
     every("payments", "id, student_id, stage, amount, method, paid_on, created_at, verified_at, source, card_fee, status, reference, description, stripe_event_id, verified_by, created_by"),
@@ -82,7 +83,10 @@ async function load(day: string): Promise<Data> {
     db.from("settings").select("key, value").in("key", ["pay_plans", "billing"]),
     every("lms_clinical_groups", "id, facility_id"), every("lms_clinical_assign", "id, student_id, group_id, effective"),
     every("lms_clinical_sessions", "id, group_id, day, student_id, replaces, shift_end"), every("lms_clinical_moves", "id, group_id, facility_id, effective"),
-    every("lms_facilities", "id, name, address")]);
+    every("lms_facilities", "id, name, address"),
+    every("schedule_events", "id, title, kind, day, start_time, end_time, site_id, program, cohort_id, created_at, updated_at", q => q.in("kind", ["orientation", "event"]).gte("day", addDays(day, -2)).lte("day", addDays(day, 60))),
+    every("activity_log", "id, student_id, field, at", q => q.in("field", EXAM_FIELDS).gte("at", new Date(Date.now() - 4 * 864e5).toISOString()))]);
+  const entered = new Map<string, string>(); for (const x of typed) { const k = x.student_id + "|" + x.field; if (!entered.has(k) || x.at > entered.get(k)!) entered.set(k, x.at); }
   const set = Object.fromEntries((must<any>(cfg, "settings") ?? []).map((r: any) => [r.key, r.value]));
   if (!set.pay_plans || !set.billing) throw new Error("The payment settings are missing.");
   // Absences marked in the classroom's Clinical Groups live in their own table.
@@ -101,7 +105,7 @@ async function load(day: string): Promise<Data> {
     groupStart.set(id, { day: first.day, site: f?.name ?? "", address: f?.address ?? "",
       days: own.map(x => { const [h, m] = String(x.shift_end ?? "").split(":").map(Number); return { day: x.day, end: h ? h + (m || 0) / 60 : undefined }; }) });
   }
-  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, quiz: await quizP, plans: set.pay_plans, billing: set.billing, groupStart };
+  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, quiz: await quizP, events, entered, plans: set.pay_plans, billing: set.billing, groupStart };
 }
 
 type Rule = { key: string; is_on: boolean; on_since: string | null; body: string };
@@ -143,7 +147,8 @@ async function job() {
   const items = trim(plan(data, n).filter(i => { const r = rules.get(i.rule); return live(r) && !!r!.on_since && i.send_on >= now(new Date(r!.on_since)).day; }));
   const want = new Map(items.map(i => [keyOf(i), i])), bodyOf = (i: Item) => fill(rules.get(i.rule)!.body, i.values);
 
-  const recent = () => every("text_queue", "*", q => q.or(`send_on.gte.${addDays(n.day, -1)},status.in.(waiting,ready)`));
+  // Also the ones cancelled earlier as no longer needed: they can become needed again (a result corrected, a date moved back).
+  const recent = () => every("text_queue", "*", q => q.or(`send_on.gte.${addDays(n.day, -1)},status.in.(waiting,ready),and(status.eq.skipped,info.eq."${LOST}",send_on.gte.${addDays(n.day, -90)})`));
   const have = new Map((await recent()).map(r => [keyOf(r), r]));
   const fresh = items.filter(i => !have.has(keyOf(i))).map(i => ({ student_id: i.student_id, rule: i.rule, event: i.event, send_on: i.send_on, body: bodyOf(i), status: i.hold ? "skipped" : cfg.approve ? "waiting" : "ready", info: i.hold ?? null }));
   for (let i = 0; i < fresh.length; i += 200) must(await db.from("text_queue").upsert(fresh.slice(i, i + 200), { onConflict: "student_id,rule,event", ignoreDuplicates: true }), "text_queue");

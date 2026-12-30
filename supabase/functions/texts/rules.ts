@@ -1,6 +1,7 @@
 // Text Automations: who gets which text, and when. No database or network here, so it can be tested on its own.
 // deno-lint-ignore-file no-explicit-any
 import { addDays, computeAccount } from "./account.ts";
+import { eventTexts, examTexts } from "./exam.ts";
 import { numbers, type QuizData, quizNames, standing, TRIES } from "./quiz.ts";
 
 type Row = Record<string, any>;
@@ -37,6 +38,20 @@ export const RULES: Record<string, { rank: number; at: number; until: number; fi
   last_theory_day: { rank: 14, at: 14, until: CLOSE, fields: [], light: true },
   skills_practice: { rank: 15, at: 10, until: CLOSE, fields: ["clinical_date"], light: true },
   new_module: { rank: 16, at: OPEN, until: CLOSE, fields: ["modules", "quiz_link"], light: true },
+  exam_tomorrow: { rank: 1, at: 12, until: CLOSE, fields: ["exam_details"] },
+  orientation_day: { rank: 1, at: OPEN, until: CLOSE, fields: ["event", "event_when", "event_place"] },
+  clin_event: { rank: 2, at: OPEN, until: CLOSE, fields: ["event", "event_when", "event_place"] },
+  grad_reminder: { rank: 2, at: OPEN, until: CLOSE, fields: ["event", "event_when", "event_place"] },
+  exam_booked: { rank: 3, at: OPEN, until: CLOSE, fields: ["exam_details"] },
+  exam_passed: { rank: 4, at: OPEN, until: CLOSE, fields: [] },
+  exam_failed: { rank: 4, at: OPEN, until: CLOSE, fields: ["exam_part"] },
+  form_sent: { rank: 6, at: OPEN, until: CLOSE, fields: [] },
+  grad_soon: { rank: 7, at: 10, until: CLOSE, fields: ["event", "event_when", "event_place"] },
+  exam_unbooked: { rank: 8, at: 10, until: CLOSE, fields: [] },
+  exam_prep: { rank: 9, at: 11, until: CLOSE, fields: ["exam_details"] },
+  grad_done: { rank: 9, at: OPEN, until: CLOSE, fields: [], light: true },
+  clin_event_after: { rank: 10, at: OPEN, until: CLOSE, fields: [], light: true },
+  orientation_after: { rank: 10, at: OPEN, until: CLOSE, fields: [], light: true },
   docs_missing: { rank: 8, at: 11, until: CLOSE, fields: ["missing_items", "docs_due"] },
 };
 // Absences allowed in theory, and the same number again in clinicals (Student Handbooks, section V.A). More than this means
@@ -64,7 +79,7 @@ export function now(d = new Date()) {
 
 export type Data = { students: Row[]; cohorts: Row[]; sites: Row[]; payments: any[]; adjustments: any[]; days: Row[]; absences: { student_id: string; kind: string; day: string; excused?: boolean }[];
   present?: { student_id: string; kind: string; day: string }[];   // the last days only
-  quiz?: QuizData;
+  quiz?: QuizData; events?: Row[]; entered?: Map<string, string>;   // Schedule entries; when staff last changed an exam field
   inReview: { student_id: string; kind: string }[]; plans: any; billing: any; groupStart?: Map<string, { day: string; site: string; address: string; days?: { day: string; end?: number }[] }> };
 export type Item = { student_id: string; rule: string; event: string; send_on: string; at?: number; hold?: string; values: Record<string, string> };   // at: a later hour than the rule's own. hold: why it isn't sent
 
@@ -142,6 +157,9 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
     }
     // First clinical day: the student's own clinical group when they have one, else their class calendar (or the later class they do clinicals with).
     const g = d.groupStart?.get(s.id), clin = g?.day ?? (s.clinical_later ? undefined : firstClin.get((s.clinical_cohort_id || s.cohort_id) + "|" + track));
+    const help = { day: n.day, add, nice, at: (t: string) => now(new Date(t)) }, usedClin = new Set(absent.filter(x => x.kind === "clin" && (!start || x.day >= start)).map(x => x.day)).size;
+    eventTexts(d.events ?? [], s, st, usedTheory <= ALLOWED[s.program] && usedClin <= ALLOWED[s.program], help);
+    examTexts(s, d.entered ?? new Map(), help);
     if (start) {
       const theory = [...(calendar.get(`theory|${s.cohort_id}|${track}`) ?? [])].sort(), last = theory[theory.length - 1], fine = usedTheory <= ALLOWED[s.program], lunch = ip ? 11.5 : undefined;
       const q = d.quiz ? standing(d.quiz, s, track, theory) : null, link = { quiz_link: PORTAL + "#lms" };
@@ -212,4 +230,4 @@ export function trim(items: Item[]) {
 }
 export const keyOf = (i: { student_id: string; rule: string; event: string }) => `${i.student_id}#${i.rule}#${i.event}`;
 export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today", absence_note: "This is absence 1 of 2 allowed. Your first make-up is free.",
-  missing_items: "Live Scan, TB test", docs_due: "due January 17", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: PORTAL + "#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", event: "Clinical orientation", event_when: "tomorrow, January 30, at 10 AM", event_place: "Place: CAL ACE Nursing Academy, 100 Main St, San Jose.", exam_details: "written test February 10 at 9 AM, skills test February 13 at 10 AM", exam_part: "skills test", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: PORTAL + "#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };

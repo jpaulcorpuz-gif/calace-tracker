@@ -44,7 +44,7 @@ const VIEWS = [["all", "All active"], ["owe", "Balance due"], ["hold", "On hold"
 const FIELD_LABELS = {
   first_name: "First name", last_name: "Last name", email: "Email", phone: "Phone", address: "Address", date_of_birth: "Date of birth",
   gender: "Gender", emergency_name: "Emergency contact", emergency_phone: "Emergency phone", student_code: "Student ID",
-  text_consent: "Automatic texts", referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
+  text_consent: "Automatic texts", exam_sent: "283B sent to Credentia", exam_written_on: "Written test date", exam_written_at: "Written test time", exam_written_result: "Written test result", exam_skills_on: "Skills test date", exam_skills_at: "Skills test time", exam_skills_result: "Skills test result", referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
   program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
   waitlist: "Waitlist", seat_hold_until: "Seat held until", seat_hold_for: "Seat hold group", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
   oasys_status: "OASYS status", oasys_number: "OASYS application number", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
@@ -3816,7 +3816,7 @@ function openEvent(id, defaults) {
       ${sel("ev-co", "Start date (optional)", ev.cohort_id || "", [["", "None"]].concat(cohorts.map(co => [co.id, fmtDate(co.start_date) + " · " + lab(PROGRAMS, co.program)])))}
       <div class="f w"><label for="ev-notes">Notes</label><textarea id="ev-notes">${esc(ev.notes || "")}</textarea></div>
     </div>
-    <p class="small-note">Leave both times empty for an all-day entry.</p></section>
+    <p class="small-note">Leave both times empty for an all-day entry. For automatic orientation and graduation texts, fill in the start time and the start date.</p></section>
     ${window.CalaceShifts ? CalaceShifts.breaksBox(ev) : ""}
     ${!id ? `<section><label class="chk"><input type="checkbox" id="ev-rep"> Repeats every week</label>
       <div id="ev-repbox" hidden><div class="ev-days" role="group" aria-label="Days">${WEEK_ORDER.map(i => [WEEKDAYS[i], i]).map(([d, i]) => `<label class="ev-dow"><input type="checkbox" value="${i}"${i === dow ? " checked" : ""}><span>${d}</span></label>`).join("")}</div>
@@ -9391,6 +9391,11 @@ function openDrawer(id, focus) {
 
       ${isNew ? "" : `<section id="sec-283b" class="tone-files"><h3>Final 283B <small>The school-signed 283B. An admin releases it to the Student Portal once the student has finished.</small></h3><div id="c283-box"></div></section>`}
 
+      ${isNew ? "" : `<section id="sec-exam" class="tone-progress"><h3>State exam <small>The exam texts use these dates and results. Booking a retake? Change the date and set the result back to "No result yet".</small></h3><div class="fg">
+        ${field("x-sent", "283B sent to Credentia", s.exam_sent, "date")}<div class="f"></div>
+        ${[["written", "Written test"], ["skills", "Skills test"]].map(([k, l]) => field(`x-${k}-on`, l + " date", s[`exam_${k}_on`], "date") + field(`x-${k}-at`, l + " time", s[`exam_${k}_at`] || "", "time") + sel(`x-${k}-res`, l + " result", s[`exam_${k}_result`] || "", [["", "No result yet"], ["pass", "Passed"], ["fail", "Didn't pass"]], "w")).join("")}
+      </div></section>`}
+
       <section class="tone-progress"><h3>Requirements <small>Needed before clinicals, except skills</small></h3>
         <div class="checks">${REQS.map(([k, l]) => chk("r-" + k, l, s[k])).join("")}${chk("r-waiver_minor", "Minor waiver", s.waiver_minor)}${isSac(s) || s.covid_vaccine ? chk("r-covid_vaccine", "Covid vaccination (Sacramento sites)", s.covid_vaccine) : ""}</div></section>
 
@@ -10135,6 +10140,7 @@ function readForm() {
     site_id: v("f-site") ? +v("f-site") : null, orientation: c("f-orientation"), waitlist: c("f-waitlist"), withdrawn: c("f-withdrawn"), dropped: c("f-dropped"),
     waiver_minor: c("r-waiver_minor"), evaluation: c("r-evaluation"), notes: nul($("f-notes").value),
     ...($("f-textok") ? { text_consent: { yes: true, no: false }[v("f-textok")] ?? null } : {}),
+    ...($("x-sent") ? { exam_sent: nul(v("x-sent")), ...Object.fromEntries(["written", "skills"].flatMap(k => [[`exam_${k}_on`, nul(v(`x-${k}-on`))], [`exam_${k}_at`, nul(v(`x-${k}-at`).slice(0, 5))], [`exam_${k}_result`, nul(v(`x-${k}-res`))]])) } : {}),
     ...($("f-referral") ? { referral_source: nul(v("f-referral")) } : {}),
     ...($("f-gname") ? { guardian_name: nul(v("f-gname")), guardian_relationship: nul(v("f-grel")), guardian_phone: nul(v("f-gphone")), guardian_email: nul(v("f-gemail").toLowerCase()) } : {})
   };

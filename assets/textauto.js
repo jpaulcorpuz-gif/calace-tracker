@@ -16,6 +16,20 @@ const INFO = {
   clinical_week: ["End of the clinical week", "After the last clinical day of each week. Only students who came that week", []],
   pay_due: ["Payment coming due", "3 days before the due date, from 10 AM", ["payment", "amount", "due_date"]],
   pay_missed: ["Payment missed", "The day after the due date, from 10 AM", ["payment", "amount", "due_date"]],
+  orientation_day: ["Orientation day", "At 8 AM on the day, or 5 PM the day before if it starts before 9 AM. From the Schedule page", ["event", "event_when", "event_place"]],
+  orientation_after: ["After orientation", "When orientation ends. To the whole class, because attendance isn't recorded by then", []],
+  clin_event: ["Clinical orientation or pinning", "The day before at 10 AM, and 8 AM on the day. From the Schedule page", ["event", "event_when", "event_place"]],
+  clin_event_after: ["After clinical orientation", "When it ends, to the whole class", []],
+  grad_soon: ["Graduation is coming", "A week before, or when the date is set if that's later. Asks for YES or NO; replies show in Communications", ["event", "event_when", "event_place"]],
+  grad_reminder: ["Graduation reminder", "The day before at 10 AM, and 8 AM on the day", ["event", "event_when", "event_place"]],
+  grad_done: ["Graduation congratulations", "When graduation ends, to the whole class", []],
+  form_sent: ["283B sent to Credentia", "After staff enter the date in the student's profile", []],
+  exam_unbooked: ["State exam not scheduled", "5 and 12 days after the 283B was sent, if the profile has no exam date", []],
+  exam_booked: ["State exam booked", "After staff enter the exam date. A changed date sends it again", ["exam_details"]],
+  exam_prep: ["State exam: get ready", "7 days and 3 days before, at 11 AM", ["exam_details"]],
+  exam_tomorrow: ["Day before the state exam", "The day before, at noon", ["exam_details"]],
+  exam_passed: ["State exam passed", "30 minutes after staff enter a pass for both parts", []],
+  exam_failed: ["State exam: one part to retake", "30 minutes after staff enter a part as not passed", ["exam_part"]],
   start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
   start_in_person: ["Day before class, In-Person", "The day before the start date, from 5 PM", ["start_date"]],
   first_morning: ["Morning of the first day, Hybrid", "On the start date, 8 AM to 10 AM", ["start_date"]],
@@ -34,7 +48,7 @@ const INFO = {
   missed_clinical_hybrid: ["Missed clinical day, Hybrid", "Soon after they're marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
   missed_clinical_in_person: ["Missed clinical day, In-Person", "Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]] };
 const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today",
-  missing_items: "Live Scan, TB test", docs_due: "due January 17", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: "https://portal.calacenursingacademy.com/student/#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", event: "Clinical orientation", event_when: "tomorrow, January 30, at 10 AM", event_place: "Place: CAL ACE Nursing Academy, 100 Main St, San Jose.", exam_details: "written test February 10 at 9 AM, skills test February 13 at 10 AM", exam_part: "skills test", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: "https://portal.calacenursingacademy.com/student/#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
 const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
 const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];
 const NOTES = { missed_theory_hybrid: "This is absence 1 of 2 allowed for theory. Your first make-up is free.", missed_clinical_hybrid: "This is absence 1 of 2 allowed for clinicals. Your first make-up is free.",
@@ -96,7 +110,7 @@ function render() {
     <div class="tpl-list">
       <div class="tpl-row"><div class="tpl-main"><b>Automatic texts</b><span class="small-note">The main switch. When you switch it on, it starts from that day. No catch-up texts.</span></div><div class="tpl-side">${sw('id="tx-on"', c.enabled, "Automatic texts")}</div></div>
       <div class="tpl-row"><div class="tpl-main"><b>Approve before sending</b><span class="small-note">${c.approve ? "Texts wait below until an admin approves them. If nobody does in time, they aren't sent." : "Texts go out on their own."}</span></div><div class="tpl-side">${sw('id="tx-ap"', c.approve, "Approve before sending")}</div></div></div>
-    ${calls()}
+    ${calls()}${unready()}
     ${c.enabled || wait.length ? `<section class="ov-sec"><div class="ov-head"><h2>Waiting for approval <span class="badge">${wait.length}</span></h2>${wait.length ? `<div class="tx-acts"><button type="button" class="primary" id="tx-go"${picked.length && !V.busy && c.enabled ? "" : " disabled"}>${V.busy === "go" ? "Working…" : `Approve ${picked.length}`}</button><button type="button" class="ghost" id="tx-rm"${picked.length && !V.busy ? "" : " disabled"}>Don't send ${picked.length}</button></div>` : ""}</div>
       ${wait.length ? `<label class="tx-all"><input type="checkbox" id="tx-all"${picked.length === wait.length ? " checked" : ""}> Select all</label><ul class="tx-list">${wait.map(x => `<li><label><input type="checkbox" data-txp="${x.id}"${V.off.has(x.id) ? "" : " checked"}><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}</span></label></li>`).join("")}</ul>` : `<p class="small-note">Nothing is waiting. New texts show here on their day and the day before.</p>`}
       ${go.length ? `<h3 class="tx-h3">Approved, waiting for their time</h3><ul class="tx-list">${go.map(x => `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}</span>${x.status === "ready" ? `<button type="button" class="linkish-ink" data-txrm="${x.id}">Don't send</button>` : ""}</li>`).join("")}</ul>` : ""}</section>` : ""}
@@ -106,6 +120,12 @@ function render() {
         <div class="tpl-side">${sw(`data-txon="${r.key}"`, r.is_on, title(r.key))}<button type="button" class="ghost" data-txe="${r.key}" aria-expanded="${V.edit === r.key}">${V.edit === r.key ? "Close" : "Edit"}</button></div>${V.edit === r.key ? editor(r) : ""}</div>`).join("")}</div></section>
     <section class="ov-sec"><h2>Recent</h2>${V.recent.length ? `<ul class="tx-list">${V.recent.map(x => { const s = String(x.info).startsWith(CALL) ? ["Call them", "bad"] : STATUS[x.status] || [x.status, ""]; return `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${x.sent_at ? esc(when(x.sent_at)) : dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}${x.info ? `<small>${esc(x.info)}</small>` : ""}</span><span class="tx-st ${s[1]}">${s[0]}</span></li>`; }).join("")}</ul>` : `<p class="small-note">No automatic texts yet.</p>`}</section></div>`;
   wire(w, wait, picked, keep);
+}
+// Orientation and graduation entries on the Schedule page that can't send texts yet (the same words as eventType in texts/exam.ts).
+function unready() {
+  const on = new Set(V.rules.filter(r => r.is_on).map(r => r.key)), keys = { orient: ["orientation_day", "orientation_after"], clin: ["clin_event", "clin_event_after"], grad: ["grad_soon", "grad_reminder", "grad_done"] };
+  const l = (C.S.events || []).filter(e => e.day >= today() && ["orientation", "event"].includes(e.kind) && (!e.cohort_id || !e.start_time)).filter(e => { const t = /graduat/i.test(e.title) ? "grad" : /clinical orientation|pinning/i.test(e.title) ? "clin" : e.kind === "orientation" ? "orient" : ""; return t && keys[t].some(k => on.has(k)); }).sort((a, b) => a.day < b.day ? -1 : 1);
+  return l.length ? `<section class="ov-sec"><h2>Finish these on the Schedule page <span class="badge">${l.length}</span></h2><p class="small-note">No texts go out for these until the missing part is added.</p><ul class="tx-list">${l.map(e => `<li><span class="tx-who"><b>${esc(e.title)}</b><small>${esc(dayName(e.day))}</small></span><span class="tx-body">Missing: ${[!e.cohort_id && "the class (Start date)", !e.start_time && "the start time"].filter(Boolean).join(" and ")}</span></li>`).join("")}</ul></section>` : "";
 }
 // Students over the absence limit, or with a quiz they didn't pass in two tries, get no automatic text. They stay on this list for three days.
 function calls() {
