@@ -12,15 +12,20 @@ const INFO = {
   start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
   start_in_person: ["Day before class, In-Person", "The day before the start date, from 5 PM", ["start_date"]],
   first_morning: ["Morning of the first day, Hybrid", "On the start date, 8 AM to 10 AM", ["start_date"]],
-  missed_theory: ["Missed theory class", "In-Person (7:30 AM to 8 PM): soon after they're marked absent. Hybrid (9 AM to 1 PM or 5 PM to 9 PM): not after the morning class. At 6 PM, only if they're still marked absent. Marked after 8 PM: the next morning", ["class_day"]],
+  missed_theory_hybrid: ["Missed theory class, Hybrid", "Class is 9 AM to 1 PM or 5 PM to 9 PM. At 6 PM, only if they're still marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
+  missed_theory_in_person: ["Missed theory class, In-Person", "Class is 7:30 AM to 8 PM. Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]],
   docs_missing: ["Documents missing", "3 days before the deadline, then weekly until class ends, from 11 AM", ["missing_items", "docs_due"]],
   clinical_start: ["Day before the first clinical", "The day before, from 5 PM. In-Person students see \"your assigned clinical site\". Skipped while a Hybrid student has no site", ["clinical_date", "clinical_site", "clinical_address"]],
-  missed_clinical: ["Missed clinical day", "Soon after they're marked absent", ["class_day"]] };
+  missed_clinical_hybrid: ["Missed clinical day, Hybrid", "Soon after they're marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
+  missed_clinical_in_person: ["Missed clinical day, In-Person", "Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]] };
 const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "today",
   missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
 const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
 const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];
-const fill = t => String(t || "").replace(/\{(\w+)\}/g, (m, k) => SAMPLE[k] ?? m);
+const NOTES = { missed_theory_hybrid: "This is absence 1 of 2 allowed for theory. Your first make-up is free.", missed_clinical_hybrid: "This is absence 1 of 2 allowed for clinicals. Your first make-up is free.",
+  missed_theory_in_person: "This is the only theory absence allowed. Your make-up is free.", missed_clinical_in_person: "This is the only clinical absence allowed. Your make-up is free." };
+const CALL = "Call the student: ";
+const fill = t => String(t || "").replace(/\{(\w+)\}/g, (m, k) => (k === "absence_note" ? NOTES[V.edit] : SAMPLE[k]) ?? m);
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const dayName = d => { const n = Math.round((Date.parse(d + "T12:00:00Z") - Date.parse(today() + "T12:00:00Z")) / 864e5); return n === 0 ? "Today" : n === 1 ? "Tomorrow" : new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" }); };
 const when = t => new Date(t).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -76,6 +81,7 @@ function render() {
     <div class="tpl-list">
       <div class="tpl-row"><div class="tpl-main"><b>Automatic texts</b><span class="small-note">The main switch. When you switch it on, it starts from that day. No catch-up texts.</span></div><div class="tpl-side">${sw('id="tx-on"', c.enabled, "Automatic texts")}</div></div>
       <div class="tpl-row"><div class="tpl-main"><b>Approve before sending</b><span class="small-note">${c.approve ? "Texts wait below until an admin approves them. If nobody does in time, they aren't sent." : "Texts go out on their own."}</span></div><div class="tpl-side">${sw('id="tx-ap"', c.approve, "Approve before sending")}</div></div></div>
+    ${calls()}
     ${c.enabled || wait.length ? `<section class="ov-sec"><div class="ov-head"><h2>Waiting for approval <span class="badge">${wait.length}</span></h2>${wait.length ? `<div class="tx-acts"><button type="button" class="primary" id="tx-go"${picked.length && !V.busy && c.enabled ? "" : " disabled"}>${V.busy === "go" ? "Working…" : `Approve ${picked.length}`}</button><button type="button" class="ghost" id="tx-rm"${picked.length && !V.busy ? "" : " disabled"}>Don't send ${picked.length}</button></div>` : ""}</div>
       ${wait.length ? `<label class="tx-all"><input type="checkbox" id="tx-all"${picked.length === wait.length ? " checked" : ""}> Select all</label><ul class="tx-list">${wait.map(x => `<li><label><input type="checkbox" data-txp="${x.id}"${V.off.has(x.id) ? "" : " checked"}><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}</span></label></li>`).join("")}</ul>` : `<p class="small-note">Nothing is waiting. New texts show here on their day and the day before.</p>`}
       ${go.length ? `<h3 class="tx-h3">Approved, waiting for their time</h3><ul class="tx-list">${go.map(x => `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}</span>${x.status === "ready" ? `<button type="button" class="linkish-ink" data-txrm="${x.id}">Don't send</button>` : ""}</li>`).join("")}</ul>` : ""}</section>` : ""}
@@ -83,13 +89,18 @@ function render() {
       ${V.prev ? preview() : ""}
       <div class="tpl-list">${V.rules.map(r => `<div class="tpl-row tx-rule${V.edit === r.key ? " open" : ""}"><div class="tpl-main"><b>${esc(title(r.key))}</b><span class="small-note">${esc((INFO[r.key] || [])[1] || "")}</span>${V.edit === r.key ? "" : `<span class="tx-body">${esc(r.body)}</span>`}</div>
         <div class="tpl-side">${sw(`data-txon="${r.key}"`, r.is_on, title(r.key))}<button type="button" class="ghost" data-txe="${r.key}" aria-expanded="${V.edit === r.key}">${V.edit === r.key ? "Close" : "Edit"}</button></div>${V.edit === r.key ? editor(r) : ""}</div>`).join("")}</div></section>
-    <section class="ov-sec"><h2>Recent</h2>${V.recent.length ? `<ul class="tx-list">${V.recent.map(x => { const s = STATUS[x.status] || [x.status, ""]; return `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${x.sent_at ? esc(when(x.sent_at)) : dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}${x.info ? `<small>${esc(x.info)}</small>` : ""}</span><span class="tx-st ${s[1]}">${s[0]}</span></li>`; }).join("")}</ul>` : `<p class="small-note">No automatic texts yet.</p>`}</section></div>`;
+    <section class="ov-sec"><h2>Recent</h2>${V.recent.length ? `<ul class="tx-list">${V.recent.map(x => { const s = String(x.info).startsWith(CALL) ? ["Call them", "bad"] : STATUS[x.status] || [x.status, ""]; return `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${x.sent_at ? esc(when(x.sent_at)) : dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}${x.info ? `<small>${esc(x.info)}</small>` : ""}</span><span class="tx-st ${s[1]}">${s[0]}</span></li>`; }).join("")}</ul>` : `<p class="small-note">No automatic texts yet.</p>`}</section></div>`;
   wire(w, wait, picked, keep);
+}
+// Students over the absence limit get no automatic text. They stay on this list for three days.
+function calls() {
+  const from = new Date(Date.parse(today() + "T12:00:00Z") - 3 * 864e5).toISOString().slice(0, 10), l = V.recent.filter(x => x.status === "skipped" && String(x.info).startsWith(CALL) && x.send_on >= from);
+  return l.length ? `<section class="ov-sec"><h2>Call these students <span class="badge">${l.length}</span></h2><p class="small-note">They're over the absence limit, so no automatic text goes to them.</p><ul class="tx-list">${l.map(x => `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${esc(dayName(x.event))}</small></span><span class="tx-body">${esc(x.info.slice(CALL.length))}</span></li>`).join("")}</ul></section>` : "";
 }
 function preview() {
   const p = V.prev, by = V.rules.map(r => [r, p.items.filter(i => i.rule === r.key)]).filter(x => x[1].length);
   return `<div class="tx-prev"><div class="ov-head"><b>Today and tomorrow, if every text were on</b><button type="button" class="linkish-ink" id="tx-pclose">Close</button></div>${p.sms_billing ? `<p class="small-note">Billing &amp; Payments already sends payment texts, so this page won't send its own.</p>` : ""}
-    ${by.length ? by.map(([r, l]) => `<details><summary>${esc(title(r.key))} <span class="badge">${l.length}</span></summary><ul class="tx-list">${l.map(i => `<li><span class="tx-who"><b>${esc(i.name || nameOf(i.student_id))}</b><small>${dayName(i.send_on)}</small></span><span class="tx-body">${esc(i.body)}</span></li>`).join("")}</ul></details>`).join("") : `<p class="small-note">Nobody would get a text today or tomorrow.</p>`}</div>`;
+    ${by.length ? by.map(([r, l]) => `<details><summary>${esc(title(r.key))} <span class="badge">${l.length}</span></summary><ul class="tx-list">${l.map(i => `<li><span class="tx-who"><b>${esc(i.name || nameOf(i.student_id))}</b><small>${dayName(i.send_on)}</small></span><span class="tx-body">${esc(i.hold ? "No text. " + i.hold : i.body)}</span></li>`).join("")}</ul></details>`).join("") : `<p class="small-note">Nobody would get a text today or tomorrow.</p>`}</div>`;
 }
 function wire(w, wait, picked, keep) {
   const c = V.cfg, ids = l => l.map(x => x.id), click = (id, f) => { if ($(id)) $(id).onclick = f; };

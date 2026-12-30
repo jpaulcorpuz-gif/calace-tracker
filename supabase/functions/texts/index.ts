@@ -15,7 +15,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { addDays } from "./account.ts";
-import { CLOSE, COMMON, type Data, e164, fieldsIn, fill, type Item, keyOf, MAX_A_DAY, now, OPEN, plain, plan, RULES, SAMPLE, STOP } from "./rules.ts";
+import { CALL, CLOSE, COMMON, type Data, e164, fieldsIn, fill, type Item, keyOf, MAX_A_DAY, now, OPEN, plain, plan, RULES, SAMPLE, STOP } from "./rules.ts";
 
 const QUO_KEY = Deno.env.get("QUO_API_KEY") ?? "";
 const ALLOWED_ORIGINS = ["https://www.calace.one", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
@@ -51,7 +51,7 @@ async function every(table: string, select: string, filter: (q: any) => any = q 
   }
 }
 async function load(day: string): Promise<Data> {
-  const from = addDays(day, -1);
+  const from = addDays(day, -150);   // far enough back to count a class's absences
   const [students, cohorts, sites, payments, adjustments, days, att, files, cfg, groups, assign, sessions, moves, facs] = await Promise.all([
     every("students", "*", q => q.not("withdrawn", "is", true).not("dropped", "is", true)),
     every("cohorts", "id, start_date, weekday_end, weekend_end"), every("sites", "id, name, short_name, address, kind"),
@@ -69,8 +69,8 @@ async function load(day: string): Promise<Data> {
   // Absences marked in the classroom's Clinical Groups live in their own table.
   const sBy = new Map(sessions.map(x => [x.id, x])), near = sessions.filter(x => x.day >= from && x.day <= day).map(x => x.id);
   const cAbs: any[] = [];
-  for (let i = 0; i < near.length; i += 100) cAbs.push(...await every("lms_clinical_att", "id, session_id, student_id", q => q.eq("status", "absent").in("session_id", near.slice(i, i + 100))));
-  const absences = [...att.map(a => ({ student_id: a.student_id, kind: a.kind, day: a.day })), ...cAbs.map(a => ({ student_id: a.student_id, kind: "clin", day: sBy.get(a.session_id)!.day }))];
+  for (let i = 0; i < near.length; i += 100) cAbs.push(...await every("lms_clinical_att", "id, session_id, student_id, status", q => q.in("status", ["absent", "excused"]).in("session_id", near.slice(i, i + 100))));
+  const absences = [...att.map(a => ({ student_id: a.student_id, kind: a.kind, day: a.day })), ...cAbs.map(a => ({ student_id: a.student_id, kind: "clin", day: sBy.get(a.session_id)!.day, excused: a.status === "excused" }))];
   // A student in a clinical group starts on that group's first date for them, at that group's facility.
   const groupStart = new Map<string, { day: string; site: string; address: string }>(), at = (l: any[], d: string) => l.filter(x => x.effective <= d).sort((a, b) => a.effective < b.effective ? -1 : 1).pop();
   for (const id of new Set(assign.map(a => a.student_id))) {
@@ -124,15 +124,16 @@ async function job() {
 
   const recent = () => every("text_queue", "*", q => q.or(`send_on.gte.${addDays(n.day, -1)},status.in.(waiting,ready)`));
   const have = new Map((await recent()).map(r => [keyOf(r), r]));
-  const fresh = items.filter(i => !have.has(keyOf(i))).map(i => ({ student_id: i.student_id, rule: i.rule, event: i.event, send_on: i.send_on, body: bodyOf(i), status: cfg.approve ? "waiting" : "ready" }));
+  const fresh = items.filter(i => !have.has(keyOf(i))).map(i => ({ student_id: i.student_id, rule: i.rule, event: i.event, send_on: i.send_on, body: bodyOf(i), status: i.hold ? "skipped" : cfg.approve ? "waiting" : "ready", info: i.hold ?? null }));
   for (let i = 0; i < fresh.length; i += 200) must(await db.from("text_queue").upsert(fresh.slice(i, i + 200), { onConflict: "student_id,rule,event", ignoreDuplicates: true }), "text_queue");
   done.listed = fresh.length;
 
   // Bring the list up to date: new amounts and dates, texts nobody needs any more, and texts that missed their day.
   for (const r of have.values()) {
     const open = r.status === "waiting" || r.status === "ready", i = want.get(keyOf(r)), set = (v: Record<string, unknown>) => db.from("text_queue").update(v).eq("id", r.id).eq("status", r.status).then(x => must(x, "text_queue"));
-    if (!open && !(r.status === "skipped" && r.info === LOST && i)) continue;
+    if (!open && !(r.status === "skipped" && i && (r.info === LOST || (String(r.info).startsWith(CALL) && r.info !== i.hold)))) continue;
     if (!i) { await set(r.send_on < n.day ? { status: "expired", info: "Its day passed." } : { status: "skipped", info: LOST }); continue; }
+    if (i.hold) { await set({ status: "skipped", info: i.hold }); continue; }   // over the absence limit: staff call them
     const body = bodyOf(i);
     if (!open) await set({ status: cfg.approve ? "waiting" : "ready", info: null, send_on: i.send_on, body });
     else if (body !== r.body || i.send_on !== r.send_on) await set({ send_on: i.send_on, body });
@@ -187,7 +188,7 @@ async function handle(req: Request, route: string) {
   const me = await admin(req), d = await req.json().catch(() => ({}));
   if (route === "preview") {
     const n = now(), rules = new Map((await rulesNow()).map(r => [r.key, r])), data = await load(n.day), who = new Map(data.students.map(s => [s.id, `${s.last_name}, ${s.first_name}`]));
-    return { today: n.day, sms_billing: !!data.billing?.reminders?.sms, items: plan(data, n).map(i => ({ rule: i.rule, send_on: i.send_on, student_id: i.student_id, name: who.get(i.student_id), body: fill(rules.get(i.rule)?.body ?? "", i.values) })) };
+    return { today: n.day, sms_billing: !!data.billing?.reminders?.sms, items: plan(data, n).map(i => ({ rule: i.rule, send_on: i.send_on, student_id: i.student_id, name: who.get(i.student_id), hold: i.hold ?? null, body: fill(rules.get(i.rule)?.body ?? "", i.values) })) };
   }
   if (route === "config") {
     const v: Record<string, unknown> = { updated_by: me.email, updated_at: new Date().toISOString() };

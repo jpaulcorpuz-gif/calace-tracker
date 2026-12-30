@@ -15,12 +15,18 @@ export const RULES: Record<string, { rank: number; at: number; until: number; fi
   start_hybrid: { rank: 2, at: 17, until: CLOSE, fields: ["start_date"] },
   start_in_person: { rank: 2, at: 17, until: CLOSE, fields: ["start_date"] },
   first_morning: { rank: 3, at: OPEN, until: 10, fields: ["start_date"] },
-  missed_clinical: { rank: 4, at: OPEN, until: CLOSE, fields: ["class_day"] },
-  missed_theory: { rank: 5, at: OPEN, until: CLOSE, fields: ["class_day"] },
+  missed_clinical_hybrid: { rank: 4, at: OPEN, until: CLOSE, fields: ["class_day", "absence_note"] },
+  missed_clinical_in_person: { rank: 4, at: OPEN, until: CLOSE, fields: ["class_day", "absence_note"] },
+  missed_theory_hybrid: { rank: 5, at: OPEN, until: CLOSE, fields: ["class_day", "absence_note"] },
+  missed_theory_in_person: { rank: 5, at: OPEN, until: CLOSE, fields: ["class_day", "absence_note"] },
   pay_missed: { rank: 6, at: 10, until: CLOSE, fields: ["payment", "amount", "due_date"] },
   pay_due: { rank: 7, at: 10, until: CLOSE, fields: ["payment", "amount", "due_date"] },
   docs_missing: { rank: 8, at: 11, until: CLOSE, fields: ["missing_items", "docs_due"] },
 };
+// Absences allowed in theory, and the same number again in clinicals (Student Handbooks, section V.A). More than this means
+// dismissal, so those students never get an automatic text: staff call them.
+export const ALLOWED: Record<string, number> = { hybrid: 2, in_person: 1 };
+export const CALL = "Call the student: ";
 export const COMMON = ["first_name", "portal_link"];
 
 const REQS: [string, string][] = [["form_283b", "283B form"], ["live_scan", "Live Scan"], ["tb_test", "TB test"], ["physical_exam", "Physical exam"], ["onboarding", "Onboarding letter"], ["valid_id", "Valid ID"]];
@@ -38,9 +44,9 @@ export function now(d = new Date()) {
   return { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) };
 }
 
-export type Data = { students: Row[]; cohorts: Row[]; sites: Row[]; payments: any[]; adjustments: any[]; days: Row[]; absences: { student_id: string; kind: string; day: string }[];
+export type Data = { students: Row[]; cohorts: Row[]; sites: Row[]; payments: any[]; adjustments: any[]; days: Row[]; absences: { student_id: string; kind: string; day: string; excused?: boolean }[];
   inReview: { student_id: string; kind: string }[]; plans: any; billing: any; groupStart?: Map<string, { day: string; site: string; address: string }> };
-export type Item = { student_id: string; rule: string; event: string; send_on: string; at?: number; values: Record<string, string> };   // at: a later hour than the rule's own
+export type Item = { student_id: string; rule: string; event: string; send_on: string; at?: number; hold?: string; values: Record<string, string> };   // at: a later hour than the rule's own. hold: why it isn't sent
 
 const by = (list: any[], k: string) => { const m = new Map<any, any[]>(); for (const x of list) { if (!m.has(x[k])) m.set(x[k], []); m.get(x[k])!.push(x); } return m; };
 
@@ -49,6 +55,7 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
   const out: Item[] = [], tomorrow = addDays(n.day, 1), soon = (x: string) => x === n.day || x === tomorrow;
   const pays = by(d.payments, "student_id"), adjs = by(d.adjustments, "student_id"), abs = by(d.absences, "student_id"), co = new Map(d.cohorts.map(c => [c.id, c])), st = new Map(d.sites.map(x => [x.id, x]));
   const review = new Set(d.inReview.map(f => f.student_id + "|" + (f.kind === "283b_signed" ? "form_283b" : f.kind === "covid_card" ? "covid_vaccine" : f.kind)));
+  const rate = Number((d.billing.fees ?? []).find((f: Row) => /make-?up/i.test(f.name ?? ""))?.amount ?? 11.24);   // the make-up rate in Billing's settings
   const firstClin = new Map<string, string>();
   for (const x of d.days) if (x.kind === "clin") { const k = x.cohort_id + "|" + x.track; if (!firstClin.has(k) || x.day < firstClin.get(k)!) firstClin.set(k, x.day); }
   for (const s of d.students) {
@@ -58,7 +65,7 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
     const c = co.get(s.cohort_id) ?? null, start = c?.start_date as string | undefined, ip = s.program === "in_person", site = st.get(s.site_id) ?? null;
     const track = ip ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
     const base = { first_name: String(s.first_name ?? "").trim() || "there", portal_link: PORTAL };
-    const add = (rule: string, event: string, send_on: string, v: Record<string, string>, at?: number) => { if (soon(send_on)) out.push({ student_id: s.id, rule, event, send_on, at, values: { ...base, ...v } }); };
+    const add = (rule: string, event: string, send_on: string, v: Record<string, string>, at?: number, hold?: string) => { if (soon(send_on)) out.push({ student_id: s.id, rule, event, send_on, at, hold, values: { ...base, ...v } }); };
 
     const a = computeAccount(s, c, mine, adjs.get(s.id) ?? [], d.plans, d.billing);
     if (a.balance > 0) for (const r of a.sch) {
@@ -88,14 +95,21 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
     // In-Person class runs 7:30 AM to 8 PM: that text goes out soon after the student is marked absent.
     // Hybrid has two sessions (9 AM to 1 PM, 5 PM to 9 PM) and a student needs one: someone who missed the morning is only
     // texted at 6 PM, if they're still marked absent. An absence marked after 8 PM goes out the next morning.
-    for (const x of abs.get(s.id) ?? []) {
+    // Excused absences count toward the limit too, but aren't texted: staff already know about them.
+    const since = (abs.get(s.id) ?? []).filter(x => !start || x.day >= start);
+    for (const x of since) {
+      if (x.excused) continue;
       const theory = x.kind === "theory", sameDay = x.day === n.day && n.hour < CLOSE, on = sameDay ? x.day : addDays(x.day, 1);
-      add(theory ? "missed_theory" : "missed_clinical", x.day, on, { class_day: on === x.day ? "today" : "yesterday" }, theory && !ip && sameDay ? HYBRID_ABSENT : undefined);
+      const phase = theory ? "theory" : "clinical", used = new Set(since.filter(y => (y.kind === "theory") === theory && y.day <= x.day).map(y => y.day)).size, allowed = ALLOWED[s.program];
+      const note = ip ? `This is the only ${phase} absence allowed. Your make-up is free.`
+        : `This is absence ${used} of ${allowed} allowed for ${theory ? "theory" : "clinicals"}. ` + (used < allowed ? "Your first make-up is free." : `This make-up costs ${money(rate)} per missed hour.`);
+      add(`missed_${phase}_${s.program}`, x.day, on, { class_day: on === x.day ? "today" : "yesterday", absence_note: note }, theory && !ip && sameDay ? HYBRID_ABSENT : undefined,
+        used > allowed ? `${CALL}${used} ${phase} absences, and ${allowed} ${allowed === 1 ? "is" : "are"} allowed.` : undefined);
     }
   }
   const seen = new Set<string>();
   return out.filter(i => { const k = keyOf(i); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 export const keyOf = (i: { student_id: string; rule: string; event: string }) => `${i.student_id}#${i.rule}#${i.event}`;
-export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "today",
+export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "today", absence_note: "This is absence 1 of 2 allowed. Your first make-up is free.",
   missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
