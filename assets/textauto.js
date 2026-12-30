@@ -1,0 +1,130 @@
+/* Text Automations (Tools > Text Automations, admins only): automatic texts to CNA students from the school's Quo number.
+   The lists are read from text_config, text_rules and text_queue; every change goes through the "texts" Edge Function,
+   which decides who gets what (supabase/functions/texts/rules.ts). */
+(() => {
+"use strict";
+let C = null, seq = 0;
+const V = { cfg: null, rules: [], open: [], recent: [], err: "", missing: false, edit: "", draft: "", phone: "", off: new Set(), prev: null, busy: "", loaded: false };
+const $ = id => document.getElementById(id), esc = v => C.esc(v), here = () => C.S.page === "texts";
+const INFO = {
+  pay_due: ["Payment coming due", "3 days before the due date, from 10 AM", ["payment", "amount", "due_date"]],
+  pay_missed: ["Payment missed", "The day after the due date, from 10 AM", ["payment", "amount", "due_date"]],
+  start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
+  start_in_person: ["Day before class, In-Person", "The day before the start date, from 5 PM", ["start_date"]],
+  first_morning: ["Morning of the first day, Hybrid", "On the start date, 8 AM to 10 AM", ["start_date"]],
+  missed_theory: ["Missed theory class", "In-Person: soon after they're marked absent. Hybrid: the next morning, because a student absent at 9 AM can still come at 5 PM", ["class_day"]],
+  docs_missing: ["Documents missing", "3 days before the deadline, then weekly until class ends, from 11 AM", ["missing_items", "docs_due"]],
+  clinical_start: ["Day before the first clinical", "The day before, from 5 PM. In-Person students see \"your assigned clinical site\". Skipped while a Hybrid student has no site", ["clinical_date", "clinical_site", "clinical_address"]],
+  missed_clinical: ["Missed clinical day", "Soon after they're marked absent", ["class_day"]] };
+const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "yesterday",
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
+const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];
+const fill = t => String(t || "").replace(/\{(\w+)\}/g, (m, k) => SAMPLE[k] ?? m);
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const dayName = d => { const n = Math.round((Date.parse(d + "T12:00:00Z") - Date.parse(today() + "T12:00:00Z")) / 864e5); return n === 0 ? "Today" : n === 1 ? "Tomorrow" : new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" }); };
+const when = t => new Date(t).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const nameOf = id => { const s = (C.S.students || []).find(x => x.id === id); return s ? `${s.last_name}, ${s.first_name}` : "Student"; };
+// A text of up to 160 characters is one part; longer ones are cut into parts of 153. Quo charges per part.
+const parts = t => t.length <= 160 ? 1 : Math.ceil(t.length / 153);
+
+async function call(route, body) {
+  const { data } = await C.sb.auth.getSession();
+  const r = await fetch(C.url + route, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session && data.session.access_token), apikey: C.key }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "Something went wrong. Please try again.");
+  return j;
+}
+function badge() { const b = $("texts-ct"); if (b) { const n = V.cfg && V.cfg.enabled ? V.open.filter(x => x.status === "waiting").length : 0; b.textContent = n || ""; b.title = n ? `${n} waiting for approval` : ""; } }
+async function load() {
+  const my = ++seq, sb = C.sb;
+  const [c, r, o, d] = await Promise.all([sb.from("text_config").select("*").eq("id", 1).maybeSingle(), sb.from("text_rules").select("*").order("sort"),
+    sb.from("text_queue").select("*").in("status", ["waiting", "ready", "sending"]).order("send_on").order("id").limit(1000),
+    sb.from("text_queue").select("*").in("status", ["sent", "failed", "unsure", "skipped", "removed", "expired"]).order("id", { ascending: false }).limit(60)]);
+  if (my !== seq) return;
+  const e = c.error || r.error || o.error || d.error;
+  V.missing = !!e && /does not exist|schema cache|PGRST205/i.test((e.message || "") + (e.code || "")); V.err = e && !V.missing ? C.errText(e) : "";
+  if (!e) { V.cfg = c.data; V.rules = r.data || []; V.open = o.data || []; V.recent = d.data || []; }
+  V.loaded = true; badge(); if (here()) render();
+}
+// Buttons wait for the server, then the lists are read again.
+async function act(key, f, done) {
+  if (V.busy) return; V.busy = key; render();
+  try { const r = await f(); V.busy = ""; if (done) C.toast(typeof done === "function" ? done(r) : done); V.prev = null; await load(); return r; }
+  catch (e) { V.busy = ""; C.toast(e.message); render(); }
+}
+const sw = (id, on, label, dis) => `<button type="button" class="switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" ${id}${dis || V.busy ? " disabled" : ""}><span></span>${on ? "On" : "Off"}</button>`;
+function editor(r) {
+  const t = V.draft, full = fill(t), n = full.length;
+  return `<div class="tx-edit"><label for="tx-body">Wording</label><textarea id="tx-body" rows="4" maxlength="480">${esc(t)}</textarea>
+    <div class="tx-fields">${fields(r.key).map(f => `<button type="button" class="tx-chip" data-txf="${f}">{${f}}</button>`).join("")}</div>
+    <p class="tx-sample"><b>How it looks</b><span id="tx-look">${esc(full)}</span></p><p class="small-note" id="tx-len">${lenText(n)}</p>
+    <div class="tx-acts"><button type="button" class="primary" id="tx-save"${V.busy ? " disabled" : ""}>Save wording</button><button type="button" class="ghost" id="tx-cancel">Cancel</button>
+      <span class="tx-test"><label for="tx-phone">Your phone</label><input id="tx-phone" type="tel" autocomplete="off" placeholder="(408) 555-0100" value="${esc(V.phone)}"><button type="button" class="ghost" id="tx-test"${V.busy ? " disabled" : ""}>Send me a test</button></span></div>
+    <p class="small-note">The test uses the saved wording and a made-up student. It's a real text from the school's number.</p></div>`;
+}
+const lenText = n => `About ${n} characters, ${parts(n > 0 ? "x".repeat(n) : "")} ${parts("x".repeat(n)) === 1 ? "part" : "parts"} (about ${parts("x".repeat(n))}¢ a student). A student's first automatic text also ends with "Reply STOP to opt out."`;
+function render() {
+  const w = $("wrap"); if (!w || !here()) return;
+  if (!V.loaded) { w.innerHTML = `<div class="ov tplp tx"><p class="small-note">Loading…</p></div>`; return; }
+  if (V.missing || V.err || !V.cfg) { w.innerHTML = `<div class="empty"><h3>${V.missing ? "Text Automations isn't set up yet" : "Text Automations didn't load"}</h3><p>${V.missing ? "The database part still has to be added." : esc(V.err || "Please try again.")}</p><button type="button" class="ghost" id="tx-again">Try again</button></div>`; $("tx-again").onclick = load; return; }
+  const c = V.cfg, wait = V.open.filter(x => x.status === "waiting"), go = V.open.filter(x => x.status !== "waiting"), picked = wait.filter(x => !V.off.has(x.id)), on = V.rules.filter(r => r.is_on).length;
+  const keep = document.activeElement && document.activeElement.id === "tx-body" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  w.innerHTML = `<div class="ov tplp tx">
+    <div class="tpl-note${c.enabled ? " ok" : ""}">${c.enabled ? `<b>Automatic texts are on.</b> ${on} of ${V.rules.length} texts switched on.` : `<b>Automatic texts are off.</b> No texts go out from this page.`} Texts go out between 8 AM and 8 PM, at most two a day per student, and each one only once. Students who haven't paid anything yet, and students who withdrew, aren't texted.</div>
+    ${c.problem ? `<div class="tpl-note tx-bad" role="alert"><b>Sending stopped.</b> ${esc(c.problem)}</div>` : ""}
+    <div class="tpl-list">
+      <div class="tpl-row"><div class="tpl-main"><b>Automatic texts</b><span class="small-note">The main switch. When you switch it on, it starts from that day. No catch-up texts.</span></div><div class="tpl-side">${sw('id="tx-on"', c.enabled, "Automatic texts")}</div></div>
+      <div class="tpl-row"><div class="tpl-main"><b>Approve before sending</b><span class="small-note">${c.approve ? "Texts wait below until an admin approves them. If nobody does in time, they aren't sent." : "Texts go out on their own."}</span></div><div class="tpl-side">${sw('id="tx-ap"', c.approve, "Approve before sending")}</div></div></div>
+    ${c.enabled || wait.length ? `<section class="ov-sec"><div class="ov-head"><h2>Waiting for approval <span class="badge">${wait.length}</span></h2>${wait.length ? `<div class="tx-acts"><button type="button" class="primary" id="tx-go"${picked.length && !V.busy && c.enabled ? "" : " disabled"}>${V.busy === "go" ? "Working…" : `Approve ${picked.length}`}</button><button type="button" class="ghost" id="tx-rm"${picked.length && !V.busy ? "" : " disabled"}>Don't send ${picked.length}</button></div>` : ""}</div>
+      ${wait.length ? `<label class="tx-all"><input type="checkbox" id="tx-all"${picked.length === wait.length ? " checked" : ""}> Select all</label><ul class="tx-list">${wait.map(x => `<li><label><input type="checkbox" data-txp="${x.id}"${V.off.has(x.id) ? "" : " checked"}><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}</span></label></li>`).join("")}</ul>` : `<p class="small-note">Nothing is waiting. New texts show here on their day and the day before.</p>`}
+      ${go.length ? `<h3 class="tx-h3">Approved, waiting for their time</h3><ul class="tx-list">${go.map(x => `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}</span>${x.status === "ready" ? `<button type="button" class="linkish-ink" data-txrm="${x.id}">Don't send</button>` : ""}</li>`).join("")}</ul>` : ""}</section>` : ""}
+    <section class="ov-sec"><div class="ov-head"><h2>Texts</h2><button type="button" class="ghost" id="tx-prev"${V.busy ? " disabled" : ""}>${V.busy === "prev" ? "Checking…" : "Who would get these?"}</button></div>
+      ${V.prev ? preview() : ""}
+      <div class="tpl-list">${V.rules.map(r => `<div class="tpl-row tx-rule${V.edit === r.key ? " open" : ""}"><div class="tpl-main"><b>${esc(title(r.key))}</b><span class="small-note">${esc((INFO[r.key] || [])[1] || "")}</span>${V.edit === r.key ? "" : `<span class="tx-body">${esc(r.body)}</span>`}</div>
+        <div class="tpl-side">${sw(`data-txon="${r.key}"`, r.is_on, title(r.key))}<button type="button" class="ghost" data-txe="${r.key}" aria-expanded="${V.edit === r.key}">${V.edit === r.key ? "Close" : "Edit"}</button></div>${V.edit === r.key ? editor(r) : ""}</div>`).join("")}</div></section>
+    <section class="ov-sec"><h2>Recent</h2>${V.recent.length ? `<ul class="tx-list">${V.recent.map(x => { const s = STATUS[x.status] || [x.status, ""]; return `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${x.sent_at ? esc(when(x.sent_at)) : dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}${x.info ? `<small>${esc(x.info)}</small>` : ""}</span><span class="tx-st ${s[1]}">${s[0]}</span></li>`; }).join("")}</ul>` : `<p class="small-note">No automatic texts yet.</p>`}</section></div>`;
+  wire(w, wait, picked, keep);
+}
+function preview() {
+  const p = V.prev, by = V.rules.map(r => [r, p.items.filter(i => i.rule === r.key)]).filter(x => x[1].length);
+  return `<div class="tx-prev"><div class="ov-head"><b>Today and tomorrow, if every text were on</b><button type="button" class="linkish-ink" id="tx-pclose">Close</button></div>${p.sms_billing ? `<p class="small-note">Billing &amp; Payments already sends payment texts, so this page won't send its own.</p>` : ""}
+    ${by.length ? by.map(([r, l]) => `<details><summary>${esc(title(r.key))} <span class="badge">${l.length}</span></summary><ul class="tx-list">${l.map(i => `<li><span class="tx-who"><b>${esc(i.name || nameOf(i.student_id))}</b><small>${dayName(i.send_on)}</small></span><span class="tx-body">${esc(i.body)}</span></li>`).join("")}</ul></details>`).join("") : `<p class="small-note">Nobody would get a text today or tomorrow.</p>`}</div>`;
+}
+function wire(w, wait, picked, keep) {
+  const c = V.cfg, ids = l => l.map(x => x.id), click = (id, f) => { if ($(id)) $(id).onclick = f; };
+  click("tx-on", async () => {
+    const waiting = c.approve ? "Each text still waits for an admin to approve it." : "Texts go out on their own, without approval.";
+    if (!(await C.askConfirm(c.enabled ? { title: "Switch automatic texts off?", text: "No more automatic texts go out until you switch this on again.", ok: "Switch off" } : { title: "Switch automatic texts on?", text: `Students get real texts from the school's number, for the texts that are switched on. ${waiting}`, ok: "Switch on" }))) return;
+    act("on", () => call("config", { enabled: !c.enabled }), c.enabled ? "Automatic texts are off." : "Automatic texts are on. The first ones show within 15 minutes.");
+  });
+  click("tx-ap", async () => {
+    if (c.approve && !(await C.askConfirm({ title: "Send without approval?", text: "New texts will go out on their own at their time. Texts already waiting still need approval.", ok: "Send without approval" }))) return;
+    act("ap", () => call("config", { approve: !c.approve }), c.approve ? "New texts go out on their own." : "Texts wait for approval.");
+  });
+  click("tx-go", async () => {
+    if (!(await C.askConfirm({ title: `Approve ${picked.length} ${picked.length === 1 ? "text" : "texts"}?`, text: "Those that are due go out now. The rest go out at their time.", ok: "Approve" }))) return;
+    act("go", () => call("approve", { ids: ids(picked) }), r => r.problem ? `Approved, but sending stopped: ${r.problem}` : `${r.approved} approved, ${r.sent} sent now.`);
+  });
+  click("tx-rm", async () => { if (await C.askConfirm({ title: `Don't send ${picked.length} ${picked.length === 1 ? "text" : "texts"}?`, text: "These students won't get this text.", ok: "Don't send" })) act("rm", () => call("remove", { ids: ids(picked) }), "Removed."); });
+  w.querySelectorAll("[data-txrm]").forEach(b => b.onclick = () => act("rm", () => call("remove", { ids: [+b.dataset.txrm] }), "Removed."));
+  if ($("tx-all")) { $("tx-all").indeterminate = !!picked.length && picked.length < wait.length; $("tx-all").onchange = e => { V.off = new Set(e.target.checked ? [] : ids(wait)); render(); $("tx-all").focus(); }; }
+  w.querySelectorAll("[data-txp]").forEach(b => b.onchange = () => { const id = +b.dataset.txp; b.checked ? V.off.delete(id) : V.off.add(id); render(); const n = document.querySelector(`[data-txp="${id}"]`); if (n) n.focus({ preventScroll: true }); });
+  w.querySelectorAll("[data-txon]").forEach(b => b.onclick = () => { const r = V.rules.find(x => x.key === b.dataset.txon); act("r", () => call("rule", { key: r.key, is_on: !r.is_on }), `${title(r.key)}: ${r.is_on ? "off" : "on"}.${!r.is_on && !c.enabled ? " Nothing goes out until the main switch is on." : ""}`); });
+  w.querySelectorAll("[data-txe]").forEach(b => b.onclick = () => { const k = b.dataset.txe; V.edit = V.edit === k ? "" : k; V.draft = V.edit ? V.rules.find(r => r.key === k).body : ""; render(); if (V.edit) $("tx-body").focus(); });
+  click("tx-cancel", () => { V.edit = ""; render(); });
+  const ta = $("tx-body"), look = () => { V.draft = ta.value; const t = fill(ta.value); $("tx-look").textContent = t; $("tx-len").textContent = lenText(t.length); };
+  if (ta) { ta.oninput = look; if (keep) { ta.focus({ preventScroll: true }); ta.setSelectionRange(keep[0], keep[1]); } $("tx-phone").oninput = e => { V.phone = e.target.value; }; }
+  w.querySelectorAll("[data-txf]").forEach(b => b.onclick = () => { ta.setRangeText(`{${b.dataset.txf}}`, ta.selectionStart, ta.selectionEnd, "end"); look(); ta.focus(); });
+  click("tx-save", () => { const k = V.edit; act("save", async () => { const r = await call("rule", { key: k, body: V.draft }); V.edit = ""; return r; }, "Wording saved."); });
+  click("tx-test", () => { const k = V.edit; act("test", () => call("test", { key: k, phone: V.phone }), "Test sent. It should arrive in a minute."); });
+  click("tx-pclose", () => { V.prev = null; render(); });
+  click("tx-prev", async () => { V.busy = "prev"; render(); try { V.prev = await call("preview"); } catch (e) { C.toast(e.message); } V.busy = ""; render(); });
+}
+window.CalaceTexts = {
+  init(ctx) { C = ctx; },
+  start() { if (C.isAdmin()) load(); },      // the number in the menu
+  badge() { badge(); },
+  open() { render(); load(); }
+};
+})();

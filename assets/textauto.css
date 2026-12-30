@@ -1,0 +1,37 @@
+/* Text Automations page (textauto.js). Rows and switches come from app.css (tpl-…, switch). */
+.tx .ov-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;max-width:980px}
+.tx .tpl-list{margin-top:10px}
+.tx-bad{background:var(--due-soft);border:1px solid var(--due)}
+.tx-body{font-size:14px;line-height:1.45;overflow-wrap:anywhere;color:var(--ink)}
+.tx-body small{display:block;color:var(--muted);margin-top:2px}
+.tx-rule{flex-wrap:wrap;align-items:flex-start}
+.tx-rule .tpl-main{flex:1 1 320px;gap:4px}
+.tx-edit{flex:1 1 100%;border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}
+.tx-edit label{font-weight:600;font-size:14px}
+.tx-edit textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--sheet);color:inherit;resize:vertical}
+.tx-fields,.tx-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tx-chip{border:1px solid var(--line);border-radius:999px;background:none;padding:6px 12px;font:inherit;font-size:13px;color:inherit;cursor:pointer}
+.tx-chip:hover{border-color:var(--accent)}
+.tx-sample{margin:0;padding:10px 14px;border-radius:12px;background:var(--ok-soft);max-width:560px;overflow-wrap:anywhere;font-size:14px;line-height:1.45}
+.tx-sample b{display:block;font-size:12px;color:var(--muted)}
+.tx-edit .small-note{margin:0}
+.tx-test{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto}
+.tx-test input{font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--sheet);color:inherit;width:170px}
+.tx-all{display:inline-flex;gap:8px;align-items:center;margin:8px 14px;font-size:14px;cursor:pointer}
+.tx-h3{font-size:15px;margin:16px 0 6px}
+.tx-list{list-style:none;margin:8px 0 0;padding:0;max-width:980px;border:1px solid var(--line);border-radius:12px;background:var(--sheet);overflow:hidden}
+.tx-list li{padding:10px 14px;border-top:1px solid var(--line)}
+.tx-list li:first-child{border-top:0}
+.tx-list li,.tx-list li>label{display:flex;gap:12px;align-items:flex-start}
+.tx-list li>label{flex:1;cursor:pointer}
+.tx-list input[type=checkbox],.tx-all input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.tx-who{flex:0 0 220px;min-width:0;overflow-wrap:anywhere}
+.tx-who b{display:block;font-size:14px}
+.tx-who small{color:var(--muted);font-size:13px}
+.tx-list .tx-body{flex:1;min-width:0}
+.tx-st{flex:none;font-size:13px;font-weight:600;color:var(--muted)}
+.tx-st.ok{color:var(--ok)}.tx-st.bad{color:var(--due)}
+.tx-list .linkish-ink{flex:none}
+.tx-prev{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:10px;max-width:980px;background:var(--sheet)}
+.tx-prev summary{cursor:pointer;padding:8px 0;font-weight:600}
+@media (max-width:700px){.tx-rule .tpl-main,.tx-edit{flex:none}.tx-list li,.tx-list li>label{flex-wrap:wrap}.tx-who{flex:1 1 200px}.tx-list .tx-body{flex:1 1 100%}.tx-test{margin-left:0}}

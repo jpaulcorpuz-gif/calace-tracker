@@ -121,6 +121,7 @@ function pageAllowed(p) {
   if (p === "chat") return !!S.me;   // every staff member can message
   if (p === "inbox") return !!S.me;  // the school mailbox needs the inbox permission; anyone can read their own work email
   if (p === "drive") return isAdmin();
+  if (p === "texts") return isAdmin();
   return false;
 }
 function viewOnly(what) { toast(`You can view ${what} but not change it. Ask an admin for edit access.`); }
@@ -191,7 +192,7 @@ document.addEventListener("change", e => {
   if (c.dataset && c.dataset.pick) { if (c.checked) S.sel.add(c.dataset.pick); else S.sel.delete(c.dataset.pick); updateSelBar(); }
   else if (c.dataset && c.dataset.pickall) { const keys = selKeys(); if (c.checked) keys.forEach(k => S.sel.add(k)); else keys.forEach(k => S.sel.delete(k)); syncPicks(); }
 });
-try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram", "gclassroom", "timeclock"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
+try { const p = localStorage.getItem("calace.program") || ""; if (PROGRAMS.some(x => x[0] === p)) { S.program = p; S.page = "students"; } else if (p === "overview") S.page = "home"; else if (["home", "schedule", "leads", "staff", "templates", "export", "classes", "portal", "comms", "billing", "attendance", "lms", "workspace", "materials", "grades", "members", "chat", "inbox", "library", "classrooms", "classroom", "lprogram", "gclassroom", "timeclock", "texts"].includes(p)) S.page = p; else if (/^o:(rna|hha|bls|ceu)$/.test(p)) { S.page = "other"; S.other = p.slice(2); }
   if (localStorage.getItem("calace.ovView") === "site") S.ovView = "site"; } catch (e) {}
 
 /* ---------------- Helpers ---------------- */
@@ -590,6 +591,7 @@ function renderRail() {
   $("nav-staff").setAttribute("aria-current", S.page === "staff");
   $("nav-classes").setAttribute("aria-current", S.page === "classes"); $("nav-classes-li").hidden = !pageAllowed("classes");
   $("nav-tpl").setAttribute("aria-current", S.page === "templates"); $("nav-export").setAttribute("aria-current", S.page === "export");
+  $("nav-texts").setAttribute("aria-current", S.page === "texts"); $("nav-texts-li").hidden = !pageAllowed("texts"); if (window.CalaceTexts) CalaceTexts.badge();
   $("nav-tpl-li").hidden = !can("templates"); $("nav-export-li").hidden = !canFlag("export"); $("tools-group").hidden = !can("templates") && !canFlag("export") && !pageAllowed("classes") && !pageAllowed("portal") && !pageAllowed("lms");
   $("export-ct").textContent = S.exportSet && S.exportSet.keys.length ? S.exportSet.keys.length : "";
   $("nav-leads-li").hidden = !can("leads"); $("nav-log-li").hidden = !can("logs"); $("nav-staff-li").hidden = !can("staff");
@@ -654,6 +656,7 @@ function renderHeader() {
   }
   const plain = { staff: ["Staff & permissions", "Who can sign in to the tracker and what each person can see and change."],
     templates: ["Email Templates", "Write emails, keep templates, and choose which emails go out automatically."],
+    texts: ["Text Automations", "Texts that go to CNA students on their own: choose which ones, edit the wording, and approve them."],
     export: ["Export Student File", "Download the ticked students as a CSV file."],
     portal: ["Announcements", "The announcements students see on their dashboard, and the dashboard link."],
     comms: ["Communications", "New texts, calls, voicemails and emails from students. Click one to open the student's conversation."],
@@ -9144,7 +9147,7 @@ function renderMain() {
     if (S.chatOn) CalaceChat.unmount(); if (S.inboxOn) CalaceInbox.unmount(); S.chatOn = S.inboxOn = false; if (MW.ro) MW.ro.disconnect(); $("mw").remove();
   }
   if (!chatShown() && S.chatOn && window.CalaceChat) { CalaceChat.unmount(); S.chatOn = false; }
-  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock" || S.page === "availability") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "gclassroom") { if (window.CalaceGClassroom) CalaceGClassroom.open(); } else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
+  if (S.page !== "inbox" && !(S.page === "chat" && messagesOn()) && S.inboxOn && window.CalaceInbox) { CalaceInbox.unmount(); S.inboxOn = false; } if (S.page === "schedule") renderSchedule(); else if (S.page === "timeclock" || S.page === "availability") { if (window.CalaceTime) CalaceTime.render(); } else if (S.page === "home") renderHome(); else if (S.page === "templates") renderTemplates(); else if (S.page === "texts") { if (window.CalaceTexts) CalaceTexts.open(); } else if (S.page === "export") renderExport(); else if (S.page === "classes") renderClasses(); else if (S.page === "portal") renderPortal(); else if (S.page === "comms") renderComms(); else if (S.page === "billing") renderBilling(); else if (S.page === "attendance") renderAttendance(); else if (S.page === "lms") renderLms(); else if (S.page === "workspace") renderWorkspace(); else if (S.page === "materials") renderMaterials(); else if (S.page === "grades") renderGrades(); else if (S.page === "members") renderMembers(); else if (S.page === "chat") renderChat(); else if (S.page === "inbox") renderInbox(); else if (S.page === "library") renderLibrary(); else if (S.page === "classrooms") renderClassrooms(); else if (S.page === "classroom") renderClassroom(); else if (S.page === "lprogram") renderLProgram(); else if (S.page === "gclassroom") { if (window.CalaceGClassroom) CalaceGClassroom.open(); } else if (S.page === "staff") renderStaff(); else if (S.page === "leads") renderLeads(); else if (S.page === "log") renderLog(); else if (S.page === "drive") renderDrive(); else if (S.page === "other") renderOther(); else renderGrid(); updateSelBar(); }
 function render() {
   if (isReviewer()) return CalaceRoles.draw();
   refreshNotif();
@@ -10235,7 +10238,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.close) { closeDrawer(); return; }
   if (t.dataset.dtab) { setDrawerTab(t.dataset.dtab); return; }
   if (t.dataset.rtab) { setRecTab(t.dataset.rtab); return; }
-  if (t.dataset.page === "timeclock" || t.dataset.page === "availability" || t.dataset.page === "templates" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
+  if (t.dataset.page === "timeclock" || t.dataset.page === "availability" || t.dataset.page === "templates" || t.dataset.page === "texts" || t.dataset.page === "export" || t.dataset.page === "classes" || t.dataset.page === "portal" || t.dataset.page === "comms" || t.dataset.page === "billing" || t.dataset.page === "attendance" || t.dataset.page === "lms" || t.dataset.page === "workspace" || t.dataset.page === "materials" || t.dataset.page === "grades" || t.dataset.page === "members" || t.dataset.page === "chat" || t.dataset.page === "inbox" || t.dataset.page === "library" || t.dataset.page === "classrooms") { closeDrawer(); S.page = t.dataset.page; try { localStorage.setItem("calace.program", S.page); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.page === "staff") { closeDrawer(); S.page = "staff"; staffList = null; try { localStorage.setItem("calace.program", "staff"); } catch (err) {} render(); routeAnim(); return; }
   if (t.dataset.staff) { openStaff(t.dataset.staff); return; }
   if (t.dataset.page === "schedule") { closeDrawer(); S.page = "schedule"; try { localStorage.setItem("calace.program", "schedule"); } catch (err) {} render(); routeAnim(); return; }
@@ -10454,7 +10457,7 @@ async function start(session) {
   try {
     await loadAll();
     if (/^#(timeclock|schedule|availability)$/.test(location.hash)) { const p = location.hash.slice(1); if (pageAllowed(p)) { S.page = p; if (p === "schedule") S.cal.view = "shifts"; } history.replaceState(null, "", location.pathname); }   // links in shift messages
-    render(); subscribe(); if (!isInstructor()) { loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); } if (!isInstructor() || rolesOn()) { startChat(); startInbox(); } if (window.CalaceTime) CalaceTime.start(); if (window.CalaceShifts) CalaceShifts.start(); if (window.CalaceAvail) CalaceAvail.start();
+    render(); subscribe(); if (!isInstructor()) { loadOtherCounts(); loadDocs(); loadRequests(); loadCeuLinks(); loadBenefits(); } if (!isInstructor() || rolesOn()) { startChat(); startInbox(); } if (window.CalaceTime) CalaceTime.start(); if (window.CalaceTexts) CalaceTexts.start(); if (window.CalaceShifts) CalaceShifts.start(); if (window.CalaceAvail) CalaceAvail.start();
     if (google && google.state.startsWith("gc-")) { if (window.CalaceGClassroom) await CalaceGClassroom.finish(google); }
     else if (google && google.code) {
       toast("Finishing the Google Cloud connection…");
@@ -10470,6 +10473,7 @@ if (location.hostname === "localhost") window.__calaceDebug = { S, OT, render, o
 
 if (window.CalaceRoles) CalaceRoles.init({ LC, LH, FD, CG, LG, GR, lhKeyOf, subnav: lcSubnav, wireSubnav: lcWireSubnav, pages: { library: renderLibrary, lprogram: renderLProgram, classrooms: renderClassrooms, classroom: renderClassroom, gclassroom: () => window.CalaceGClassroom && CalaceGClassroom.open() }, sb, S, esc, icon, isAdmin, rolesOn, errText, toast, askConfirm, field, chk, fmtDate, lab, PROGRAMS, MODULES, MAT_KINDS, MAT_ICON, matHost, matOpen, wsPublishedView, rcPrint, qzPct, closeDrawer, wireStaffPassword, refreshStaff: () => loadStaff(), render });
 if (window.CalaceGClassroom) CalaceGClassroom.init({ sb, S, esc, isAdmin, isReviewer, errText, can, menu: lcMenu, toast, askConfirm, subnav: a => lcSubnav(a), wireSubnav: w => lcWireSubnav(w), account: GC_ACCOUNT, link: GC_URL, url: CFG.supabaseUrl + "/functions/v1/gclassroom/", key: CFG.supabaseKey });
+if (window.CalaceTexts) CalaceTexts.init({ sb, S, esc, isAdmin, errText, toast, askConfirm, url: CFG.supabaseUrl + "/functions/v1/texts/", key: CFG.supabaseKey });
 if (window.CalaceTime) CalaceTime.init({ sb, S, esc, icon, can, isAdmin, errText, toast, askConfirm, askText, downloadCsv, field, sel, chk, closeDrawer, render, rail: () => renderRail(), pageAllowed, roleName: r => lab(ROLES, r) });
 
 let started = false, appStarted = false;
