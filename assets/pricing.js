@@ -165,9 +165,19 @@
     payStep();
   }
 
+  // The public pick as an amount of its own, when the account's next installment is a different amount (a plan that splits the
+  // $200 registration in $50 + $150, or an earlier installment still open). Never more than what is open. 0 = not needed.
+  // Sent to the server as a custom amount; the payment pays the earliest open installments first.
+  function pickedAmount() {
+    const b = BILL, h = b.how || {}, p = PUBLIC[PICK]; if (!p || PICK === "full" || PICK === "remaining" || !h.custom || !b.next) return 0;
+    const keys = PICK === "registration" ? ["registration", "reg_balance"] : [PICK];
+    const open = (b.schedule || []).filter(r => keys.includes(r.key)).reduce((n, r) => n + cents(r.open), 0), c = Math.min(open, cents(p.amount), cents(b.balance));
+    return c >= cents(h.min_custom || 50) && c !== cents(b.next.amount) && c !== cents(b.balance) ? c / 100 : 0;
+  }
   // Turn the public pick into what this student can really pay, and explain any difference.
   function pickToChoice() {
     const b = BILL; if (!b || b.balance <= 0) return null;
+    if (pickedAmount()) return "pick";
     if (PICK === "full" || PICK === "remaining") return "full";
     return b.next ? "next" : "full";
   }
@@ -177,19 +187,21 @@
     if (PICK === "full" || PICK === "remaining") return cents(b.balance) !== cents(p.amount) ? `You chose ${p.label} (${money(p.amount)}). Your account shows ${money2(b.balance)} left, so that's what paying the full balance comes to.` : "";
     const row = (b.schedule || []).find(r => r.key === PICK);
     const next = b.next;
+    if (pickedAmount()) return PICK === "registration" ? "" : `Your account still shows ${next.label} (${money2(next.amount)}) open, so this payment goes there first.`;
     if (row && row.open <= 0) return `Your ${row.label} is already paid. ${next ? `Your next payment is ${next.label} (${money2(next.amount)}).` : ""}`;
     if (next && cents(next.amount) !== cents(p.amount) || next && row && next.label !== row.label) return `You chose ${p.label} (${money(p.amount)}). ${next.label} (${money2(next.amount)}) comes first on your account.`;
     return "";
   }
 
   function choices() {
-    const b = BILL, h = b.how || {}, list = [];
+    const b = BILL, h = b.how || {}, list = [], pa = pickedAmount();
+    if (pa) list.push(["pick", PUBLIC[PICK].label, "What you chose above", money2(pa)]);
     if (b.next) list.push(["next", b.next.label, b.next.due ? "Due " + new Date(b.next.due + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Next installment", money2(b.next.amount)]);
     if (!b.next || cents(b.next.amount) !== cents(b.balance)) list.push(["full", "Full balance", "Everything left on your account", money2(b.balance)]);
     if (h.custom) list.push(["custom", "Other amount", `From ${money2(Math.min(h.min_custom || 50, b.balance))}`, ""]);
     return list;
   }
-  const amountOf = () => CHOICE === "custom" ? Number(String(($("co-amt") || {}).value || "").replace(/[^0-9.]/g, "")) : CHOICE === "full" ? BILL.balance : (BILL.next ? BILL.next.amount : BILL.balance);
+  const amountOf = () => CHOICE === "custom" ? Number(String(($("co-amt") || {}).value || "").replace(/[^0-9.]/g, "")) : CHOICE === "pick" ? pickedAmount() : CHOICE === "full" ? BILL.balance : (BILL.next ? BILL.next.amount : BILL.balance);
 
   function payStep() {
     const b = BILL, h = b.how || {}, total = Math.round(((b.tuition || 0) + (b.charges || 0) - (b.reductions || 0)) * 100) / 100;
@@ -233,7 +245,7 @@
       elements.update({ amount: cents(amt) });
       const { error: se } = await elements.submit(); if (se) return fail(se.message);
       const { error: pme, paymentMethod } = await stripe.createPaymentMethod({ elements }); if (pme) return fail(pme.message);
-      const ask = { option: CHOICE, amount: amt, payment_method: paymentMethod.id };
+      const ask = { option: CHOICE === "pick" ? "custom" : CHOICE, amount: amt, payment_method: paymentMethod.id };
       let q; try { q = await bapi("quote", { method: "POST", body: JSON.stringify(ask) }); } catch (x) { return fail(x.message); }
       if (!await review(q)) { b.disabled = false; b.textContent = "Review payment"; return; }
       b.textContent = "Processing…";
