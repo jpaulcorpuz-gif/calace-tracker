@@ -330,6 +330,20 @@ function errText(e) {
   return m || "Something went wrong. Try again.";
 }
 
+/* ---------------- Light and dark mode ---------------- */
+// index.html sets the first look. Until someone picks one here, it follows the computer's own setting. Kept on this computer only.
+const SYS_DARK = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+let themePref = null; try { themePref = localStorage.getItem("calace.theme"); } catch (e) {}
+function applyTheme() {
+  const t = themePref === "dark" || themePref === "light" ? themePref : SYS_DARK && SYS_DARK.matches ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+  document.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", b.dataset.themeSet === t));
+}
+applyTheme();
+document.querySelectorAll("[data-theme-set]").forEach(b => b.addEventListener("click", () => { themePref = b.dataset.themeSet; try { localStorage.setItem("calace.theme", themePref); } catch (e) {} applyTheme(); }));
+if (SYS_DARK && SYS_DARK.addEventListener) SYS_DARK.addEventListener("change", applyTheme);
+window.addEventListener("storage", e => { if (e.key === "calace.theme") { themePref = e.newValue; applyTheme(); } });   // another open tab
+
 /* ---------------- Motion switch and intro ---------------- */
 const SYS_REDUCED = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 let motionPref = null; try { motionPref = localStorage.getItem("calace.motion"); } catch (e) {}

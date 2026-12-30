@@ -1,0 +1,43 @@
+/* Dark mode for the staff app. Loaded last and only by index.html, so the student and sign-up pages keep their own look.
+   data-theme on <html> is set in index.html before the page draws, and by the Light / Dark switch (applyTheme in app.js).
+   The dark palette itself is in theme.css; here are the places that use fixed colours. */
+.theme-sw{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;border:1px solid var(--line);border-radius:12px}
+.rail-foot .theme-sw button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:4px 8px;border:0;border-radius:9px;font-weight:600;text-align:center}
+.rail-foot .theme-sw button[aria-pressed="true"]{background:var(--mint);color:var(--accent-ink)}
+.theme-sw svg{width:16px;height:16px;flex:none}
+
+/* the accent is light in dark mode, so what stands on it is dark (theme.css uses --on-accent; these files use white) */
+:root[data-theme="dark"] :is(.chx-chips button[aria-pressed="true"],.chx-chips b,.chx-n,.mine .chx-b,.mine .chx-b a,.chx-send,.chx-btn.primary,.chx-btn.danger,.ibx-btn.primary,.ibx-compose,.toast){color:var(--on-accent)}
+:root[data-theme="dark"] .sd.lead .sd-faces .av.more{background:var(--on-accent);color:var(--accent)}
+:root[data-theme="dark"] :is(.cr-badge.none,.cc-tag.red,.lpdf-tag.bad){background:var(--hold-soft);color:var(--hold)}
+:root[data-theme="dark"] .ab-row small.warn{color:var(--due)}
+:root[data-theme="dark"] :is(.scrim,.ask-scrim,.chx-ask,.nav-scrim){background:rgba(2,6,14,.62)}
+:root[data-theme="dark"] :is(.chx-toast,.ibx-toast){background:var(--ink);color:var(--paper)}
+:root[data-theme="dark"] .fd-at{background:var(--part-soft);color:#9DBDFF}
+:root[data-theme="dark"] .lc-when.upcoming{color:var(--due)}
+
+/* Google-style classroom */
+:root[data-theme="dark"] .gcc{--t:var(--ink);--t2:var(--muted);--l:var(--line);--b:#8AB4F8;--hot:#1E3150;color-scheme:dark;background:var(--sheet);border-color:var(--line)}
+:root[data-theme="dark"] :is(.gcc-head,.gcc-pop,.gcc-btn,.gcc-card,.gcc-mid select,.gcc-filter select,.gcc-tabs,.gcc-post,.gcc-filter label span,.gcc-gb th,.gcc-gb td,.gcc-nav){background:var(--sheet)}
+:root[data-theme="dark"] :is(.gcc-err,.gcc-card,.gcc-cfoot,.gcc-file,.gcc-folder,.gcc-fi,.gcc-up,.gcc-post){border-color:var(--line)}
+:root[data-theme="dark"] :is(.gcc-word,.gcc-nb .gcc-i,.gcc .gcc-nav p,.gcc .gcc-home h2,.gcc-tabs button,.gcc-filter label span){color:var(--muted)}
+:root[data-theme="dark"] .gcc-tabs button[aria-pressed="true"]{color:var(--b)}
+:root[data-theme="dark"] :is(.gcc-chip,.gcc-fi){background:var(--field)}:root[data-theme="dark"] .gcc-chip{color:var(--ink)}
+:root[data-theme="dark"] :is(.gcc-nav button,.gcc-tabs button,button.gcc-post,.gcc-item>summary,a.gcc-file,button.gcc-file,.gcc-pop button):hover{background:var(--field)}
+:root[data-theme="dark"] .gcc-nav button[aria-current]{background:var(--hot)}
+:root[data-theme="dark"] .gcc-btn-main{background:var(--b);color:#0B1322}
+:root[data-theme="dark"] .gcc-gb :is(.done,.draft){color:#7FD6A0}:root[data-theme="dark"] .gcc-gb .miss{color:var(--hold)}
+
+/* Emails, documents and the email editor stay on white paper: that is how the other person sees them */
+:root[data-theme="dark"] :is(.rte-body,.tpl-preview,.cm-frame,.ibx-frame,.bs-head){color-scheme:light}
+
+/* pastel initials keep dark letters; class colours get lighter */
+:root[data-theme="dark"] .av:not(.more){color:#19335D}
+:root[data-theme="dark"] .lc-kicker{color:color-mix(in srgb,var(--c) 45%,#fff)}
+:root[data-theme="dark"] .wk g text{fill:var(--on-accent)}
+:root[data-theme="dark"] .elsew{background:var(--sheet)}
+:root[data-theme="dark"] .mine :is(.chx-b.del,.chx-b.stk){color:var(--muted)}
+:root[data-theme="dark"] .gcc-pop{color:var(--t)}
+:root[data-theme="dark"] :is(.gcc-dot,.gcc-work){color:#0B1322}
+/* the school's letterhead sits on white, with the light colours for all that is on it */
+:root[data-theme="dark"] .bs-head{--ink:#101D30;--muted:#5E718D;--line:#E0E8F2;--sheet:#fff;--field:#EFF3F8;--mint:#E2F4F1;--accent:#0D9488;--accent-ink:#19335D;--teal:#0D9488;--teal-deep:#0B7C72;--navy:#19335D;--on-accent:#fff;color:#101D30}
