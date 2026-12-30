@@ -145,7 +145,7 @@ async function job() {
   for (const r of due) {
     const t = RULES[r.rule], h = now().hour;
     if (h >= t.until) { must(await db.from("text_queue").update({ status: "expired", info: r.status === "waiting" ? "Nobody approved it in time." : "It was too late in the day." }).eq("id", r.id).eq("status", r.status), "text_queue"); continue; }
-    if (r.status !== "ready" || h < Math.max(t.at, OPEN) || h >= CLOSE || tries >= MAX_PER_RUN) continue;
+    if (r.status !== "ready" || h < Math.max(want.get(keyOf(r))!.at ?? t.at, OPEN) || h >= CLOSE || tries >= MAX_PER_RUN) continue;
     if ((today.get(r.student_id) ?? 0) >= MAX_A_DAY) { must(await db.from("text_queue").update({ status: "skipped", info: `Already got ${MAX_A_DAY} automatic texts that day.` }).eq("id", r.id).eq("status", "ready"), "text_queue"); continue; }
     const s = phone.get(r.student_id)!, to = e164(s.phone);
     // Claim it first, so two runs at the same time can't send it twice.

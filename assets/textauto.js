@@ -12,11 +12,11 @@ const INFO = {
   start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
   start_in_person: ["Day before class, In-Person", "The day before the start date, from 5 PM", ["start_date"]],
   first_morning: ["Morning of the first day, Hybrid", "On the start date, 8 AM to 10 AM", ["start_date"]],
-  missed_theory: ["Missed theory class", "In-Person: soon after they're marked absent. Hybrid: the next morning, because a student absent at 9 AM can still come at 5 PM", ["class_day"]],
+  missed_theory: ["Missed theory class", "In-Person (7:30 AM to 8 PM): soon after they're marked absent. Hybrid (9 AM to 1 PM or 5 PM to 9 PM): not after the morning class. At 6 PM, only if they're still marked absent. Marked after 8 PM: the next morning", ["class_day"]],
   docs_missing: ["Documents missing", "3 days before the deadline, then weekly until class ends, from 11 AM", ["missing_items", "docs_due"]],
   clinical_start: ["Day before the first clinical", "The day before, from 5 PM. In-Person students see \"your assigned clinical site\". Skipped while a Hybrid student has no site", ["clinical_date", "clinical_site", "clinical_address"]],
   missed_clinical: ["Missed clinical day", "Soon after they're marked absent", ["class_day"]] };
-const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "yesterday",
+const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "today",
   missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
 const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
 const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];

@@ -6,6 +6,7 @@ type Row = Record<string, any>;
 export const PORTAL = "https://portal.calacenursingacademy.com/student/";
 export const OPEN = 8, CLOSE = 20;     // texts only go out from 8 AM until 8 PM, California time
 export const MAX_A_DAY = 2;            // automatic texts per student per day
+export const HYBRID_ABSENT = 18;       // 6 PM: an hour into the second Hybrid session
 export const STOP = " Reply STOP to opt out.";
 
 // at: earliest hour. until: too late after this hour (a "good morning" text is no use at noon).
@@ -39,7 +40,7 @@ export function now(d = new Date()) {
 
 export type Data = { students: Row[]; cohorts: Row[]; sites: Row[]; payments: any[]; adjustments: any[]; days: Row[]; absences: { student_id: string; kind: string; day: string }[];
   inReview: { student_id: string; kind: string }[]; plans: any; billing: any; groupStart?: Map<string, { day: string; site: string; address: string }> };
-export type Item = { student_id: string; rule: string; event: string; send_on: string; values: Record<string, string> };
+export type Item = { student_id: string; rule: string; event: string; send_on: string; at?: number; values: Record<string, string> };   // at: a later hour than the rule's own
 
 const by = (list: any[], k: string) => { const m = new Map<any, any[]>(); for (const x of list) { if (!m.has(x[k])) m.set(x[k], []); m.get(x[k])!.push(x); } return m; };
 
@@ -57,7 +58,7 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
     const c = co.get(s.cohort_id) ?? null, start = c?.start_date as string | undefined, ip = s.program === "in_person", site = st.get(s.site_id) ?? null;
     const track = ip ? "in_person" : s.schedule === "weekend" ? "weekend" : "weekday";
     const base = { first_name: String(s.first_name ?? "").trim() || "there", portal_link: PORTAL };
-    const add = (rule: string, event: string, send_on: string, v: Record<string, string>) => { if (soon(send_on)) out.push({ student_id: s.id, rule, event, send_on, values: { ...base, ...v } }); };
+    const add = (rule: string, event: string, send_on: string, v: Record<string, string>, at?: number) => { if (soon(send_on)) out.push({ student_id: s.id, rule, event, send_on, at, values: { ...base, ...v } }); };
 
     const a = computeAccount(s, c, mine, adjs.get(s.id) ?? [], d.plans, d.billing);
     if (a.balance > 0) for (const r of a.sch) {
@@ -84,15 +85,17 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
     const where = g ? { name: g.site, address: g.address } : site?.kind === "in_person" ? { name: "your assigned clinical site (reply if you're not sure where)", address: "" } : site && !/^waitlist/i.test(site.name ?? "") ? { name: String(site.name).replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address } : null;
     if (clin && where?.name && (where.address || site?.kind === "in_person")) add("clinical_start", clin, addDays(clin, -1), { clinical_date: nice(clin), clinical_site: where.name, clinical_address: String(where.address).replace(/, United States$/, "") });
 
-    // Hybrid theory has two sessions a day (9 AM and 5 PM) and a student needs one, so that text waits until the next morning.
+    // In-Person class runs 7:30 AM to 8 PM: that text goes out soon after the student is marked absent.
+    // Hybrid has two sessions (9 AM to 1 PM, 5 PM to 9 PM) and a student needs one: someone who missed the morning is only
+    // texted at 6 PM, if they're still marked absent. An absence marked after 8 PM goes out the next morning.
     for (const x of abs.get(s.id) ?? []) {
-      const theory = x.kind === "theory", sameDay = x.day === n.day && n.hour < CLOSE && !(theory && !ip), on = sameDay ? x.day : addDays(x.day, 1);
-      add(theory ? "missed_theory" : "missed_clinical", x.day, on, { class_day: on === x.day ? "today" : "yesterday" });
+      const theory = x.kind === "theory", sameDay = x.day === n.day && n.hour < CLOSE, on = sameDay ? x.day : addDays(x.day, 1);
+      add(theory ? "missed_theory" : "missed_clinical", x.day, on, { class_day: on === x.day ? "today" : "yesterday" }, theory && !ip && sameDay ? HYBRID_ABSENT : undefined);
     }
   }
   const seen = new Set<string>();
   return out.filter(i => { const k = keyOf(i); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 export const keyOf = (i: { student_id: string; rule: string; event: string }) => `${i.student_id}#${i.rule}#${i.event}`;
-export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "yesterday",
+export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "today",
   missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
