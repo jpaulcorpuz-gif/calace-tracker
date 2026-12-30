@@ -262,6 +262,8 @@ async function submit(req: Request) {
     emergency_name: ecName, emergency_phone: ecPhone, cohort_id: c.id, schedule, site_id: g?.site_id ?? null, waitlist,
     ...(flex ? { clinical_cohort_id: later ? null : k.id, clinical_later: later, end_date: later ? addYear(c.start) : (k.clin?.[schedule]?.end ?? null) } : {}),
     english_score: english, referral_source: referral || null, has_ssn: true,
+    // The texting box on the page. An old copy of the page doesn't send it: then nobody was asked.
+    ...(typeof d.text_consent === "boolean" ? { text_consent: d.text_consent, text_consent_at: new Date().toISOString() } : {}),
     guardian_name: minor ? guardian.name : null, guardian_relationship: minor ? guardian.rel : null, guardian_phone: minor ? guardian.phone : null, guardian_email: minor ? guardian.email : null,
     signup_source: "Registration page", auth_user_id: authId,
     notes: `Registered online ${today()}${waitlist ? " (waitlist)" : ""}.${later ? " Clinical date: will choose later." : flex && k.id !== c.id ? ` Clinicals with the ${k.start} class.` : ""}${english ? ` Reading & math check: ${english}.` : ""}${code ? ` Promo code: ${code.code}.` : ""}`,

@@ -52,35 +52,38 @@ async function every(table: string, select: string, filter: (q: any) => any = q 
 }
 async function load(day: string): Promise<Data> {
   const from = addDays(day, -150);   // far enough back to count a class's absences
-  const [students, cohorts, sites, payments, adjustments, days, att, files, cfg, groups, assign, sessions, moves, facs] = await Promise.all([
+  const [students, cohorts, sites, payments, adjustments, days, att, came, files, cfg, groups, assign, sessions, moves, facs] = await Promise.all([
     every("students", "*", q => q.not("withdrawn", "is", true).not("dropped", "is", true)),
     every("cohorts", "id, start_date, weekday_end, weekend_end"), every("sites", "id, name, short_name, address, kind"),
-    every("payments", "id, student_id, stage, amount, method, paid_on, created_at, status, reference, description, stripe_event_id, verified_by, created_by"),
+    every("payments", "id, student_id, stage, amount, method, paid_on, created_at, verified_at, source, card_fee, status, reference, description, stripe_event_id, verified_by, created_by"),
     every("billing_adjustments", "id, student_id, kind, label, amount, due_date, created_at", q => q.eq("status", "active")),
-    every("class_days", "cohort_id, track, day, kind", q => q.eq("kind", "clin").gte("day", addDays(day, -60)), ["cohort_id", "track", "day"]),
+    every("class_days", "cohort_id, track, day, kind", q => q.in("kind", ["clin", "theory"]).gte("day", addDays(day, -60)), ["cohort_id", "track", "day"]),
     every("attendance", "id, student_id, day, kind", q => q.eq("status", "absent").in("kind", ["theory", "clin"]).gte("day", from).lte("day", day)),
+    every("attendance", "id, student_id, day, kind", q => q.eq("status", "present").in("kind", ["theory", "clin"]).gte("day", addDays(day, -8)).lte("day", day)),
     every("student_files", "id, student_id, kind", q => q.eq("review_status", "pending")),
     db.from("settings").select("key, value").in("key", ["pay_plans", "billing"]),
     every("lms_clinical_groups", "id, facility_id"), every("lms_clinical_assign", "id, student_id, group_id, effective"),
-    every("lms_clinical_sessions", "id, group_id, day, student_id, replaces"), every("lms_clinical_moves", "id, group_id, facility_id, effective"),
+    every("lms_clinical_sessions", "id, group_id, day, student_id, replaces, shift_end"), every("lms_clinical_moves", "id, group_id, facility_id, effective"),
     every("lms_facilities", "id, name, address")]);
   const set = Object.fromEntries((must<any>(cfg, "settings") ?? []).map((r: any) => [r.key, r.value]));
   if (!set.pay_plans || !set.billing) throw new Error("The payment settings are missing.");
   // Absences marked in the classroom's Clinical Groups live in their own table.
   const sBy = new Map(sessions.map(x => [x.id, x])), near = sessions.filter(x => x.day >= from && x.day <= day).map(x => x.id);
   const cAbs: any[] = [];
-  for (let i = 0; i < near.length; i += 100) cAbs.push(...await every("lms_clinical_att", "id, session_id, student_id, status", q => q.in("status", ["absent", "excused"]).in("session_id", near.slice(i, i + 100))));
-  const absences = [...att.map(a => ({ student_id: a.student_id, kind: a.kind, day: a.day })), ...cAbs.map(a => ({ student_id: a.student_id, kind: "clin", day: sBy.get(a.session_id)!.day, excused: a.status === "excused" }))];
+  for (let i = 0; i < near.length; i += 100) cAbs.push(...await every("lms_clinical_att", "id, session_id, student_id, status", q => q.in("status", ["absent", "excused", "present"]).in("session_id", near.slice(i, i + 100))));
+  const absences = [...att.map(a => ({ student_id: a.student_id, kind: a.kind, day: a.day })), ...cAbs.filter(a => a.status !== "present").map(a => ({ student_id: a.student_id, kind: "clin", day: sBy.get(a.session_id)!.day, excused: a.status === "excused" }))];
+  const present = [...came.map(a => ({ student_id: a.student_id, kind: a.kind, day: a.day })), ...cAbs.filter(a => a.status === "present").map(a => ({ student_id: a.student_id, kind: "clin", day: sBy.get(a.session_id)!.day }))];
   // A student in a clinical group starts on that group's first date for them, at that group's facility.
-  const groupStart = new Map<string, { day: string; site: string; address: string }>(), at = (l: any[], d: string) => l.filter(x => x.effective <= d).sort((a, b) => a.effective < b.effective ? -1 : 1).pop();
+  const groupStart = new Map<string, { day: string; site: string; address: string; days: { day: string; end?: number }[] }>(), at = (l: any[], d: string) => l.filter(x => x.effective <= d).sort((a, b) => a.effective < b.effective ? -1 : 1).pop();
   for (const id of new Set(assign.map(a => a.student_id))) {
     const mine = assign.filter(a => a.student_id === id);
-    const first = sessions.filter(x => x.student_id ? x.student_id === id : at(mine, x.day)?.group_id === x.group_id && !sessions.some(o => o.replaces === x.id && o.student_id === id)).sort((a, b) => a.day < b.day ? -1 : 1)[0];
+    const own = sessions.filter(x => x.student_id ? x.student_id === id : at(mine, x.day)?.group_id === x.group_id && !sessions.some(o => o.replaces === x.id && o.student_id === id)).sort((a, b) => a.day < b.day ? -1 : 1), first = own[0];
     if (!first) continue;
     const g = groups.find(x => x.id === first.group_id), f = facs.find(x => x.id === (at(moves.filter(m => m.group_id === first.group_id), first.day)?.facility_id ?? g?.facility_id));
-    groupStart.set(id, { day: first.day, site: f?.name ?? "", address: f?.address ?? "" });
+    groupStart.set(id, { day: first.day, site: f?.name ?? "", address: f?.address ?? "",
+      days: own.map(x => { const [h, m] = String(x.shift_end ?? "").split(":").map(Number); return { day: x.day, end: h ? h + (m || 0) / 60 : undefined }; }) });
   }
-  return { students, cohorts, sites, payments, adjustments, days, absences, inReview: files, plans: set.pay_plans, billing: set.billing, groupStart };
+  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, plans: set.pay_plans, billing: set.billing, groupStart };
 }
 
 type Rule = { key: string; is_on: boolean; on_since: string | null; body: string };

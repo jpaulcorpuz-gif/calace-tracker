@@ -44,7 +44,7 @@ const VIEWS = [["all", "All active"], ["owe", "Balance due"], ["hold", "On hold"
 const FIELD_LABELS = {
   first_name: "First name", last_name: "Last name", email: "Email", phone: "Phone", address: "Address", date_of_birth: "Date of birth",
   gender: "Gender", emergency_name: "Emergency contact", emergency_phone: "Emergency phone", student_code: "Student ID",
-  referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
+  text_consent: "Automatic texts", referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
   program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
   waitlist: "Waitlist", seat_hold_until: "Seat held until", seat_hold_for: "Seat hold group", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
   oasys_status: "OASYS status", oasys_number: "OASYS application number", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
@@ -9356,7 +9356,7 @@ function openDrawer(id, focus) {
       <section class="tone-person"><h3>Student</h3><div class="fg">
         ${field("f-first", "First name", s.first_name)}${field("f-last", "Last name", s.last_name)}
         ${field("f-email", "Email (portal login)", s.email, "email", "w")}
-        ${field("f-phone", "Phone", s.phone, "tel")}${field("f-dob", "Date of birth", s.date_of_birth, "date")}
+        ${field("f-phone", "Phone", s.phone, "tel")}${sel("f-textok", "Automatic texts", s.text_consent == null ? "" : s.text_consent ? "yes" : "no", [["", "Not asked yet"], ["yes", "Agreed"], ["no", "Said no: don't text"]])}${field("f-dob", "Date of birth", s.date_of_birth, "date")}
         ${field("f-address", "Address", s.address, "text", "w")}
         ${sel("f-gender", "Gender", s.gender || "", ["", "Female", "Male", "Non-binary", "Prefer not to say"])}
         ${field("f-code", "Student ID", s.student_code || "")}
@@ -10134,6 +10134,7 @@ function readForm() {
     program: v("f-program"), pay_plan: v("f-plan"), cohort_id: v("c-cohort") ? +v("c-cohort") : null, schedule: v("c-sched"),
     site_id: v("f-site") ? +v("f-site") : null, orientation: c("f-orientation"), waitlist: c("f-waitlist"), withdrawn: c("f-withdrawn"), dropped: c("f-dropped"),
     waiver_minor: c("r-waiver_minor"), evaluation: c("r-evaluation"), notes: nul($("f-notes").value),
+    ...($("f-textok") ? { text_consent: { yes: true, no: false }[v("f-textok")] ?? null } : {}),
     ...($("f-referral") ? { referral_source: nul(v("f-referral")) } : {}),
     ...($("f-gname") ? { guardian_name: nul(v("f-gname")), guardian_relationship: nul(v("f-grel")), guardian_phone: nul(v("f-gphone")), guardian_email: nul(v("f-gemail").toLowerCase()) } : {})
   };

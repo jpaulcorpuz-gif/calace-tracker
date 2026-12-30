@@ -7,6 +7,13 @@ let C = null, seq = 0;
 const V = { cfg: null, rules: [], open: [], recent: [], err: "", missing: false, edit: "", draft: "", phone: "", off: new Set(), prev: null, busy: "", loaded: false };
 const $ = id => document.getElementById(id), esc = v => C.esc(v), here = () => C.S.page === "texts";
 const INFO = {
+  signup_received: ["Registration received", "Within 15 minutes, 8 AM to 7 PM, else the next morning. Only students who tick the texting box on the sign-up page", ["start_date"]],
+  payment_received: ["Payment received", "Within 15 minutes, 8 AM to 7 PM, else the next morning. Not for sponsor payments, or payments more than a week old when staff enter them", ["amount", "balance"]],
+  paid_in_full: ["Paid in full", "Instead of \"Payment received\", when the balance reaches zero", ["amount"]],
+  first_day_done: ["After the first day", "The next day, because class ends at 8 PM or later: from 8 AM for Hybrid, at lunch for In-Person. Only students marked present", []],
+  weekly_checkin: ["Weekly theory check-in", "Wednesdays with a theory class, from 2 PM. In-Person: at lunch", []],
+  first_clinical_done: ["After the first clinical day", "When the clinical day ends. Only students marked present by 8 PM", []],
+  clinical_week: ["End of the clinical week", "After the last clinical day of each week. Only students who came that week", []],
   pay_due: ["Payment coming due", "3 days before the due date, from 10 AM", ["payment", "amount", "due_date"]],
   pay_missed: ["Payment missed", "The day after the due date, from 10 AM", ["payment", "amount", "due_date"]],
   start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
@@ -18,7 +25,7 @@ const INFO = {
   clinical_start: ["Day before the first clinical", "The day before, from 5 PM. In-Person students see \"your assigned clinical site\". Skipped while a Hybrid student has no site", ["clinical_date", "clinical_site", "clinical_address"]],
   missed_clinical_hybrid: ["Missed clinical day, Hybrid", "Soon after they're marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
   missed_clinical_in_person: ["Missed clinical day, In-Person", "Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]] };
-const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", due_date: "January 18", start_date: "January 11", class_day: "today",
+const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today",
   missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
 const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
 const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];
@@ -76,7 +83,7 @@ function render() {
   const c = V.cfg, wait = V.open.filter(x => x.status === "waiting"), go = V.open.filter(x => x.status !== "waiting"), picked = wait.filter(x => !V.off.has(x.id)), on = V.rules.filter(r => r.is_on).length;
   const keep = document.activeElement && document.activeElement.id === "tx-body" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   w.innerHTML = `<div class="ov tplp tx">
-    <div class="tpl-note${c.enabled ? " ok" : ""}">${c.enabled ? `<b>Automatic texts are on.</b> ${on} of ${V.rules.length} texts switched on.` : `<b>Automatic texts are off.</b> No texts go out from this page.`} Texts go out between 8 AM and 8 PM, at most two a day per student, and each one only once. Students who haven't paid anything yet, and students who withdrew, aren't texted.</div>
+    <div class="tpl-note${c.enabled ? " ok" : ""}">${c.enabled ? `<b>Automatic texts are on.</b> ${on} of ${V.rules.length} texts switched on.` : `<b>Automatic texts are off.</b> No texts go out from this page.`} Texts go out between 8 AM and 8 PM, at most two a day per student, and each one only once. Students who withdrew, or who left the texting box empty when they signed up, aren't texted. Before a first payment, only "Registration received" goes out.</div>
     ${c.problem ? `<div class="tpl-note tx-bad" role="alert"><b>Sending stopped.</b> ${esc(c.problem)}</div>` : ""}
     <div class="tpl-list">
       <div class="tpl-row"><div class="tpl-main"><b>Automatic texts</b><span class="small-note">The main switch. When you switch it on, it starts from that day. No catch-up texts.</span></div><div class="tpl-side">${sw('id="tx-on"', c.enabled, "Automatic texts")}</div></div>
