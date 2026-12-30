@@ -541,7 +541,7 @@
       program: st.program, company: val("company"),
       first_name: val("first_name"), last_name: val("last_name"), dob: val("dob"), gender: val("gender"), has_ssn: $("has_ssn").checked,
       guardian_name: minor ? val("guardian_name") : "", guardian_relationship: minor ? val("guardian_relationship") : "", guardian_phone: minor ? val("guardian_phone") : "", guardian_email: minor ? val("guardian_email") : "",
-      email: val("email"), phone: val("phone"), text_consent: $("text_consent").checked, address: val("address"), referral: val("referral"),
+      email: val("email"), phone: val("phone"), ...($("text_consent") ? { text_consent: $("text_consent").checked } : {}), address: val("address"), referral: val("referral"),
       cohort_id: st.cohort.id, schedule: st.program === "in_person" ? "weekday" : st.sched, site_id: st.site ? st.site.site_id : null,
       ...(flex() ? { clinical_later: clinLater(), clinical_cohort_id: clinLater() ? null : clinClass().id } : {}),
       idylwood_ok: $("idylwood_ok").checked, waitlist: $("waitlist").checked,
