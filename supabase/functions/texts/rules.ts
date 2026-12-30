@@ -1,16 +1,17 @@
 // Text Automations: who gets which text, and when. No database or network here, so it can be tested on its own.
 // deno-lint-ignore-file no-explicit-any
 import { addDays, computeAccount } from "./account.ts";
+import { numbers, type QuizData, quizNames, standing, TRIES } from "./quiz.ts";
 
 type Row = Record<string, any>;
 export const PORTAL = "https://portal.calacenursingacademy.com/student/";
 export const OPEN = 8, CLOSE = 20;     // texts only go out from 8 AM until 8 PM, California time
-export const MAX_A_DAY = 2;            // automatic texts per student per day
+export const MAX_A_DAY = 2;            // automatic texts per student per day, and only one of them a "light" one, so a text that matters still fits
 export const HYBRID_ABSENT = 18;       // 6 PM: an hour into the second Hybrid session
 export const STOP = " Reply STOP to opt out.";
 
 // at: earliest hour. until: too late after this hour (a "good morning" text is no use at noon).
-export const RULES: Record<string, { rank: number; at: number; until: number; fields: string[] }> = {
+export const RULES: Record<string, { rank: number; at: number; until: number; fields: string[]; light?: boolean }> = {
   clinical_start: { rank: 1, at: 17, until: CLOSE, fields: ["clinical_date", "clinical_site", "clinical_address"] },
   start_hybrid: { rank: 2, at: 17, until: CLOSE, fields: ["start_date"] },
   start_in_person: { rank: 2, at: 17, until: CLOSE, fields: ["start_date"] },
@@ -25,9 +26,17 @@ export const RULES: Record<string, { rank: number; at: number; until: number; fi
   payment_received: { rank: 9, at: OPEN, until: CLOSE, fields: ["amount", "balance"] },
   paid_in_full: { rank: 9, at: OPEN, until: CLOSE, fields: ["amount"] },
   first_clinical_done: { rank: 10, at: 16, until: CLOSE, fields: [] },
-  first_day_done: { rank: 11, at: OPEN, until: CLOSE, fields: [] },
-  clinical_week: { rank: 12, at: 16, until: CLOSE, fields: [] },
-  weekly_checkin: { rank: 13, at: 14, until: CLOSE, fields: [] },
+  first_day_done: { rank: 11, at: OPEN, until: CLOSE, fields: [], light: true },
+  clinical_week: { rank: 12, at: 16, until: CLOSE, fields: [], light: true },
+  weekly_checkin: { rank: 13, at: 14, until: CLOSE, fields: [], light: true },
+  final_reminder: { rank: 5, at: 10, until: CLOSE, fields: ["exam_date", "quiz_link"] },
+  final_prep: { rank: 8, at: 10, until: CLOSE, fields: ["exam_date", "quiz_link"] },
+  quiz_failed: { rank: 9, at: OPEN, until: CLOSE, fields: ["quizzes", "quiz_link"] },
+  quiz_unfinished: { rank: 10, at: OPEN, until: CLOSE, fields: ["quizzes", "quiz_link"] },
+  quiz_weekly: { rank: 11, at: 14, until: CLOSE, fields: ["quizzes", "quiz_link"], light: true },
+  last_theory_day: { rank: 14, at: 14, until: CLOSE, fields: [], light: true },
+  skills_practice: { rank: 15, at: 10, until: CLOSE, fields: ["clinical_date"], light: true },
+  new_module: { rank: 16, at: OPEN, until: CLOSE, fields: ["modules", "quiz_link"], light: true },
   docs_missing: { rank: 8, at: 11, until: CLOSE, fields: ["missing_items", "docs_due"] },
 };
 // Absences allowed in theory, and the same number again in clinicals (Student Handbooks, section V.A). More than this means
@@ -55,11 +64,13 @@ export function now(d = new Date()) {
 
 export type Data = { students: Row[]; cohorts: Row[]; sites: Row[]; payments: any[]; adjustments: any[]; days: Row[]; absences: { student_id: string; kind: string; day: string; excused?: boolean }[];
   present?: { student_id: string; kind: string; day: string }[];   // the last days only
+  quiz?: QuizData;
   inReview: { student_id: string; kind: string }[]; plans: any; billing: any; groupStart?: Map<string, { day: string; site: string; address: string; days?: { day: string; end?: number }[] }> };
 export type Item = { student_id: string; rule: string; event: string; send_on: string; at?: number; hold?: string; values: Record<string, string> };   // at: a later hour than the rule's own. hold: why it isn't sent
 
 const by = (list: any[], k: string) => { const m = new Map<any, any[]>(); for (const x of list) { if (!m.has(x[k])) m.set(x[k], []); m.get(x[k])!.push(x); } return m; };
 
+const weekday = (d: string) => new Date(d + "T12:00:00Z").getUTCDay();
 const monday = (d: string) => addDays(d, -((new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7));
 // The day a text about something that just happened goes out.
 const soonest = (t: string) => { const w = now(new Date(t)); return w.hour < LATE ? w.day : addDays(w.day, 1); };
@@ -127,10 +138,39 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
       // Both classes end at 8 PM or later, so this goes out on Day 2, to students marked present on Day 1. In-Person: at lunch.
       if (here.has(`${s.id}|theory|${start}`)) add("first_day_done", start, addDays(start, 1), {}, ip ? 11.5 : undefined);
       // Wednesdays with a theory class. Not to someone over the absence limit: staff call them.
-      if (usedTheory <= ALLOWED[s.program]) for (const day of calendar.get(`theory|${s.cohort_id}|${track}`) ?? []) if (day > start && new Date(day + "T12:00:00Z").getUTCDay() === 3) add("weekly_checkin", day, day, {}, ip ? 11.5 : undefined);
+      if (usedTheory <= ALLOWED[s.program]) for (const day of calendar.get(`theory|${s.cohort_id}|${track}`) ?? []) if (day > start && weekday(day) === 3) add("weekly_checkin", day, day, {}, ip ? 11.5 : undefined);
     }
     // First clinical day: the student's own clinical group when they have one, else their class calendar (or the later class they do clinicals with).
     const g = d.groupStart?.get(s.id), clin = g?.day ?? (s.clinical_later ? undefined : firstClin.get((s.clinical_cohort_id || s.cohort_id) + "|" + track));
+    if (start) {
+      const theory = [...(calendar.get(`theory|${s.cohort_id}|${track}`) ?? [])].sort(), last = theory[theory.length - 1], fine = usedTheory <= ALLOWED[s.program], lunch = ip ? 11.5 : undefined;
+      const q = d.quiz ? standing(d.quiz, s, track, theory) : null, link = { quiz_link: PORTAL + "#lms" };
+      if (q) {
+        for (const [day, m] of q.starts) if (fine) add("new_module", day, day, { modules: `Module ${numbers(m)}`, ...link }, lunch);
+        // Not finished: on the day a quiz closes, right after its closing time.
+        const closing = q.list.filter(x => !x.tries.length && x.due).map(x => ({ x, t: now(new Date(x.due!)) })).filter(x => x.t.day === n.day && x.t.hour < 19.5);
+        if (closing.length) add("quiz_unfinished", n.day, n.day, { quizzes: quizNames(closing.map(x => x.x.quiz)), ...link }, Math.max(...closing.map(x => x.t.hour)));
+        // Not passed: an hour after the first try, unless they passed or are retaking it by then. The handbooks allow one retake, so after two tries staff call.
+        const again = new Map<string, { list: Row[]; at: number }>();
+        for (const x of q.list) {
+          if (x.passed || x.pinned || !x.tries.length) continue;
+          if (x.tries.length >= TRIES) { const t = x.tries[TRIES - 1].submitted_at; if (t) add("quiz_failed", `q${x.quiz.id}|call`, soonest(t), { quizzes: quizNames([x.quiz]), ...link }, undefined, `${CALL}didn't pass the ${quizNames([x.quiz])} in ${TRIES} tries.`); continue; }
+          if (x.busy || !x.tries[0].submitted_at) continue;
+          const hour = new Date(Date.parse(x.tries[0].submitted_at) + 3600_000).toISOString(), on = soonest(hour), w = now(new Date(hour)), g = again.get(on) ?? { list: [], at: 24 };
+          g.list.push(x.quiz); g.at = Math.min(g.at, w.day === on ? w.hour : OPEN); again.set(on, g);
+        }
+        for (const [on, g] of again) add("quiz_failed", on, on, { quizzes: quizNames(g.list), ...link }, g.at);
+        // Fridays until the class ends: every quiz past its closing day that isn't passed and can still be retaken.
+        const end = s.end_date || (s.schedule === "weekend" && c!.weekend_end) || c!.weekday_end || c!.weekend_end || addDays(start, 60);
+        if (fine) for (const day of [n.day, tomorrow]) if (weekday(day) === 5 && day <= end) {
+          const behind = q.list.filter(x => !x.passed && !x.pinned && x.tries.length < TRIES && x.due && now(new Date(x.due)).day < day).map(x => x.quiz);
+          if (behind.length) add("quiz_weekly", day, day, { quizzes: quizNames(behind), ...link }, theory.includes(day) ? lunch : 18);
+        }
+        // In-Person theory is one week, so its "week before" is three days before.
+        if (q.final && fine) { const e = q.final.day, v = { exam_date: nice(e), ...link }; add("final_prep", e, addDays(e, ip ? -3 : -7), v, lunch); for (const k of ip ? [-1] : [-3, -1]) add("final_reminder", `${e}|${k}`, addDays(e, k), v, lunch); }
+      }
+      if (last && fine) { add("last_theory_day", last, last, {}, lunch); if (clin && clin > addDays(last, 1)) add("skills_practice", last, addDays(last, 1), { clinical_date: nice(clin) }); }
+    }
     // In-Person students rotate, so their site has no single address.
     const where = g ? { name: g.site, address: g.address } : site?.kind === "in_person" ? { name: "your assigned clinical site (reply if you're not sure where)", address: "" } : site && !/^waitlist/i.test(site.name ?? "") ? { name: String(site.name).replace(/^Group\s+/i, "").replace(/\s+-\s+[^-]+$/, ""), address: site.address } : null;
     if (clin && where?.name && (where.address || site?.kind === "in_person")) add("clinical_start", clin, addDays(clin, -1), { clinical_date: nice(clin), clinical_site: where.name, clinical_address: String(where.address).replace(/, United States$/, "") });
@@ -163,6 +203,13 @@ export function plan(d: Data, n: { day: string; hour: number }): Item[] {
   const seen = new Set<string>();
   return out.filter(i => { const k = keyOf(i); if (seen.has(k)) return false; seen.add(k); return true; });
 }
+// One light text a day per student: the most useful one, and none when that day already has its two texts that matter.
+export function trim(items: Item[]) {
+  const best = new Map<string, Item>(), full = new Map<string, number>(), k = (i: Item) => i.student_id + "|" + i.send_on;
+  for (const i of items) if (RULES[i.rule].light && !i.hold) { const b = best.get(k(i)); if (!b || RULES[i.rule].rank < RULES[b.rule].rank) best.set(k(i), i); }
+  for (const i of items) if (!RULES[i.rule].light && !i.hold) full.set(k(i), (full.get(k(i)) ?? 0) + 1);
+  return items.filter(i => !RULES[i.rule].light || i.hold || (best.get(k(i)) === i && (full.get(k(i)) ?? 0) < MAX_A_DAY));
+}
 export const keyOf = (i: { student_id: string; rule: string; event: string }) => `${i.student_id}#${i.rule}#${i.event}`;
 export const SAMPLE: Record<string, string> = { first_name: "Maria", portal_link: PORTAL, payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today", absence_note: "This is absence 1 of 2 allowed. Your first make-up is free.",
-  missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: PORTAL + "#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };

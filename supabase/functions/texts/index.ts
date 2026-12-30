@@ -15,7 +15,8 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { addDays } from "./account.ts";
-import { CALL, CLOSE, COMMON, type Data, e164, fieldsIn, fill, type Item, keyOf, MAX_A_DAY, now, OPEN, plain, plan, RULES, SAMPLE, STOP } from "./rules.ts";
+import type { QuizData } from "./quiz.ts";
+import { CALL, CLOSE, COMMON, type Data, e164, fieldsIn, fill, type Item, keyOf, MAX_A_DAY, now, OPEN, plain, plan, RULES, SAMPLE, STOP, trim } from "./rules.ts";
 
 const QUO_KEY = Deno.env.get("QUO_API_KEY") ?? "";
 const ALLOWED_ORIGINS = ["https://www.calace.one", "https://strmera.calacenursingacademy.com", "http://localhost:5173"];
@@ -50,7 +51,24 @@ async function every(table: string, select: string, filter: (q: any) => any = q 
     out.push(...page); if (page.length < 1000) return out;
   }
 }
+// Quizzes and modules. Classrooms in the trash, archived quizzes and voided attempts don't count.
+async function loadQuiz(): Promise<QuizData> {
+  const [cfg, quizzes, attempts, deadlines, schedules, rooms, members, assign, programs, resources, topics, templates, lessons] = await Promise.all([
+    db.from("settings").select("key, value").in("key", ["features", "lms", "lms_v2"]),
+    every("quizzes", "id, program, module, is_final, title, status, classroom_id, lms_program_id, copied_from, publish_at", q => q.eq("archived", false)),
+    every("quiz_attempts", "id, quiz_id, student_id, attempt_no, status, score, adjusted_score, pinned, submitted_at", q => q.neq("status", "voided")),
+    every("quiz_deadlines", "id, quiz_id, cohort_id, track, student_id, due_at"), every("program_schedules", "id, cohort_id, track, published", q => q.gt("version", 0)),
+    every("lms_classrooms", "id, program_id, cohort_id, track, site_id, sort", q => q.eq("status", "active"), ["sort", "id"]),
+    every("lms_members", "id, student_id, classroom_id", q => q.eq("kind", "student").is("removed_at", null).not("classroom_id", "is", null)),
+    every("lms_clinical_assign", "id, student_id, classroom_id, effective"), every("lms_programs", "id, program"),
+    every("lms_resources", "id, classroom_id, topic_id, kind, status", q => q.eq("status", "published").not("classroom_id", "is", null)), every("lms_topics", "id, classroom_id, module"),
+    every("curriculum_templates", "id, name, program"), every("curriculum_items", "id, template_id, day_no, module", q => q.eq("kind", "theory"))]);
+  const set = Object.fromEntries((must<any>(cfg, "settings") ?? []).map((r: any) => [r.key, r.value])), l = set.lms ?? {};
+  return { on: set.features?.quizzes === "on", v2: set.lms_v2 ?? {}, cfg: { deadline_time: String(l.deadline_time || "17:00"), deadline_days: l.deadline_days == null ? 1 : Number(l.deadline_days) },
+    quizzes, attempts, deadlines, schedules, rooms, members, assign, programs, resources, topics, templates, lessons };
+}
 async function load(day: string): Promise<Data> {
+  const quizP = loadQuiz(); quizP.catch(() => {});   // its error is reported below
   const from = addDays(day, -150);   // far enough back to count a class's absences
   const [students, cohorts, sites, payments, adjustments, days, att, came, files, cfg, groups, assign, sessions, moves, facs] = await Promise.all([
     every("students", "*", q => q.not("withdrawn", "is", true).not("dropped", "is", true)),
@@ -83,7 +101,7 @@ async function load(day: string): Promise<Data> {
     groupStart.set(id, { day: first.day, site: f?.name ?? "", address: f?.address ?? "",
       days: own.map(x => { const [h, m] = String(x.shift_end ?? "").split(":").map(Number); return { day: x.day, end: h ? h + (m || 0) / 60 : undefined }; }) });
   }
-  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, plans: set.pay_plans, billing: set.billing, groupStart };
+  return { students, cohorts, sites, payments, adjustments, days, absences, present, inReview: files, quiz: await quizP, plans: set.pay_plans, billing: set.billing, groupStart };
 }
 
 type Rule = { key: string; is_on: boolean; on_since: string | null; body: string };
@@ -122,7 +140,7 @@ async function job() {
 
   const rules = new Map((await rulesNow()).map(r => [r.key, r])), data = await load(n.day), smsBilling = !!data.billing?.reminders?.sms;
   const live = (r?: Rule) => !!r?.is_on && !(smsBilling && r.key.startsWith("pay_"));   // Billing's own payment texts are on: don't send two
-  const items = plan(data, n).filter(i => { const r = rules.get(i.rule); return live(r) && !!r!.on_since && i.send_on >= now(new Date(r!.on_since)).day; });
+  const items = trim(plan(data, n).filter(i => { const r = rules.get(i.rule); return live(r) && !!r!.on_since && i.send_on >= now(new Date(r!.on_since)).day; }));
   const want = new Map(items.map(i => [keyOf(i), i])), bodyOf = (i: Item) => fill(rules.get(i.rule)!.body, i.values);
 
   const recent = () => every("text_queue", "*", q => q.or(`send_on.gte.${addDays(n.day, -1)},status.in.(waiting,ready)`));
@@ -134,6 +152,8 @@ async function job() {
   // Bring the list up to date: new amounts and dates, texts nobody needs any more, and texts that missed their day.
   for (const r of have.values()) {
     const open = r.status === "waiting" || r.status === "ready", i = want.get(keyOf(r)), set = (v: Record<string, unknown>) => db.from("text_queue").update(v).eq("id", r.id).eq("status", r.status).then(x => must(x, "text_queue"));
+    // On the call list, and since then they passed (or a record was corrected): off the list.
+    if (r.status === "skipped" && !i && String(r.info).startsWith(CALL) && r.send_on >= n.day) { await set({ info: LOST }); continue; }
     if (!open && !(r.status === "skipped" && i && (r.info === LOST || (String(r.info).startsWith(CALL) && r.info !== i.hold)))) continue;
     if (!i) { await set(r.send_on < n.day ? { status: "expired", info: "Its day passed." } : { status: "skipped", info: LOST }); continue; }
     if (i.hold) { await set({ status: "skipped", info: i.hold }); continue; }   // over the absence limit: staff call them
@@ -142,8 +162,8 @@ async function job() {
     else if (body !== r.body || i.send_on !== r.send_on) await set({ send_on: i.send_on, body });
   }
 
-  const all = await recent(), phone = new Map(data.students.map(s => [s.id, s])), today = new Map<string, number>();
-  for (const r of all) if ((r.status === "sent" || r.status === "unsure" || r.status === "sending") && r.taken_at && now(new Date(r.taken_at)).day === n.day) today.set(r.student_id, (today.get(r.student_id) ?? 0) + 1);
+  const all = await recent(), phone = new Map(data.students.map(s => [s.id, s])), today = new Map<string, number>(), light = new Set<string>();
+  for (const r of all) if ((r.status === "sent" || r.status === "unsure" || r.status === "sending") && r.taken_at && now(new Date(r.taken_at)).day === n.day) { today.set(r.student_id, (today.get(r.student_id) ?? 0) + 1); if (RULES[r.rule]?.light) light.add(r.student_id); }
   const due = all.filter(r => (r.status === "waiting" || r.status === "ready") && want.has(keyOf(r)) && r.send_on === n.day).sort((a, b) => RULES[a.rule].rank - RULES[b.rule].rank || a.id - b.id);
   let problem: string | null = null, tries = 0;
   for (const r of due) {
@@ -151,6 +171,7 @@ async function job() {
     if (h >= t.until) { must(await db.from("text_queue").update({ status: "expired", info: r.status === "waiting" ? "Nobody approved it in time." : "It was too late in the day." }).eq("id", r.id).eq("status", r.status), "text_queue"); continue; }
     if (r.status !== "ready" || h < Math.max(want.get(keyOf(r))!.at ?? t.at, OPEN) || h >= CLOSE || tries >= MAX_PER_RUN) continue;
     if ((today.get(r.student_id) ?? 0) >= MAX_A_DAY) { must(await db.from("text_queue").update({ status: "skipped", info: `Already got ${MAX_A_DAY} automatic texts that day.` }).eq("id", r.id).eq("status", "ready"), "text_queue"); continue; }
+    if (t.light && light.has(r.student_id)) { must(await db.from("text_queue").update({ status: "skipped", info: "Another check-in text already went out that day." }).eq("id", r.id).eq("status", "ready"), "text_queue"); continue; }
     const s = phone.get(r.student_id)!, to = e164(s.phone);
     // Claim it first, so two runs at the same time can't send it twice.
     const got = must<any>(await db.from("text_queue").update({ status: "sending", taken_at: new Date().toISOString() }).eq("id", r.id).eq("status", "ready").select("id"), "text_queue");
@@ -161,7 +182,7 @@ async function job() {
       const before = must<any>(await db.from("text_queue").select("id").eq("student_id", r.student_id).eq("status", "sent").limit(1), "text_queue");
       const text = r.body + (before?.length ? "" : STOP), m = await quoSend(to, text);
       await mark({ status: "sent", body: text, sent_at: m.at, external_id: m.id || null });
-      today.set(r.student_id, (today.get(r.student_id) ?? 0) + 1); done.sent++;
+      today.set(r.student_id, (today.get(r.student_id) ?? 0) + 1); if (t.light) light.add(r.student_id); done.sent++;
       const who = `${s.first_name} ${s.last_name}`.trim();
       // The text is out: a failed note about it must not look like a failed text.
       if (m.id) { const { error } = await db.from("comm_events").upsert({ source: "quo", kind: "sms", direction: "outgoing", external_id: m.id, phone: to, student_id: s.id, who, preview: text.slice(0, 300), status: m.status, occurred_at: m.at,
@@ -191,7 +212,7 @@ async function handle(req: Request, route: string) {
   const me = await admin(req), d = await req.json().catch(() => ({}));
   if (route === "preview") {
     const n = now(), rules = new Map((await rulesNow()).map(r => [r.key, r])), data = await load(n.day), who = new Map(data.students.map(s => [s.id, `${s.last_name}, ${s.first_name}`]));
-    return { today: n.day, sms_billing: !!data.billing?.reminders?.sms, items: plan(data, n).map(i => ({ rule: i.rule, send_on: i.send_on, student_id: i.student_id, name: who.get(i.student_id), hold: i.hold ?? null, body: fill(rules.get(i.rule)?.body ?? "", i.values) })) };
+    return { today: n.day, sms_billing: !!data.billing?.reminders?.sms, items: trim(plan(data, n)).map(i => ({ rule: i.rule, send_on: i.send_on, student_id: i.student_id, name: who.get(i.student_id), hold: i.hold ?? null, body: fill(rules.get(i.rule)?.body ?? "", i.values) })) };
   }
   if (route === "config") {
     const v: Record<string, unknown> = { updated_by: me.email, updated_at: new Date().toISOString() };

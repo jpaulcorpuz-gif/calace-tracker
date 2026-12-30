@@ -19,6 +19,14 @@ const INFO = {
   start_hybrid: ["Day before class, Hybrid", "The day before the start date, from 5 PM", ["start_date"]],
   start_in_person: ["Day before class, In-Person", "The day before the start date, from 5 PM", ["start_date"]],
   first_morning: ["Morning of the first day, Hybrid", "On the start date, 8 AM to 10 AM", ["start_date"]],
+  new_module: ["New module", "The first day a module is taught, if it's in their classroom: 8 AM for Hybrid, at lunch for In-Person. Not on a day with another check-in text", ["modules", "quiz_link"]],
+  quiz_unfinished: ["Quiz not finished", "At 5 PM the day after the module's last class, or at the due time staff set. One text for all of that day's quizzes", ["quizzes", "quiz_link"]],
+  quiz_failed: ["Quiz not passed", "An hour after the first try, unless they passed by then. After 2 tries: no text, they go on the call list", ["quizzes", "quiz_link"]],
+  quiz_weekly: ["Missing quizzes, weekly", "Fridays until class ends, for quizzes past due and not passed", ["quizzes", "quiz_link"]],
+  final_prep: ["Theory final: start preparing", "Hybrid: 7 days before. In-Person: 3 days before. Needs the final exam in their classroom, published or with an opening date", ["exam_date", "quiz_link"]],
+  final_reminder: ["Theory final: reminder", "Hybrid: 3 days before and the day before. In-Person: the day before", ["exam_date", "quiz_link"]],
+  last_theory_day: ["Last day of theory", "On the last theory day: 2 PM for Hybrid, at lunch for In-Person", []],
+  skills_practice: ["Practice skills before clinicals", "The day after theory ends, from 10 AM, if clinicals haven't started", ["clinical_date"]],
   missed_theory_hybrid: ["Missed theory class, Hybrid", "Class is 9 AM to 1 PM or 5 PM to 9 PM. At 6 PM, only if they're still marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
   missed_theory_in_person: ["Missed theory class, In-Person", "Class is 7:30 AM to 8 PM. Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]],
   docs_missing: ["Documents missing", "3 days before the deadline, then weekly until class ends, from 11 AM", ["missing_items", "docs_due"]],
@@ -26,7 +34,7 @@ const INFO = {
   missed_clinical_hybrid: ["Missed clinical day, Hybrid", "Soon after they're marked absent. Marked after 8 PM: the next morning. 2 absences allowed", ["class_day", "absence_note"]],
   missed_clinical_in_person: ["Missed clinical day, In-Person", "Soon after they're marked absent. Marked after 8 PM: the next morning. 1 absence allowed", ["class_day", "absence_note"]] };
 const SAMPLE = { first_name: "Maria", portal_link: "https://portal.calacenursingacademy.com/student/", payment: "first installment", amount: "$299.00", balance: "$598.00", due_date: "January 18", start_date: "January 11", class_day: "today",
-  missing_items: "Live Scan, TB test", docs_due: "due January 17", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
+  missing_items: "Live Scan, TB test", docs_due: "due January 17", modules: "Module 4", quizzes: "Module 4 quiz", quiz_link: "https://portal.calacenursingacademy.com/student/#lms", exam_date: "January 29", clinical_date: "February 1", clinical_site: "Canyon Springs Post Acute", clinical_address: "180 N Jackson Ave, San Jose, CA 95116" };
 const STATUS = { ready: ["Approved", "ok"], sending: ["Sending", "ok"], sent: ["Sent", "ok"], failed: ["Didn't send", "bad"], unsure: ["Check it", "bad"], skipped: ["Not needed", ""], removed: ["Removed", ""], expired: ["Too late", ""] };
 const title = k => (INFO[k] || [k])[0], fields = k => ["first_name", "portal_link", ...((INFO[k] || [])[2] || [])];
 const NOTES = { missed_theory_hybrid: "This is absence 1 of 2 allowed for theory. Your first make-up is free.", missed_clinical_hybrid: "This is absence 1 of 2 allowed for clinicals. Your first make-up is free.",
@@ -99,10 +107,10 @@ function render() {
     <section class="ov-sec"><h2>Recent</h2>${V.recent.length ? `<ul class="tx-list">${V.recent.map(x => { const s = String(x.info).startsWith(CALL) ? ["Call them", "bad"] : STATUS[x.status] || [x.status, ""]; return `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${x.sent_at ? esc(when(x.sent_at)) : dayName(x.send_on)}</small></span><span class="tx-body">${esc(x.body)}${x.info ? `<small>${esc(x.info)}</small>` : ""}</span><span class="tx-st ${s[1]}">${s[0]}</span></li>`; }).join("")}</ul>` : `<p class="small-note">No automatic texts yet.</p>`}</section></div>`;
   wire(w, wait, picked, keep);
 }
-// Students over the absence limit get no automatic text. They stay on this list for three days.
+// Students over the absence limit, or with a quiz they didn't pass in two tries, get no automatic text. They stay on this list for three days.
 function calls() {
   const from = new Date(Date.parse(today() + "T12:00:00Z") - 3 * 864e5).toISOString().slice(0, 10), l = V.recent.filter(x => x.status === "skipped" && String(x.info).startsWith(CALL) && x.send_on >= from);
-  return l.length ? `<section class="ov-sec"><h2>Call these students <span class="badge">${l.length}</span></h2><p class="small-note">They're over the absence limit, so no automatic text goes to them.</p><ul class="tx-list">${l.map(x => `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${esc(dayName(x.event))}</small></span><span class="tx-body">${esc(x.info.slice(CALL.length))}</span></li>`).join("")}</ul></section>` : "";
+  return l.length ? `<section class="ov-sec"><h2>Call these students <span class="badge">${l.length}</span></h2><p class="small-note">They're over the absence limit, or didn't pass a quiz in 2 tries, so no automatic text goes to them about it.</p><ul class="tx-list">${l.map(x => `<li><span class="tx-who"><b>${esc(nameOf(x.student_id))}</b><small>${esc(title(x.rule))} · ${esc(dayName(/^\d{4}-/.test(x.event) ? x.event : x.send_on))}</small></span><span class="tx-body">${esc(x.info.slice(CALL.length))}</span></li>`).join("")}</ul></section>` : "";
 }
 function preview() {
   const p = V.prev, by = V.rules.map(r => [r, p.items.filter(i => i.rule === r.key)]).filter(x => x[1].length);
