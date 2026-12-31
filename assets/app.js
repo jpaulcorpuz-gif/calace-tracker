@@ -44,7 +44,7 @@ const VIEWS = [["all", "All active"], ["owe", "Balance due"], ["hold", "On hold"
 const FIELD_LABELS = {
   first_name: "First name", last_name: "Last name", email: "Email", phone: "Phone", address: "Address", date_of_birth: "Date of birth",
   gender: "Gender", emergency_name: "Emergency contact", emergency_phone: "Emergency phone", student_code: "Student ID",
-  text_consent: "Automatic texts", exam_sent: "283B sent to Credentia", exam_written_on: "Written test date", exam_written_at: "Written test time", exam_written_result: "Written test result", exam_skills_on: "Skills test date", exam_skills_at: "Skills test time", exam_skills_result: "Skills test result", exam_passed_on: "State exam passed on", cert_expires: "CNA certificate end date", referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
+  text_consent: "Automatic texts", text_stopped_at: "Replied STOP", exam_sent: "283B sent to Credentia", exam_written_on: "Written test date", exam_written_at: "Written test time", exam_written_result: "Written test result", exam_skills_on: "Skills test date", exam_skills_at: "Skills test time", exam_skills_result: "Skills test result", exam_passed_on: "State exam passed on", cert_expires: "CNA certificate end date", referral_source: "How they heard", guardian_name: "Guardian name", guardian_relationship: "Guardian relationship", guardian_phone: "Guardian phone", guardian_email: "Guardian email",
   program: "Program", pay_plan: "Pay plan", cohort_id: "Start date", clinical_cohort_id: "Clinicals with class", clinical_later: "Clinicals not chosen yet", schedule: "Schedule", site_id: "Clinical site", end_date: "End date",
   waitlist: "Waitlist", seat_hold_until: "Seat held until", seat_hold_for: "Seat hold group", withdrawn: "Withdrawn", dropped: "Dropped", waiver_minor: "Minor waiver", covid_vaccine: "Covid vaccination", orientation: "Attended orientation",
   oasys_status: "OASYS status", oasys_number: "OASYS application number", english_score: "English assessment", notes: "Notes", notes_by: "Notes by", portal_invite: "Portal invite", evaluation: "Evaluation"
@@ -2840,7 +2840,8 @@ function drawStuComms(s) {
   const q = CM.q.trim().toLowerCase(), all = d.items.filter(it => cmMatch(it, q) && cmFilterOk(it));
   // Quo limits how often it can be asked; say so plainly instead of its raw API message.
   const friendly = e => /rate limit/i.test(e) ? "Texts and calls couldn't load just now because Quo is busy. Close and reopen this tab in a minute." : e;
-  const notes = (d.errors || []).length ? `<div class="cm-notes">${d.errors.map(e => `<p>${esc(friendly(e))}</p>`).join("")}</div>` : "";
+  const stopped = s.text_stopped_at ? `<div class="cm-notes"><p>${esc(s.first_name)} replied STOP on ${new Date(s.text_stopped_at).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "long", day: "numeric" })}. No automatic texts go out, and texts typed here may not arrive either. To get texts again, they text START to the school's number.</p></div>` : "";
+  const notes = stopped + ((d.errors || []).length ? `<div class="cm-notes">${d.errors.map(e => `<p>${esc(friendly(e))}</p>`).join("")}</div>` : "");
   let body = "";
   if (CM.filter === "sms") body = cmSms(s, all.filter(i => i.kind === "sms"), d);
   else if (CM.filter === "calls") body = cmCalls(s, all.filter(i => i.kind === "call" || i.kind === "voicemail"), d);
@@ -9370,7 +9371,7 @@ function openDrawer(id, focus) {
       <section class="tone-person"><h3>Student</h3><div class="fg">
         ${field("f-first", "First name", s.first_name)}${field("f-last", "Last name", s.last_name)}
         ${field("f-email", "Email (portal login)", s.email, "email", "w")}
-        ${field("f-phone", "Phone", s.phone, "tel")}${sel("f-textok", "Automatic texts", s.text_consent == null ? "" : s.text_consent ? "yes" : "no", [["", "Not asked yet"], ["yes", "Agreed"], ["no", "Said no: don't text"]])}${field("f-dob", "Date of birth", s.date_of_birth, "date")}
+        ${field("f-phone", "Phone", s.phone, "tel")}${s.text_stopped_at ? sel("f-textok", "Automatic texts", "no", [["no", "Replied STOP. They can text START"]]).replace("<select ", "<select disabled ") : sel("f-textok", "Automatic texts", s.text_consent == null ? "" : s.text_consent ? "yes" : "no", [["", "Not asked yet"], ["yes", "Agreed"], ["no", "Said no: don't text"]])}${field("f-dob", "Date of birth", s.date_of_birth, "date")}
         ${field("f-address", "Address", s.address, "text", "w")}
         ${sel("f-gender", "Gender", s.gender || "", ["", "Female", "Male", "Non-binary", "Prefer not to say"])}
         ${field("f-code", "Student ID", s.student_code || "")}
